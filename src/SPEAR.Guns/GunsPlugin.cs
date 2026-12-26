@@ -24,8 +24,10 @@ namespace SPEAR.Guns
                 CiwsMountState.VerifyBindings();
                 DirectorCoordinator.VerifyBindings();
                 CiwsTrackCoordinator.VerifyBindings();
+                GunFeedCoordinator.VerifyBindings();
                 _hooks = PillarHooks.Install("Guns", Owner, typeof(GunsPlugin), log, new List<string>());
                 if (_hooks == null) return false;
+                WarnIfOverlappingGunControlInstalled(log);
                 PillarHooks.ReportActive("Guns", _hooks, log);
                 return true;
             }
@@ -41,6 +43,27 @@ namespace SPEAR.Guns
             }
         }
 
+        private static void WarnIfOverlappingGunControlInstalled(ManualLogSource log)
+        {
+            var onUpdate = AccessTools.Method(typeof(WeaponSystemGun), nameof(WeaponSystemGun.OnUpdate));
+            if (onUpdate == null) return;
+            var patchInfo = Harmony.GetPatchInfo(onUpdate);
+            if (patchInfo?.Owners == null) return;
+            foreach (var owner in patchInfo.Owners)
+            {
+                if (string.Equals(owner, "com.rgreat.seapower.alternativeweaponscontrol", StringComparison.OrdinalIgnoreCase))
+                {
+                    log.LogWarning(
+                        "[Guns] AlternativeWeaponsControl also patches WeaponSystemGun.OnUpdate and may overwrite naval gunnery " +
+                        "solutions and spotting cadence. For SPEAR gun fire-control behavior, disable these overlapping keys in " +
+                        "StreamingAssets/user/AlternativeWeaponsControl/AlternativeWeaponsControl.cfg: " +
+                        "BigGunsLocalSolution = false, LocalControlKeepsFiring = false, GunOneDirector = false, " +
+                        "GunChannelLimit = false, StrictEmconOpticalShare = 0.");
+                    return;
+                }
+            }
+        }
+
         internal static void Shutdown()
         {
             var hooks = _hooks;
@@ -49,6 +72,7 @@ namespace SPEAR.Guns
             CiwsMountState.Clear();
             DirectorCoordinator.Clear();
             CiwsTrackCoordinator.Clear();
+            GunFeedCoordinator.Clear();
             hooks.UnpatchSelf();
             Log = null;
         }

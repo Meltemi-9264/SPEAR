@@ -111,15 +111,36 @@ namespace SPEAR.Guns
 
     internal sealed class GunDirectorState
     {
-        internal readonly GunSplashLedger Splashes = new(64);
+        internal readonly GunSplashLedger Splashes = new(GunSplashLedger.DefaultCapacity);
         internal bool HasDeferredDirectorRequest;
         internal ObjectBase? LastTrackedTarget;
+
+        // Cached 0.25 s own-visual observation.
+        internal ObjectBase? CachedVisualTarget;
+        internal double NextVisualEvalTime = -1000.0;
+        internal bool CachedVisualResult;
+        internal float CachedVisualLightFactor = 1f;
+
+        // Cached 0.5 s third-party visual spotter observation.
+        internal ObjectBase? CachedSpotterTarget;
+        internal double NextSpotterEvalTime = -1000.0;
+        internal bool CachedSpotterResult;
+
+        internal GunObservationDecision LastObservation;
 
         internal void Reset()
         {
             Splashes.Clear();
             HasDeferredDirectorRequest = false;
             LastTrackedTarget = null;
+            CachedVisualTarget = null;
+            NextVisualEvalTime = -1000.0;
+            CachedVisualResult = false;
+            CachedVisualLightFactor = 1f;
+            CachedSpotterTarget = null;
+            NextSpotterEvalTime = -1000.0;
+            CachedSpotterResult = false;
+            LastObservation = default;
         }
     }
 
@@ -130,15 +151,30 @@ namespace SPEAR.Guns
     /// </summary>
     internal static class DirectorCoordinator
     {
+        private const double SensorObsCacheIntervalS = 0.25;
+        private const double SpotterObsCacheIntervalS = 0.5;
+
         private static ConditionalWeakTable<SensorSystem, DirectorRecord> _directors = new();
         private static ConditionalWeakTable<ObjectBase, ShipDirectorTracker> _ships = new();
         private static ConditionalWeakTable<WeaponSystemCIWS, CiwsDirectorState> _ciwsStates = new();
         private static ConditionalWeakTable<WeaponSystemGun, GunDirectorState> _gunStates = new();
+        private static ConditionalWeakTable<SensorSystem, SensorObsCache> _sensorObsCaches = new();
+
+        internal sealed class SensorObsCache
+        {
+            internal ObjectBase? Target;
+            internal double NextEvalTime = -1000.0;
+            internal bool Result;
+        }
 
         private static CiwsResolveScope _ciwsResolveScope;
         private static ObjectBase? _gunPreviewTarget;
         private static WeaponSystemCIWS? _activeBurstCiws;
         private static ObjectBase? _activeBurstTarget;
+
+        // Test-only observation overrides (null in production, cleared on Clear()).
+        internal static Func<WeaponSystemGun?, SensorSystem?, ObjectBase?, bool?>? ObservationProbeOverride;
+        internal static Func<ObjectBase, ObjectBase, bool?>? ThirdPartySpotterOverride;
 
         // Cached private field accessors (bound once at startup).
         private static readonly AccessTools.FieldRef<WeaponSystemCIWS, double> CiwsClock =
@@ -157,8 +193,16 @@ namespace SPEAR.Guns
             AccessTools.FieldRefAccess<WeaponSystemGun, float>("_prevTargetVelocityInKnots");
         private static readonly AccessTools.FieldRef<WeaponSystemGun, bool> GunFirstCheckDone =
             AccessTools.FieldRefAccess<WeaponSystemGun, bool>("_firstCheckDone");
+        private static readonly AccessTools.FieldRef<WeaponSystemGun, double> GunCanFireSpotShotTime =
+            AccessTools.FieldRefAccess<WeaponSystemGun, double>("_canFireSpotShotTime");
         private static readonly AccessTools.FieldRef<SensorSystem, bool> SensorFirstCheckDone =
             AccessTools.FieldRefAccess<SensorSystem, bool>("_firstCheckDone");
+        private static readonly AccessTools.FieldRef<SensorSystem, float> SensorPrevHeading =
+            AccessTools.FieldRefAccess<SensorSystem, float>("_prevTargetHeading");
+        private static readonly AccessTools.FieldRef<SensorSystem, float> SensorPrevSpeed =
+            AccessTools.FieldRefAccess<SensorSystem, float>("_prevTargetVelocityInKnots");
+        private static readonly AccessTools.FieldRef<SensorSystem, double> SensorCheckSolutionTime =
+            AccessTools.FieldRefAccess<SensorSystem, double>("_checkSolutionTime");
         private static readonly AccessTools.FieldRef<SensorSystem, bool> SensorRequestDisable =
             AccessTools.FieldRefAccess<SensorSystem, bool>("_requestDisable");
 
@@ -172,7 +216,11 @@ namespace SPEAR.Guns
             _ = GunPrevHeading;
             _ = GunPrevSpeed;
             _ = GunFirstCheckDone;
+            _ = GunCanFireSpotShotTime;
             _ = SensorFirstCheckDone;
+            _ = SensorPrevHeading;
+            _ = SensorPrevSpeed;
+            _ = SensorCheckSolutionTime;
             _ = SensorRequestDisable;
         }
 
@@ -182,10 +230,13 @@ namespace SPEAR.Guns
             _ships = new();
             _ciwsStates = new();
             _gunStates = new();
+            _sensorObsCaches = new();
             _ciwsResolveScope = CiwsResolveScope.None;
             _gunPreviewTarget = null;
             _activeBurstCiws = null;
             _activeBurstTarget = null;
+            ObservationProbeOverride = null;
+            ThirdPartySpotterOverride = null;
         }
 
         internal static void EnterCiwsBurst(
@@ -1108,14 +1159,420 @@ namespace SPEAR.Guns
             }
         }
 
+        private static float SafeSunlightIntensity()
+        {
+            var sky = Singleton<DynamicSky>.Instance;
+            if (sky is null)
+                return 1f;
+            return GunObservationModel.ClampLightFactor(sky.getSunlightIntensity());
+        }
+
+        private static bool IsRadarRoleCompatible(SensorSystemRadar radar, ObjectBase target)
+        {
+            var rp = radar._radar?._rp;
+            if (rp == null)
+                return true;
+            if (target.isAirTarget())
+                return rp._role != RadarParameters.Role.Surface;
+            return rp._role != RadarParameters.Role.Air;
+        }
+
+        private static bool CanRadarObserveTarget(
+            WeaponSystem? ws,
+            SensorSystemRadar radar,
+            ObjectBase? target,
+            bool readOnly)
+        {
+            if (target is null)
+                return false;
+            if (!IsRadarRoleCompatible(radar, target))
+                return false;
+            if (readOnly)
+                return true;
+
+            var probe = ObservationProbeOverride;
+            if (probe != null)
+            {
+                bool? forced = probe(ws as WeaponSystemGun, radar, target);
+                if (forced.HasValue)
+                    return forced.Value;
+            }
+
+            if (radar._radar == null)
+                return true;
+            if (ws is null)
+                return false;
+
+            double now = GameTime.missionElapsedTime;
+            if (!_sensorObsCaches.TryGetValue(radar, out var cache))
+            {
+                cache = new SensorObsCache();
+                _sensorObsCaches.Add(radar, cache);
+            }
+            if (ReferenceEquals(cache.Target, target) && now < cache.NextEvalTime)
+                return cache.Result;
+
+            bool detected = ws.CheckTargetIsDetectableByRadar(radar, target);
+            cache.Target = target;
+            cache.NextEvalTime = now + SensorObsCacheIntervalS;
+            cache.Result = detected;
+            return detected;
+        }
+
+        private static bool CanVisualSensorObserve(
+            ObjectBase ship,
+            SensorSystemVisual vis,
+            ObjectBase target)
+        {
+            if (vis.Inoperable.Value || vis.IsDestroyed || !vis.IsOn.Value)
+                return false;
+            if (ship.transform is null || target.transform is null)
+                return false;
+            float distUnity = (target.transform.position - ship.transform.position).magnitude;
+            if (!vis.RangeReaches(target, distUnity))
+                return false;
+            var cache = Singleton<UnitSensorCache>.Instance;
+            if (cache is not null)
+                return cache.UnitsHaveDirectlLOS(ship, target, distUnity);
+            return true;
+        }
+
+        private static bool CanOpticalDirectorObserveTarget(
+            WeaponSystemGun? gun,
+            ObjectBase? ship,
+            SensorSystem sensor,
+            ObjectBase? target,
+            bool readOnly)
+        {
+            if (target is null)
+                return false;
+            if (readOnly)
+                return true;
+
+            var probe = ObservationProbeOverride;
+            if (probe != null)
+            {
+                bool? forced = probe(gun, sensor, target);
+                if (forced.HasValue)
+                    return forced.Value;
+            }
+
+            if (sensor is SensorSystemVisual vis && ship is not null)
+            {
+                double now = GameTime.missionElapsedTime;
+                if (!_sensorObsCaches.TryGetValue(sensor, out var cache))
+                {
+                    cache = new SensorObsCache();
+                    _sensorObsCaches.Add(sensor, cache);
+                }
+                if (ReferenceEquals(cache.Target, target) && now < cache.NextEvalTime)
+                    return cache.Result;
+
+                bool detected = false;
+                var ownPlot = ship.PlottingTable?.LocalVehicles;
+                if (ownPlot != null && ownPlot.TryGetValue(target, out var lv) &&
+                    lv != null && lv.HasLiveTrack && !lv.IsDormant.Value && lv.IsObservedByVisual)
+                {
+                    detected = true;
+                }
+                else
+                {
+                    detected = CanVisualSensorObserve(ship, vis, target);
+                }
+                cache.Target = target;
+                cache.NextEvalTime = now + SensorObsCacheIntervalS;
+                cache.Result = detected;
+                return detected;
+            }
+
+            float light = GunObservationModel.ClampLightFactor(sensor.GetFireControlLightFactor());
+            return light >= Globals._gunSplashSpotMinLight;
+        }
+
+        private static bool HasOwnVisualObservation(
+            ObjectBase? ship,
+            ObjectBase? target,
+            GunDirectorState state,
+            out float bestLightFactor)
+        {
+            var probe = ObservationProbeOverride;
+            if (probe != null)
+            {
+                bool? forced = probe(null, null, target);
+                if (forced.HasValue)
+                {
+                    bestLightFactor = forced.Value ? 1f : 0f;
+                    return forced.Value;
+                }
+            }
+
+            bestLightFactor = SafeSunlightIntensity();
+            if (ship is null || target is null)
+                return false;
+
+            double now = GameTime.missionElapsedTime;
+            if (ReferenceEquals(state.CachedVisualTarget, target) && now < state.NextVisualEvalTime)
+            {
+                bestLightFactor = state.CachedVisualLightFactor;
+                return state.CachedVisualResult;
+            }
+
+            bool observed = false;
+            float bestLight = bestLightFactor;
+            var ownPlot = ship.PlottingTable?.LocalVehicles;
+            if (ownPlot != null && ownPlot.TryGetValue(target, out var lv) &&
+                lv != null && lv.HasLiveTrack && !lv.IsDormant.Value && lv.IsObservedByVisual)
+            {
+                observed = true;
+            }
+
+            var sensors = ship._obp?._sensorSystems;
+            if (sensors != null)
+            {
+                for (int i = 0; i < sensors.Count; i++)
+                {
+                    if (sensors[i] is SensorSystemVisual vis && !vis.Inoperable.Value && !vis.IsDestroyed && vis.IsOn.Value)
+                    {
+                        float sLight = GunObservationModel.ClampLightFactor(vis.GetFireControlLightFactor());
+                        if (!observed && CanVisualSensorObserve(ship, vis, target))
+                        {
+                            observed = true;
+                            if (sLight > bestLight) bestLight = sLight;
+                        }
+                        else if (observed && sLight > bestLight)
+                        {
+                            bestLight = sLight;
+                        }
+                    }
+                }
+            }
+
+            state.CachedVisualTarget = target;
+            state.NextVisualEvalTime = now + SensorObsCacheIntervalS;
+            state.CachedVisualResult = observed;
+            state.CachedVisualLightFactor = bestLight;
+            bestLightFactor = bestLight;
+            return observed;
+        }
+
+        private static bool ListHasVisualSpotter(List<ObjectBase>? units, ObjectBase ship, ObjectBase target)
+        {
+            if (units == null)
+                return false;
+            for (int i = 0; i < units.Count; i++)
+            {
+                var u = units[i];
+                if (u is null || ReferenceEquals(u, ship) || u.IsDestroyed || u._externalDestructionNotified)
+                    continue;
+                if (u is Submarine sub && sub.isSubmerged())
+                    continue;
+                var plot = u.PlottingTable?.LocalVehicles;
+                if (plot != null && plot.TryGetValue(target, out var v) &&
+                    v != null && v.HasLiveTrack && !v.IsDormant.Value && v.IsObservedByVisual)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool HasThirdPartyVisualSpotter(
+            ObjectBase? ship,
+            ObjectBase? target,
+            GunDirectorState state)
+        {
+            if (ship is null || target is null)
+                return false;
+            if (ReactionTime.UsesLocalPlotOnly(ship))
+                return false;
+
+            var overrideFn = ThirdPartySpotterOverride;
+            if (overrideFn != null)
+            {
+                bool? forced = overrideFn(ship, target);
+                if (forced.HasValue)
+                    return forced.Value;
+            }
+
+            double now = GameTime.missionElapsedTime;
+            if (ReferenceEquals(state.CachedSpotterTarget, target) && now < state.NextSpotterEvalTime)
+                return state.CachedSpotterResult;
+
+            bool found = false;
+            var tf = ship._taskforce;
+            if (tf is not null)
+            {
+                found = ListHasVisualSpotter(tf._taskforceHelicopters, ship, target) ||
+                    ListHasVisualSpotter(tf._taskforceAircraft, ship, target) ||
+                    ListHasVisualSpotter(tf._taskforceVessels, ship, target) ||
+                    ListHasVisualSpotter(tf._taskforceLandUnits, ship, target) ||
+                    ListHasVisualSpotter(tf._taskforceSubmarines, ship, target);
+            }
+
+            state.CachedSpotterTarget = target;
+            state.NextSpotterEvalTime = now + SpotterObsCacheIntervalS;
+            state.CachedSpotterResult = found;
+            return found;
+        }
+
+        internal static GunObservationDecision EvaluateGunObservation(
+            WeaponSystemGun? gun,
+            ObjectBase? target,
+            bool readOnly)
+        {
+            if (gun is null || target is null)
+                return default;
+
+            var state = GetOrCreateGunState(gun);
+            var ship = gun._baseObject;
+            var sensors = gun._vwp?._associatedSensors;
+            bool hasOwnRoundTrackingRadar = false;
+            bool hasOwnRadar = false;
+            bool hasOpticalDirectorObs = false;
+
+            if (sensors != null)
+            {
+                for (int i = 0; i < sensors.Count; i++)
+                {
+                    var sensor = sensors[i];
+                    if (!IsSensorAliveAndOn(sensor))
+                        continue;
+                    if (IsManagedSingleTargetDirector(sensor) && !DoesGunHaveSensorSupport(gun, sensor, target, readOnly))
+                        continue;
+
+                    if (sensor is SensorSystemRadar radar)
+                    {
+                        if (!CanRadarObserveTarget(gun, radar, target, readOnly))
+                            continue;
+                        radar.ResolveFireControlProfile();
+                        hasOwnRadar = true;
+                        if (radar._fcTracksRounds)
+                            hasOwnRoundTrackingRadar = true;
+                    }
+                    else
+                    {
+                        if (CanOpticalDirectorObserveTarget(gun, ship, sensor, target, readOnly))
+                            hasOpticalDirectorObs = true;
+                    }
+                }
+            }
+
+            bool hasOwnVisual = hasOpticalDirectorObs;
+            if (!hasOwnRoundTrackingRadar && !hasOwnRadar && !hasOwnVisual)
+                hasOwnVisual = HasOwnVisualObservation(ship, target, state, out _);
+
+            bool usesLocalPlotOnly = ship is not null && ReactionTime.UsesLocalPlotOnly(ship);
+            bool hasSpotter = false;
+            if (!hasOwnRoundTrackingRadar && !hasOwnRadar && !hasOwnVisual && !usesLocalPlotOnly)
+                hasSpotter = HasThirdPartyVisualSpotter(ship, target, state);
+
+            var decision = GunObservationModel.Classify(
+                hasOwnRoundTrackingRadar,
+                hasOwnRadar,
+                hasOwnVisual,
+                hasSpotter,
+                usesLocalPlotOnly,
+                target._velocityInKnots);
+
+            if (!readOnly)
+                state.LastObservation = decision;
+            return decision;
+        }
+
+        internal static bool NeedsGunSpottingFire(WeaponSystemGun? gun, bool nativeNeedsSpotting)
+        {
+            if (gun is null || !nativeNeedsSpotting)
+                return false;
+            var decision = EvaluateGunObservation(gun, gun._targetObject, readOnly: false);
+            return GunObservationModel.ShouldAllowSpottingGate(
+                decision.Source,
+                GunSolution(gun),
+                decision.SpotCeiling,
+                nativeNeedsSpotting);
+        }
+
+        internal static void StepSensorNavalSolution(SensorSystem? sensor)
+        {
+            if (sensor is null || sensor._targetObject is null)
+                return;
+
+            var ship = sensor._baseObject;
+            var target = sensor._targetObject;
+            WeaponSystem? proxyWs = null;
+            var weapons = ship?._obp?._weaponSystems;
+            if (weapons != null && weapons.Count > 0)
+                proxyWs = weapons[0];
+
+            bool observing = sensor is SensorSystemRadar radar
+                ? CanRadarObserveTarget(proxyWs, radar, target, readOnly: false)
+                : CanOpticalDirectorObserveTarget(proxyWs as WeaponSystemGun, ship, sensor, target, readOnly: false);
+
+            if (!observing)
+                return;
+
+            sensor.ResolveFireControlProfile();
+            float mult = sensor._fcSolutionGainRate;
+            if (ship?._crew != null)
+                mult *= ship._crew._fcSolutionRateMultiplier;
+            mult *= GunObservationModel.LocalSolutionLightMultiplier(sensor.GetFireControlLightFactor());
+            SensorUtils.BuildSolution(
+                ref sensor._solution,
+                ref SensorPrevHeading(sensor),
+                ref SensorPrevSpeed(sensor),
+                ref SensorFirstCheckDone(sensor),
+                target,
+                sensor._mountObject,
+                mult);
+            if (sensor._solution < sensor._fcMinSolution)
+                sensor._solution = sensor._fcMinSolution;
+        }
+
+        internal static void TryGetGunObservationSnapshot(
+            WeaponSystemGun? gun,
+            out GunObservationSource source,
+            out float spotCeiling)
+        {
+            source = GunObservationSource.None;
+            spotCeiling = 0f;
+            if (gun is null)
+                return;
+            if (gun._targetObject is not null)
+            {
+                var d = EvaluateGunObservation(gun, gun._targetObject, readOnly: true);
+                source = d.Source;
+                spotCeiling = d.SpotCeiling;
+            }
+            else if (_gunStates.TryGetValue(gun, out var st))
+            {
+                source = st.LastObservation.Source;
+                spotCeiling = st.LastObservation.SpotCeiling;
+            }
+        }
+
         internal static void RecordGunSplash(WeaponSystemGun gun)
         {
             if (gun is null)
                 return;
             var state = GetOrCreateGunState(gun);
             var director = ResolveGunDirector(gun);
-            bool roundTracking = GetGunRoundTrackingSensor(gun) != null;
-            state.Splashes.Enqueue(gun._targetObject, director, roundTracking);
+            double now = GameTime.missionElapsedTime;
+            float fullTof = (gun._projectileToTargetTime > 0.0 && gun._projectileToTargetTime < 10000.0)
+                ? (float)gun._projectileToTargetTime
+                : 0f;
+            var decision = EvaluateGunObservation(gun, gun._targetObject, readOnly: false);
+
+            // Stamp spotting gate ONLY after a shot has actually fired (fixes vanilla short-range starvation).
+            GunCanFireSpotShotTime(gun) = now + fullTof + decision.RelayDelaySeconds;
+
+            var splashes = GunPendingSplashes(gun);
+            if (splashes != null && splashes.Count > 0 && decision.RelayDelaySeconds > 0f)
+            {
+                int last = splashes.Count - 1;
+                Vector2 s = splashes[last];
+                splashes[last] = new Vector2(s.x + decision.RelayDelaySeconds, s.y);
+            }
+
+            bool overflow = state.Splashes.Enqueue(gun._targetObject, director, decision.UsesRoundTracking, now, fullTof);
+            if (overflow && splashes != null && splashes.Count > GunSplashLedger.DefaultCapacity)
+                splashes.RemoveAt(0);
         }
 
         internal static void ProcessGunSplash(WeaponSystemGun gun)
@@ -1125,37 +1582,61 @@ namespace SPEAR.Guns
                 return;
 
             var splash = splashes[0];
+            var state = GetOrCreateGunState(gun);
+            var decision = EvaluateGunObservation(gun, gun._targetObject, readOnly: false);
+
+            // Mid-flight round-tracking loss: defer splash once from 0.5x TOF to actual impact (+ relay delay).
+            if (state.Splashes.TryPeekMeta(
+                    gun._targetObject,
+                    out _,
+                    out bool origRoundTracking,
+                    out double fireTime,
+                    out float fullTof,
+                    out bool alreadyDeferred) &&
+                origRoundTracking &&
+                !decision.UsesRoundTracking &&
+                !alreadyDeferred &&
+                fullTof > 0f)
+            {
+                float impactTime = (float)(fireTime + fullTof + decision.RelayDelaySeconds);
+                if (impactTime > GameTime.missionElapsedTime + 0.05)
+                {
+                    state.Splashes.MarkHeadDeferred();
+                    splashes[0] = new Vector2(impactTime, splash.y);
+                    return;
+                }
+            }
+
             splashes.RemoveAt(0);
 
-            var state = GetOrCreateGunState(gun);
-            if (!state.Splashes.TryDequeueValid(gun._targetObject, out var origDirectorObj, out bool origRoundTracking))
+            if (!state.Splashes.TryDequeueValid(gun._targetObject, out var origDirectorObj, out _))
+                return;
+            if (!decision.CanObserve)
                 return;
 
             var origDirector = origDirectorObj as SensorSystem;
-            bool directorStillValid = origDirector != null && IsSensorAliveAndOn(origDirector) &&
-                DoesGunHaveSensorSupport(gun, origDirector, gun._targetObject, readOnly: false);
+            bool directorStillValid = false;
+            if (decision.Source != GunObservationSource.ThirdPartySpotter &&
+                origDirector is not null &&
+                IsSensorAliveAndOn(origDirector) &&
+                DoesGunHaveSensorSupport(gun, origDirector, gun._targetObject, readOnly: false))
+            {
+                directorStillValid = origDirector is SensorSystemRadar origRadar
+                    ? CanRadarObserveTarget(gun, origRadar, gun._targetObject, readOnly: false)
+                    : CanOpticalDirectorObserveTarget(gun, gun._baseObject, origDirector, gun._targetObject, readOnly: false);
+            }
 
-            bool roundTracking = origRoundTracking && directorStillValid && origDirector!._fcTracksRounds;
-            bool canVisualObserve = GunFireControlModel.CanObserveFallOfShot(
-                Singleton<DynamicSky>.Instance != null ? Singleton<DynamicSky>.Instance.getSunlightIntensity() : 1f,
-                anyRadarAssociated: false);
-
-            if (!roundTracking && !directorStillValid && !canVisualObserve)
-                return;
-
-            float quality = GunFireControlModel.SpotQuality(splash.y * 67.200066f, roundTracking);
-            float bonus = Utils.RandomFloat(0.1f, 0.15f) * quality;
+            float quality = GunFireControlModel.SpotQuality(splash.y * 67.200066f, decision.UsesRoundTracking);
+            float rawBonus = Utils.RandomFloat(0.1f, 0.15f) * quality;
 
             if (directorStillValid && origDirector is not null && ReferenceEquals(origDirector._targetObject, gun._targetObject))
             {
-                origDirector._solution += bonus;
-                if (origDirector._solution > 1f)
-                    origDirector._solution = 1f;
+                float next = origDirector._solution + rawBonus * decision.BonusScale;
+                origDirector._solution = next > 1f ? 1f : next;
             }
-            else if (directorStillValid || canVisualObserve)
+            else
             {
-                float sol = GunSolution(gun) + bonus;
-                GunSolution(gun) = sol > 1f ? 1f : sol;
+                GunSolution(gun) = GunObservationModel.ApplySpottedSolution(GunSolution(gun), rawBonus, in decision);
             }
         }
 
@@ -1166,7 +1647,7 @@ namespace SPEAR.Guns
             float bestSolution = 0f;
             bool foundSupporting = false;
 
-            if (sensors != null && target != null)
+            if (sensors != null && target is not null)
             {
                 for (int i = 0; i < sensors.Count; i++)
                 {
@@ -1176,6 +1657,11 @@ namespace SPEAR.Guns
                     if (!DoesGunHaveSensorSupport(gun, sensor, target, readOnly: false))
                         continue;
                     if (!ReferenceEquals(sensor._targetObject, target))
+                        continue;
+                    bool obs = sensor is SensorSystemRadar radar
+                        ? CanRadarObserveTarget(gun, radar, target, readOnly: false)
+                        : CanOpticalDirectorObserveTarget(gun, gun._baseObject, sensor, target, readOnly: false);
+                    if (!obs)
                         continue;
                     foundSupporting = true;
                     if (sensor._solution > bestSolution)
@@ -1189,7 +1675,12 @@ namespace SPEAR.Guns
                 return;
             }
 
+            var state = GetOrCreateGunState(gun);
+            if (!HasOwnVisualObservation(gun._baseObject, target, state, out float lightFactor))
+                return;
+
             float crewMult = gun._baseObject?._crew != null ? gun._baseObject._crew._fcSolutionRateMultiplier : 1f;
+            float mult = crewMult * GunObservationModel.LocalSolutionLightMultiplier(lightFactor);
             SensorUtils.BuildSolution(
                 ref GunSolution(gun),
                 ref GunPrevHeading(gun),
@@ -1197,7 +1688,7 @@ namespace SPEAR.Guns
                 ref GunFirstCheckDone(gun),
                 target,
                 gun._mountObject,
-                crewMult);
+                mult);
         }
 
         private static bool DoesGunHaveSensorSupport(WeaponSystemGun gun, SensorSystem sensor, ObjectBase? target, bool readOnly)
@@ -1234,6 +1725,14 @@ namespace SPEAR.Guns
                     continue;
                 if (IsManagedSingleTargetDirector(sensor) && !DoesGunHaveSensorSupport(gun, sensor, target, readOnly))
                     continue;
+                if (target is not null)
+                {
+                    bool obs = sensor is SensorSystemRadar radar
+                        ? CanRadarObserveTarget(gun, radar, target, readOnly)
+                        : CanOpticalDirectorObserveTarget(gun, gun._baseObject, sensor, target, readOnly);
+                    if (!obs)
+                        continue;
+                }
                 sensor.ResolveFireControlProfile();
                 bool isRadar = sensor is SensorSystemRadar;
                 if (best is null || FireControlProfile.IsBetterDirector(isRadar, sensor._fcSolutionGainRate, bestIsRadar, best._fcSolutionGainRate))
@@ -1260,6 +1759,9 @@ namespace SPEAR.Guns
                     continue;
                 if (IsManagedSingleTargetDirector(sensor) && !DoesGunHaveSensorSupport(gun, sensor, target, readOnly))
                     continue;
+                if (sensor is SensorSystemRadar radar && target is not null &&
+                    !CanRadarObserveTarget(gun, radar, target, readOnly))
+                    continue;
                 sensor.ResolveFireControlProfile();
                 if (sensor._fcTracksRounds)
                     return sensor;
@@ -1269,23 +1771,13 @@ namespace SPEAR.Guns
 
         internal static bool CanGunObserveFallOfShot(WeaponSystemGun? gun)
         {
-            float sun = Singleton<DynamicSky>.Instance != null ? Singleton<DynamicSky>.Instance.getSunlightIntensity() : 1f;
-            if (GunFireControlModel.CanObserveFallOfShot(sun, anyRadarAssociated: false))
-                return true;
-            var sensors = gun?._vwp?._associatedSensors;
-            if (gun == null || sensors == null)
+            if (gun is null)
                 return false;
-            bool readOnly = _gunPreviewTarget != null;
+            bool readOnly = _gunPreviewTarget is not null;
             var target = readOnly ? _gunPreviewTarget : gun._targetObject;
-
-            for (int i = 0; i < sensors.Count; i++)
-            {
-                var sensor = sensors[i];
-                if (sensor is SensorSystemRadar && IsSensorAliveAndOn(sensor) &&
-                    DoesGunHaveSensorSupport(gun, sensor, target, readOnly))
-                    return true;
-            }
-            return false;
+            if (target is null)
+                return SafeSunlightIntensity() >= Globals._gunSplashSpotMinLight;
+            return EvaluateGunObservation(gun, target, readOnly).CanObserve;
         }
 
         internal static void OnMissileReleased(SensorSystem? sensor)

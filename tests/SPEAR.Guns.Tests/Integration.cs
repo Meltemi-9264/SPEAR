@@ -139,6 +139,8 @@ internal static partial class Program
             (c, m, g) => GunFixedUpdateDirectorPatch.Transpiler(c, m, g), "RefreshGunNavalSolution");
         VerifyDirectorTranspiler(typeof(WeaponSystemGun), nameof(WeaponSystemGun.fire),
             (c, m, _) => GunRecordSplashPatch.Transpiler(c, m), "RecordGunSplash");
+        VerifyDirectorTranspiler(typeof(SensorSystem), nameof(SensorSystem.OnUpdate),
+            (c, m, _) => SensorNavalSolutionPatch.Transpiler(c, m), "StepSensorNavalSolution");
 
         // Regression guard: OnGunTargetChanged and RecordGunSplash MUST stay inside their
         // guarded branches (0 labels on the inserted ldarg.0/call; branch-out label remains on the following instruction).
@@ -158,6 +160,14 @@ internal static partial class Program
             Check(recSplash > 1 && patchedFire[recSplash - 1].labels.Count == 0 &&
                 patchedFire[recSplash].labels.Count == 0 && patchedFire[recSplash + 1].labels.Count > 0,
                 "RecordGunSplash stays inside Naval shooting-mode branch (does not steal skip label)");
+            Check(!patchedFire.Any(i => i.StoresField(AccessTools.Field(typeof(WeaponSystemGun), "_canFireSpotShotTime"))),
+                "H01 premature _canFireSpotShotTime write removed from WeaponSystemGun.fire");
+
+            var sensorUpdate = AccessTools.Method(typeof(SensorSystem), nameof(SensorSystem.OnUpdate));
+            var patchedSensor = SensorNavalSolutionPatch.Transpiler(
+                PatchProcessor.GetOriginalInstructions(sensorUpdate, out _), sensorUpdate).ToList();
+            Check(!patchedSensor.Any(i => i.operand is MethodInfo mi && mi.Name == "BuildSolution"),
+                "H01 SensorSystem.OnUpdate no longer calls BuildSolution directly");
         }
     }
 
@@ -198,12 +208,13 @@ internal static partial class Program
         var errors = new List<string>();
         log.LogEvent += (_, e) => errors.Add(e.Data.ToString());
         Check(GunsPlugin.Initialize(log), string.Join("\n", errors));
-        Check(new Harmony(owner).GetPatchedMethods().Count() == 39, "all hooks present");
+        Check(new Harmony(owner).GetPatchedMethods().Count() == 43, "all hooks present");
         Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(WeaponSystemCIWS), "ResolveFireTick"))
             .Transpilers.Single().owner == owner, "single guarded native resolver");
         MountFixture();
         DirectorFixture();
         TrackAndCueDetours();
+        ObservationAndFeedFixture();
         GunsPlugin.Shutdown();
         Check(!Harmony.HasAnyPatches(owner), "clean shutdown");
         var foreign = new Harmony("spear.tests.conflict");

@@ -47,6 +47,7 @@ internal static partial class Program
                 Arrivals();
                 FireControlTests();
                 TrackAndCueTests();
+                ObservationAndFeedTests();
                 CheckInstructions();
                 using var child = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--detours")
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
@@ -97,7 +98,7 @@ internal static partial class Program
         using var module = ModuleDefinition.ReadModule(path, new ReaderParameters { AssemblyResolver = resolver });
         // No game files are written. Keep every patch target intact. Omit native profiler, Burst
         // and engine-global initialization. Supply a running clock for the standalone mount fixture.
-        foreach (string type in new[] { "ObjectBase", "GameTime", "Globals", "WeaponSystemGun" })
+        foreach (string type in new[] { "ObjectBase", "GameTime", "Globals", "WeaponSystem", "WeaponSystemGun", "SensorSystem" })
         {
             var init = module.GetType("SeaPower." + type).Methods.Single(m => m.Name == ".cctor");
             init.Body = new Mono.Cecil.Cil.MethodBody(init);
@@ -121,22 +122,32 @@ internal static partial class Program
         Check(nullCheck.Previous.OpCode == OpCodes.Ldnull, "base loader checks against null");
         nullCheck.OpCode = OpCodes.Ceq;
         nullCheck.Operand = null;
-        // SensorSystem.get_CanProduceContacts checks `_baseObject != null` via Unity's operator.
-        // Replace with managed reference comparison so blank fixture objects do not run Unity's cctor.
-        var canProduce = module.GetType("SeaPower.SensorSystem").Methods.Single(m => m.Name == "get_CanProduceContacts");
-        foreach (var ins in canProduce.Body.Instructions)
+        // SensorSystem.get_CanProduceContacts and ReactionTime.CutOffFromLink check Unity null via
+        // UnityEngine.Object operators. Replace with managed reference checks in the blank fixture.
+        foreach (var (typeName, methodName) in new[]
         {
-            if (ins.Operand is MethodReference mr && mr.DeclaringType.FullName == "UnityEngine.Object" &&
-                mr.Name == "op_Inequality" && ins.Previous.OpCode == OpCodes.Ldnull)
+            ("SeaPower.SensorSystem", "get_CanProduceContacts"),
+            ("SeaPower.ReactionTime", "CutOffFromLink"),
+            ("SeaPower.ReactionTime", "SideFactor"),
+            ("SeaPower.ObjectBase", "isAirTarget"),
+            ("SeaPower.Vessel", "isSubmerged")
+        })
+        {
+            var m = module.GetType(typeName).Methods.Single(x => x.Name == methodName);
+            foreach (var ins in m.Body.Instructions)
             {
-                ins.OpCode = OpCodes.Cgt_Un;
-                ins.Operand = null;
-            }
-            else if (ins.Operand is MethodReference mr2 && mr2.DeclaringType.FullName == "UnityEngine.Object" &&
-                mr2.Name == "op_Equality" && ins.Previous.OpCode == OpCodes.Ldnull)
-            {
-                ins.OpCode = OpCodes.Ceq;
-                ins.Operand = null;
+                if (ins.Operand is MethodReference mr && mr.DeclaringType.FullName == "UnityEngine.Object" &&
+                    mr.Name == "op_Inequality" && ins.Previous.OpCode == OpCodes.Ldnull)
+                {
+                    ins.OpCode = OpCodes.Cgt_Un;
+                    ins.Operand = null;
+                }
+                else if (ins.Operand is MethodReference mr2 && mr2.DeclaringType.FullName == "UnityEngine.Object" &&
+                    mr2.Name == "op_Equality" && ins.Previous.OpCode == OpCodes.Ldnull)
+                {
+                    ins.OpCode = OpCodes.Ceq;
+                    ins.Operand = null;
+                }
             }
         }
         var ammoLoad = module.GetType("SeaPower.WeaponSystem").Methods.Single(m => m.Name == "LoadAmmoCountFromFile");
@@ -153,6 +164,18 @@ internal static partial class Program
             call.OpCode = OpCodes.Call;
             call.Operand = module.ImportReference(typeof(FixtureStringSplit).GetMethod(adapter));
         }
+        var vesselSub = module.GetType("SeaPower.Vessel").Methods.Single(m => m.Name == "isSubmerged");
+        vesselSub.Body = new Mono.Cecil.Cil.MethodBody(vesselSub);
+        vesselSub.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_0));
+        vesselSub.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+        var randFloat = module.GetType("SeaPower.Utils").Methods.Single(m => m.Name == "RandomFloat" && m.Parameters.Count == 2);
+        randFloat.Body = new Mono.Cecil.Cil.MethodBody(randFloat);
+        randFloat.Body.Instructions.Add(Instruction.Create(OpCodes.Ldarg_0));
+        randFloat.Body.Instructions.Add(Instruction.Create(OpCodes.Ldarg_1));
+        randFloat.Body.Instructions.Add(Instruction.Create(OpCodes.Add));
+        randFloat.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_R4, 0.5f));
+        randFloat.Body.Instructions.Add(Instruction.Create(OpCodes.Mul));
+        randFloat.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
         var pause = module.GetType("SeaPower.GameTime").Methods.Single(m => m.Name == "IsPaused");
         pause.Body = new Mono.Cecil.Cil.MethodBody(pause);
         pause.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_0));

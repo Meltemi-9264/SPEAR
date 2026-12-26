@@ -17,8 +17,11 @@ namespace SPEAR.QA
             Assembly game = ProbeHelpers.FindSpearGameAssembly();
             Type plugin = game?.GetType("SPEAR.Guns.GunsPlugin", false);
             Type coordinator = game?.GetType("SPEAR.Guns.DirectorCoordinator", false);
+            Type feedCoord = game?.GetType("SPEAR.Guns.GunFeedCoordinator", false);
             Type trackCoord = game?.GetType("SPEAR.Guns.CiwsTrackCoordinator", false);
             MethodInfo tryGetTrackSnap = trackCoord?.GetMethod("TryGetTrackSnapshot", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            MethodInfo tryGetGunObsSnap = coordinator?.GetMethod("TryGetGunObservationSnapshot", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            MethodInfo tryGetFeedSnap = feedCoord?.GetMethod("TryGetFeedSnapshot", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 
             bool active = false;
             if (plugin != null)
@@ -275,6 +278,36 @@ namespace SPEAR.QA
                             var resolved = resolveGunDir?.Invoke(null, new object[] { g }) as SensorSystem;
                             var roundTrack = resolveRoundTrack?.Invoke(null, new object[] { g }) as SensorSystem;
                             bool obs = canObserve != null && canObserve.Invoke(null, new object[] { g }) is bool ob && ob;
+                            string observationSource = "";
+                            float spotCeiling = 0f;
+                            if (tryGetGunObsSnap != null)
+                            {
+                                try
+                                {
+                                    var oArgs = new object[] { g, null, 0f };
+                                    tryGetGunObsSnap.Invoke(null, oArgs);
+                                    observationSource = oArgs[1]?.ToString() ?? "";
+                                    if (oArgs[2] is float sc) spotCeiling = sc;
+                                }
+                                catch { }
+                            }
+                            bool continuousHoist = false;
+                            int readyRounds = g._sharedLoadedAmmoCount;
+                            int magazineTotal = g._vwp?._associatedMagazine != null ? g._vwp._associatedMagazine.getTotalAmmunitionCount() : readyRounds;
+                            if (tryGetFeedSnap != null)
+                            {
+                                try
+                                {
+                                    var fArgs = new object[] { g, false, 0, 0 };
+                                    if (tryGetFeedSnap.Invoke(null, fArgs) is bool fOk && fOk)
+                                    {
+                                        if (fArgs[1] is bool ch) continuousHoist = ch;
+                                        if (fArgs[2] is int rr) readyRounds = rr;
+                                        if (fArgs[3] is int mt) magazineTotal = mt;
+                                    }
+                                }
+                                catch { }
+                            }
                             gunsOut.Add(new
                             {
                                 section = g._sectionName,
@@ -286,7 +319,14 @@ namespace SPEAR.QA
                                 pendingSplashes = splashes,
                                 resolvedDirectorSection = resolved?._sectionName ?? "",
                                 roundTrackingDirectorSection = roundTrack?._sectionName ?? "",
-                                canObserveFallOfShot = obs
+                                canObserveFallOfShot = obs,
+                                observationSource,
+                                spotCeiling,
+                                continuousHoist,
+                                readyRounds,
+                                magazineTotal,
+                                isReloading = g._isReloading,
+                                remainingReloadTime = g._remainingReloadTime
                             });
                         }
                     }
