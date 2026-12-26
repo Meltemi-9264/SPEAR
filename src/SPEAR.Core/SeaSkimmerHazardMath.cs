@@ -76,7 +76,7 @@ namespace SPEAR.Core
             "kh-35", "kh35", "3m24", "oniks", "brahmos", "p-800",
             "ss-n-26", "ss_n_26", "3m55", "ss-n-27", "ss_n_27",
             "kalibr", "3m-54", "3m54", "ss_n_30", "ss-n-30", "r_360_neptune",
-            "yj-18", "yj_18", "yj-83", "yj83", "yj_82", "yj-12", "cj-10", "cj_10", "cj10",
+            "yj-18", "yj_18", "yj-83", "yj83", "yj_82", "yj-12", "cj-10", "cj_10", "cj10", "cj-20", "cj_20", "cj20",
             "asm-2", "asm-3", "12ssm", "type12", "type_12", "type17", "type25",
             "ssm-700k", "ssm-750k", "hf-2_blk2", "hf-3",
             // Harpoon Block II & Tactical Tomahawk / Kh-555 & underscore/NATO Workshop variants

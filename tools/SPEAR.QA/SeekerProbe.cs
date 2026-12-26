@@ -74,12 +74,23 @@ namespace SPEAR.QA
                 {
                     object r = kv.Value;
                     if (r == null) continue;
+                    object st = ProbeHelpers.GetMember(r, "State");
+                    object ev = ProbeHelpers.GetMember(r, "LastEval");
                     waveHazardRecords.Add(new
                     {
                         weaponUid = ProbeHelpers.GetInt(r, "MissileUid"),
                         ammoName = ProbeHelpers.GetString(r, "AmmoName"),
                         radaltTier = ProbeHelpers.GetString(r, "RadaltTier"),
-                        altMeters = ProbeHelpers.GetFloat(r, "LastAltMeters")
+                        altMeters = ProbeHelpers.GetFloat(r, "LastAltMeters"),
+                        isOverWater = ProbeHelpers.GetBool(r, "LastIsOverWater"),
+                        isAtRisk = ev != null && ProbeHelpers.GetBool(ev, "IsAtRisk"),
+                        hazardRatePerSec = ev != null ? ProbeHelpers.GetFloat(ev, "HazardRatePerSec") : 0f,
+                        tenSecStrikeProb = ev != null ? ProbeHelpers.GetFloat(ev, "TenSecStrikeProb") : 0f,
+                        adaptiveFloorMeters = ev != null ? ProbeHelpers.GetFloat(ev, "AdaptiveFloorMeters") : 0f,
+                        hsMeters = ev != null ? ProbeHelpers.GetFloat(ev, "SignificantWaveHeightMeters") : 0f,
+                        adaptiveFloorApplied = st != null && ProbeHelpers.GetBool(st, "AdaptiveFloorApplied"),
+                        struckWave = st != null && ProbeHelpers.GetBool(st, "StruckWave"),
+                        hazardAccum = st != null ? ProbeHelpers.GetFloat(st, "HazardAccum") : 0f
                     });
                 }
             }
@@ -91,11 +102,24 @@ namespace SPEAR.QA
                 {
                     object r = kv.Value;
                     if (r == null) continue;
+                    object prof = ProbeHelpers.GetMember(r, "Profile");
+                    object st = ProbeHelpers.GetMember(r, "State");
                     landNavRecords.Add(new
                     {
                         weaponUid = ProbeHelpers.GetInt(r, "MissileUid"),
                         ammoName = ProbeHelpers.GetString(r, "AmmoName"),
-                        targetName = ProbeHelpers.GetString(r, "TargetName")
+                        targetName = ProbeHelpers.GetString(r, "TargetName"),
+                        gnssTier = prof != null ? ProbeHelpers.GetString(prof, "GnssTier") : string.Empty,
+                        hasTercom = prof != null && ProbeHelpers.GetBool(prof, "HasTercom"),
+                        hasDsmac = prof != null && ProbeHelpers.GetBool(prof, "HasDsmac"),
+                        hasTerminalIir = prof != null && ProbeHelpers.GetBool(prof, "HasTerminalIir"),
+                        flags = st != null ? ProbeHelpers.GetString(st, "Flags") : string.Empty,
+                        gnssJammed = ProbeHelpers.GetBool(r, "CachedGnssJammed"),
+                        gnssJamMarginDb = ProbeHelpers.GetFloat(r, "CachedGnssJamMarginDb"),
+                        tercomReliefMeters = st != null ? ProbeHelpers.GetFloat(st, "TercomReliefMeters") : 0f,
+                        dsmacQuality = st != null ? ProbeHelpers.GetFloat(st, "DsmacQuality") : 0f,
+                        cepMeters = st != null ? ProbeHelpers.GetFloat(st, "PositionErrorMeters") : 0f,
+                        appliedOffsetMeters = st != null ? ProbeHelpers.GetFloat(st, "AppliedOffsetMeters") : 0f
                     });
                 }
             }

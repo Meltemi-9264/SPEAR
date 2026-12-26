@@ -2,7 +2,7 @@
 
 [Seeker Docs](README.md) | [Design Spec](SEA_SKIMMER_HAZARDS_AND_LAND_ATTACK_NAV.md) | [Issue #32](https://github.com/lynhan4530/SPEAR/issues/32)
 
-> **Automated QA status:** Live QA **PASSED** (2026-12-27, Sea Power `[stable]` `0.9.3-261216b`, `SPEAR 0.32.0.0`, `patchErrors=0`, `121 FPS`). Offline suite: `tests/SPEAR.Seeker.Tests/WaveHazardAndLandNavTests.cs` (`0 B GC`, 990-munition sweep).
+> **Automated QA status:** Live QA **PASSED** (2026-12-27, Sea Power `[stable]` `0.9.3-261216b`, `SPEAR 0.32.0.0`, `patchErrors=0`, `0` SPEAR errors). Vanilla (`SPEAR-Seeker-06-WaveHazard-LandNav.ini`, `121 FPS`) + 3 Workshop live QA missions (`SPEAR-Seeker-06-Workshop-Skimmers.ini`, `SPEAR-Seeker-06-Workshop-LandNav.ini`, `SPEAR-Seeker-06-Workshop-Round3.ini`, `64–81 FPS`) all verified. Offline suite: `tests/SPEAR.Seeker.Tests/WaveHazardAndLandNavTests.cs` (`0 B GC`, 990-munition sweep).
 
 ---
 
@@ -23,7 +23,7 @@
 | `WH-11` | ASW torpedo-delivery exclusion | `wp_ss-n-14a` (`URPK-4`, `isAswSubmunition=true`) | `RadaltGuidanceTier.None` | Offline |
 | `WH-12` | Era fallback boundary | Unmatched modern ASM `1997` vs `2005` | `1997` = `LegacyAnalog`; `2005` = `ModernDigital` | Offline |
 | `WH-13` | Cox time-step invariance | `dt = 0.02 s × 1000` vs `dt = 0.2 s × 100` (`uid=4242`) | Identical `SurvivalBudget`, `HazardAccum` (`< 1e-4`), and strike result | Offline |
-| `WH-14` | Adaptive floor clear on sea drop | Lower `SeaState` from `6` → `< 4` via F10 | `AdaptiveFloorApplied` & `PrevRadaltLift` reset (`[RADALT LIFT]` cleared) | Code Audit |
+| `WH-14` | Adaptive floor clear on sea drop | Lower `SeaState` from `6` → `< 4` via F10 | `AdaptiveFloorApplied` & `PrevRadaltLift` reset (`[RADALT LIFT]` cleared) | **PASS** *(Live 2026-12-27: SS8→SS2 cleared `adaptiveFloorApplied` to `false` & `adaptiveFloorMeters=0` on all 6 airborne `fr_mm-40_block3`, `knm_nsm_1a`, `swe_RBS15_mk4`)* |
 
 ---
 
@@ -87,3 +87,28 @@
 | `RG-11` | `SPEAR.Loader` & `SPEAR.Game` version parity (`0.32.0.0`) | Release build check |
 | `RG-12` | Manual QA mission units (`usn_bb_iowa` carries `RGM-109C`, `ara_ddg_hercules` carries `MM38`, `usaf_b-52g` `LandAttack` carries `AGM-86C`, `wp_tu-16p` active `Buket_OECM`) | Verified against vanilla INIs |
 | `RG-13` | Throttled `0.25 s` over-water `TerrainUtils.GetHeightAt` cache in 50 Hz sea-skimmer & adaptive radalt loops | Code audit — avoids global terrain lock contention in saturation salvos |
+
+---
+
+## Table E — Workshop Live QA Results (`2026-12-27`, `[stable]` `0.9.3-261216b`)
+
+| ID | Workshop Missile / Launcher | Category Tested | Live Observed Result | Status |
+|---|---|---|---|---|
+| `WS-01` | `fr_mm-40_block3` (`fr_fdi_amiral_ronarc'h`) | `ModernDigital` ARH skimmer | Classified `ModernDigital`; in SS8 rose to `14.68–15.25 m` above `11.275 m` floor (`isAtRisk=false`); reset cleanly on SS8→SS2 | **PASS** *(Live 2026-12-27)* |
+| `WS-02` | `knm_nsm_1a` (`usn_ffg_constellation`) | `ModernDigital` + `IRHoming` | SS6 `6.12 m`; SS8 lifted to `11.25 m` (`adaptiveFloorApplied=true`, `hazardRate=5.1e-5/s`); cleared cleanly on SS8→SS2 | **PASS** *(Live 2026-12-27)* |
+| `WS-03` | `swe_RBS15_mk4` (`swe_fsg_visby_v6`) | `ModernDigital` + `IRHoming` | SS6 `6.14 m`; SS8 lifted to `10.11–10.19 m` climbing to `11.275 m` (`adaptiveFloorApplied=true`, `hazardRate=1.4e-4/s`); cleared cleanly on SS8→SS2 | **PASS** *(Live 2026-12-27)* |
+| `WS-04` | `rfn_3m55` Oniks (`rfn_cvt_20385`) | `ModernDigital` supersonic ARH | SS6 pinned at `5.75 m` (`adaptiveFloorApplied=true`, `hazardRate=4.0e-5/s`); clean hull impact on `Rezvy` | **PASS** *(Live 2026-12-27)* |
+| `WS-05` | `plan_yj-83` (`plan_type_051b_1997`) | `ModernDigital` ultra-low `8 ft` ARH | SS6 pinned at `5.75 m` (`1.2e-5/s`); SS8 lifted to `11.14–11.27 m` (`5.1e-5/s`, `adaptiveFloorApplied=true`) | **PASS** *(Live 2026-12-27)* |
+| `WS-06` | `roc_hf-2_blk2` & `roc_hf-3` (`roc_ffg_cheng_kung`) | `ModernDigital` subsonic & supersonic ARH | SS6 pinned at `5.75 m` (`1.0e-5/s` HF-2 vs `8.2e-5/s` supersonic HF-3 pitch lag); SS8 lifted HF-2 to `10.79–11.27 m` | **PASS** *(Live 2026-12-27)* |
+| `WS-07` | `fr_mm-38` (`ara_ddg_hercules`) | `LegacyAnalog` baseline contrast | SS6 `4.16–4.29 m` (`1.4–1.8e-3/s`, `~140×` ModernDigital); SS8 `3.48 m` (`0.0326/s`, `27.8%` 10 s risk, `adaptiveFloorApplied=false`) | **PASS** *(Live 2026-12-27)* |
+| `WS-08` | `plan_yj-18c` (`plan_type_052d_p1` Strike) | `M-Code` + `TERCOM` + `DSMAC` + `ARH` | Coexisted with `rfRecords` (`ARH Active`); `TercomOverWater→DeniedFlat→FixActive`; locked `DSMAC` (`q=1.0`, CEP `8.0→7.02 m`); resisted `Tu-16P` | **PASS** *(Live 2026-12-27)* |
+| `WS-09` | `plan_cj-10` (`plan_type_052d_p1` Strike) | `M-Code` + `TERCOM` + `DSMAC` + `ModernDigital` | Tracked over water (`28.7 m`) and cleared over land (`isOverWater=false`, `185 m`); `LOS` occlusion (`-99 dB`); locked `DSMAC` (`q=1.0`, CEP `8.0→7.52 m`) | **PASS** *(Live 2026-12-27)* |
+| `WS-10` | `eu_scalp-eg` (`raf_ef2000_fgr4`) | `M-Code` + `TERCOM` + `TerminalIir` (`IRHoming`) | `TercomOverWater→FixActive` (`33.8–35.9 m` relief) `→DeniedFlat`; resisted `Tu-16P` down to `-3.94 dB` | **PASS** *(Live 2026-12-27)* |
+| `WS-11` | `b-2_jassm` (`usaf_b-2_spirit` JASSM) | `M-Code` + `TerminalIir` (NO `TERCOM`) | `hasTercom=false` verified over exact same `33–36 m` relief hills; resisted `Tu-16P` (`-8.58 dB`) | **PASS** *(Live 2026-12-27)* |
+| `WS-12` | `eu_kepd_350` (`eu_ef2000_fgr4`) | `M-Code` + `TERCOM` + `TerminalIir` (`IRHoming`) | `ModernCrpaMCode`, resisted `Tu-16P` (`-9.06` to `-27.2 dB`), `cepMeters=7.0 m` | **PASS** *(Live 2026-12-27)* |
+| `WS-13` | `plaaf_kd-63b` (`plaaf_h-6j`) | `Early GNSS` + `TerminalIir` (`ARH`) | Jammed by `Tu-16P` (`gnssJammed=true`, `+19.2 dB`, CEP `10→33.2 m`, offset `17.9 m`) then recovered (`-9.16 dB`, CEP `18.6 m`) | **PASS** *(Live 2026-12-27)* |
+| `WS-14` | `plaaf_cj-20` (`plaaf_h-6j`) | `M-Code` + `TERCOM` + `DSMAC` + `ModernDigital` | **Bug caught & fixed!** Was misclassified `GnssTier=None` (drifted `59.9 m` over water). After fix: `ModernCrpaMCode`, `GnssActive` (`-22.3 dB` vs `Tu-16P` while `KD-63B` jammed at `+18.9 dB`!), `CEP=8.0 m`, `ModernDigital` radalt | **PASS** *(Live 2026-12-27, post-fix)* |
+| `WS-15` | `fr__mdcn` (`fr_ffg_aquitaine_asw`) | `M-Code` + `TERCOM` + `DSMAC` + `TerminalIir` | **Bug caught & fixed!** Active load order overrides `fr__mdcn` to `GuidanceType=0`; added `DSMAC` alongside `TerminalIir` so `GuidanceType=0` retains scene matching while yielding to active seekers. Re-verified live: `hasDsmac=true, hasTerminalIir=true, cep=7.0 m` | **PASS** *(Live 2026-12-27, post-fix)* |
+| `WS-16` | `idaf_popeye_tv` (`idaf_f-16i_sufa`) | `TVHoming` anti-ship vs land | Excluded from `landNavRecords` against ship target; tracked cleanly in `opticalRecords` (`reacquired=true`, target `Osa`) | **PASS** *(Live 2026-12-27)* |
+| `WS-17` | `fr_aster_30` (`fr_fdi_amiral_ronarc'h`) | Workshop SAM exclusion | Zero entries in `waveHazardRecords` & `landNavRecords` (0 false positives) | **PASS** *(Live 2026-12-27)* |
+| `WS-18` | `dts_gbu-31` (`usaf_f-15e_SE`) / `fr_sbu-54` (`exp_rafale_b`) | Glide bombs (AI drop envelope) | Offline verified (`Early` / `Modern+TerminalIir`); aircraft did not auto-release within standoff window — follow-up manual QA drop optional | Offline verified |

@@ -192,18 +192,24 @@ internal static class WaveHazardAndLandNavTests
         Expect(cj10.HasGnss && cj10.HasTercom && cj10.HasDsmac, "CJ-10 must have GNSS + TERCOM + DSMAC.");
         var cj10k = clf.Classify("plan_cj10k", false, true, true, 2015, 1000f);
         Expect(cj10k.HasGnss && cj10k.HasTercom && cj10k.HasDsmac, "CJ-10K must have GNSS + TERCOM + DSMAC.");
+        var cj20 = clf.Classify("plaaf_cj-20", true, true, true, 2009, 1000f);
+        Expect(cj20.HasGnss && cj20.GnssTier == GnssAntiJamTier.ModernCrpaMCode && cj20.HasTercom && cj20.HasDsmac, "CJ-20 must have Modern GNSS + TERCOM + DSMAC.");
+        var planCj20 = clf.Classify("plan_cj-20", true, true, true, 2009, 1000f);
+        Expect(planCj20.HasGnss && planCj20.GnssTier == GnssAntiJamTier.ModernCrpaMCode && planCj20.HasTercom && planCj20.HasDsmac, "PLAN CJ-20 must have Modern GNSS + TERCOM + DSMAC.");
         var ssm750 = clf.Classify("rok_ssm-750k", true, true, true, 2015, 155f);
         Expect(ssm750.HasGnss && ssm750.HasTercom && ssm750.HasDsmac, "SSM-750K must have GNSS + TERCOM + DSMAC.");
         var yj18c = clf.Classify("plan_yj-18c", false, true, true, 2019, 1050f);
         Expect(yj18c.HasGnss && yj18c.HasTercom && yj18c.HasDsmac, "YJ-18C must have GNSS + TERCOM + DSMAC.");
+        var yj18Sub = clf.Classify("plan_yj18_sub", false, true, true, 2019, 350f);
+        Expect(yj18Sub.HasGnss && yj18Sub.GnssTier == GnssAntiJamTier.ModernCrpaMCode && yj18Sub.HasTercom && yj18Sub.HasDsmac, "plan_yj18_sub must have Modern GNSS + TERCOM + DSMAC.");
 
-        // SCALP-EG / KEPD-350 / MdCN -> TerminalIir
+        // SCALP-EG / KEPD-350 / MdCN -> TerminalIir (MdCN retains DSMAC for GuidanceType=None overrides)
         var scalp = clf.Classify("eu_scalp-eg", false, true, true, 2003, 300f);
         Expect(scalp.HasGnss && scalp.HasTercom && scalp.HasTerminalIir, "SCALP-EG must have GNSS+TERCOM+TerminalIir.");
         var kepd = clf.Classify("eu_kepd_350", false, true, true, 2005, 270f);
         Expect(kepd.HasGnss && kepd.HasTercom && kepd.HasTerminalIir, "KEPD-350 must have GNSS+TERCOM+TerminalIir.");
-        var mdcn = clf.Classify("fr__mdcn", false, true, true, 2017, 540f);
-        Expect(mdcn.HasGnss && mdcn.HasTercom && mdcn.HasTerminalIir, "MdCN must have GNSS+TERCOM+TerminalIir.");
+        var mdcn = clf.Classify("fr__mdcn", true, true, true, 2017, 540f);
+        Expect(mdcn.HasGnss && mdcn.HasTercom && mdcn.HasDsmac && mdcn.HasTerminalIir, "MdCN must have GNSS+TERCOM+DSMAC+TerminalIir.");
 
         // JASSM / JDAM / JDAM-LR / SDB / StormBreaker / AASM / KD-63 / Popeye / Shahed
         var jassm = clf.Classify("b-2_jassm", false, true, true, 2003, 200f);

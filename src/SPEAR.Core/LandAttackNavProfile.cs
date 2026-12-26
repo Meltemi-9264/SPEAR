@@ -265,14 +265,18 @@ namespace SPEAR.Core
                     0.85f, 12f, 0f, 0f, 650f);
             }
 
-            // Kh-101 / Kh-555 / Kalibr 3M-14 / CJ-10 / SSM-750K / YJ-18C / YJ-18B sub.
+            // Kh-101 / Kh-555 / Kalibr 3M-14 / CJ-10 / CJ-20 / KD-20 / SSM-750K / YJ-18C / YJ-18B sub.
             if (Contains(id, "kh-101") || Contains(id, "kh101")
                 || Contains(id, "kh-555") || Contains(id, "kh555")
                 || Contains(id, "3m14") || Contains(id, "3m-14")
                 || Contains(id, "ss_n_30") || Contains(id, "ss-n-30")
                 || Contains(id, "kalibr")
                 || Contains(id, "cj_10") || Contains(id, "cj-10") || Contains(id, "cj10") || Contains(id, "dh-10")
-                || Contains(id, "ssm-750k") || Contains(id, "yj-18c") || Contains(id, "yj-18_sub"))
+                || Contains(id, "cj_20") || Contains(id, "cj-20") || Contains(id, "cj20")
+                || Contains(id, "kd_20") || Contains(id, "kd-20") || Contains(id, "kd20")
+                || Contains(id, "ssm-750k")
+                || Contains(id, "yj-18c") || Contains(id, "yj18c") || Contains(id, "yj_18c")
+                || Contains(id, "yj-18_sub") || Contains(id, "yj18_sub"))
             {
                 return new LandAttackNavProfile(
                     LandAttackNavModes.Ins | LandAttackNavModes.Gnss | LandAttackNavModes.Tercom | LandAttackNavModes.Dsmac,
@@ -290,9 +294,19 @@ namespace SPEAR.Core
                     0.55f, 35f, 35f, 0f, 600f);
             }
 
-            // SCALP-EG / Storm Shadow / TAURUS KEPD-350 / MdCN.
+            // MdCN (SCALP Naval) — some Workshop load orders override GuidanceType=None, so retain
+            // DSMAC scene-matching alongside TerminalIir (yields cleanly whenever an active seeker locks).
+            if (Contains(id, "mdcn"))
+            {
+                return new LandAttackNavProfile(
+                    LandAttackNavModes.Ins | LandAttackNavModes.Gnss | LandAttackNavModes.Tercom | LandAttackNavModes.Dsmac | LandAttackNavModes.TerminalIir,
+                    GnssAntiJamTier.ModernCrpaMCode,
+                    0.40f, 7f, 30f, 7f, 500f);
+            }
+
+            // SCALP-EG / Storm Shadow / TAURUS KEPD-350.
             if (Contains(id, "scalp") || Contains(id, "storm_shadow")
-                || Contains(id, "kepd") || Contains(id, "taurus") || Contains(id, "mdcn"))
+                || Contains(id, "kepd") || Contains(id, "taurus"))
             {
                 return new LandAttackNavProfile(
                     LandAttackNavModes.Ins | LandAttackNavModes.Gnss | LandAttackNavModes.Tercom | LandAttackNavModes.TerminalIir,
