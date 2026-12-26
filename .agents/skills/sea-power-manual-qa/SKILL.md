@@ -8,13 +8,20 @@ When manual QA is needed for a SPEAR or *Sea Power* mod change, produce both del
 
 1. **Playable test mission `.ini` file(s)** in `tests/manual/`, automatically copied to:
    `G:\Program Files (x86)\Steam\steamapps\common\Sea Power\Sea Power_Data\StreamingAssets\user\missions\`
-   so they are immediately playable in-game.
-2. **Companion `.md` file** in `tests/manual/` containing a structured test case table with columns for:
+   so they are immediately playable in-game. Always verify every placed unit's actual vanilla or Workshop mod `.ini` loadout/sensors before writing the mission so no unit is missing the tested equipment, weapon, or sensor.
+2. **Companion `.md` file** in `tests/manual/` (or `docs/internal/<Pillar>/` for deep feature test tables) containing a structured test case table with columns for:
    - **Test Case (ID / Scenario)**
-   - **How to Test**
+   - **How to Test / Inputs**
    - **Condition**
    - **Expected Result**
-   - *(plus pass/fail status)*
+   - *(plus pass/fail or offline/pending status)*
+
+## Core, Regression, Edge-Case & Full-Catalog Coverage
+
+For any non-trivial feature or physics/classifier change, make the test table comprehensive by default:
+- **Core behavior rows** covering every mechanic, mode transition, and degradation path.
+- **Regression & edge-case rows** covering `NaN`/bounds/hitch-`dt`, scene reload/destroy cleanup, hot-loop throttling/0 B GC, UI badge coexistence/handoff, and external profile overrides/clamping.
+- **Full Vanilla + Workshop coverage matrix** covering all relevant unit, weapon, sensor, or platform families (including explicit exclusion rows for out-of-scope categories), backed by an automated offline sweep across the relevant `data/*_tables/*.csv`.
 
 ## Era & Equipment Tier Coverage
 
