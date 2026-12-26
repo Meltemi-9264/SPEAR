@@ -1,6 +1,6 @@
 # Naval gunnery observation conditions & ready-load feed
 
-**Implemented on `feat/guns-observation-and-feed` (`0.34.0.0`, `[stable]` beta).** [Implementation plan](PHASE_4_IMPLEMENTATION_PLAN.md) · [Roadmap](GUNS_ROADMAP.md) · [Source review](GUNS_SOURCE_REVIEW.md) · [Issue #71](https://github.com/lynhan4530/SPEAR/issues/71)
+**Shipped on `main` (`0.34.0.0`, `[stable]` beta).** [Implementation plan](PHASE_4_IMPLEMENTATION_PLAN.md) · [Roadmap](GUNS_ROADMAP.md) · [Source review](GUNS_SOURCE_REVIEW.md) · [Issue #71](https://github.com/lynhan4530/SPEAR/issues/71)
 
 ## Architecture
 

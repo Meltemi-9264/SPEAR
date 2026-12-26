@@ -15,5 +15,6 @@
 9. [Phase 1 logic review](PHASE_1_LOGIC_REVIEW.md) identifies eleven failure modes, their source evidence and the checks required before release.
 10. [Phase 2 implementation plan](PHASE_2_IMPLEMENTATION_PLAN.md) separates safe release, single-target radar assistance and mixed weapons. It adds the stock fit breakdown and verification cases.
 11. [Phase 3 implementation plan](PHASE_3_IMPLEMENTATION_PLAN.md) and [shipped Phase 3 spec](TRACK_QUALITY_AND_CUEING.md) cover observable missile threat assessment, plot freshness, `Cued` vs. `LocalTrack` separation, Phalanx Ku-band EMCON autonomy, and offline/live QA (`U01–U14`, `H01–H09`, `F01–F10`).
+12. [Phase 4 implementation plan](PHASE_4_IMPLEMENTATION_PLAN.md) and [shipped Phase 4 spec](NAVAL_GUNNERY_AND_FEED.md) cover honest naval gunnery observation & spotting (own radar, own visual/EO/IR with LOS, doctrinally bounded third-party visual spotter, 256-slot deferred splash ledger, spotting-gate fix), verified `16.0 rpm` continuous lower-hoist replenishment for unmodified stock `MK45`, `AlternativeWeaponsControl` overlap warning, and offline/live QA (`U01–U18`, `H01–H09`, `W01–W05`, `R01`, `G01–G05`).
 
 Keep new Guns work independent of ExtendedGuidance. Check the installed build again before using the line references.
