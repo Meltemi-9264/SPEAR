@@ -29,13 +29,29 @@ namespace SPEAR.Guns
                 var a = actual[i];
                 var b = expected[i];
                 if (a.opcode != b.opcode || a.blocks.Count != b.blocks.Count ||
-                    !Equals(Operand(actual, a.operand), Operand(expected, b.operand)))
+                    !OperandsEqual(actual, a.operand, expected, b.operand))
                     throw new InvalidOperationException($"Unexpected {original.Name} instruction {i}");
                 for (int j = 0; j < a.blocks.Count; j++)
                     if (a.blocks[j].blockType != b.blocks[j].blockType || a.blocks[j].catchType != b.blocks[j].catchType)
                         throw new InvalidOperationException("Exception region changed");
             }
             return actual;
+        }
+
+        private static bool OperandsEqual(
+            List<CodeInstruction> actualBody, object? actualOperand,
+            List<CodeInstruction> expectedBody, object? expectedOperand)
+        {
+            if (actualOperand is Label[] aLabels && expectedOperand is Label[] bLabels)
+            {
+                if (aLabels.Length != bLabels.Length)
+                    return false;
+                for (int i = 0; i < aLabels.Length; i++)
+                    if (Destination(actualBody, aLabels[i]) != Destination(expectedBody, bLabels[i]))
+                        return false;
+                return true;
+            }
+            return Equals(Operand(actualBody, actualOperand), Operand(expectedBody, expectedOperand));
         }
 
         internal static int Destination(List<CodeInstruction> body, Label label)

@@ -221,6 +221,7 @@ namespace SPEAR.Guns
     [HarmonyPatch(typeof(WeaponSystemGun), nameof(WeaponSystemGun.OnUpdate))]
     internal static class GunFixedUpdateDirectorPatch
     {
+        private static void Prefix(WeaponSystemGun __instance) => GunFeedCoordinator.TickReplenishment(__instance);
         private static void Postfix(WeaponSystemGun __instance) => DirectorCoordinator.AfterGunUpdate(__instance);
 
         internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions,
@@ -302,7 +303,10 @@ namespace SPEAR.Guns
         {
             var body = Read(original, instructions);
             int addIdx = Site(body, Callvirt, "Add");
-            Require(addIdx > 0 && addIdx < body.Count - 1);
+            int spotStoreIdx = Site(body, Stfld, "_canFireSpotShotTime");
+            Require(spotStoreIdx > 0 && spotStoreIdx < addIdx && addIdx < body.Count - 1);
+
+            // Apply edits in descending index order so anchors remain exact.
             var recordMethod = AccessTools.Method(typeof(DirectorCoordinator),
                 nameof(DirectorCoordinator.RecordGunSplash));
             // Append AFTER _pendingSplashes.Add(...) WITHOUT moving labels from body[addIdx + 1]
@@ -313,7 +317,79 @@ namespace SPEAR.Guns
                 new CodeInstruction(Ldarg_0),
                 new CodeInstruction(Call, recordMethod)
             });
+
+            // Remove premature _canFireSpotShotTime write before _shellReloadTime check
+            // (fixes short-range spotting-gate starvation); keep stack balanced via Pop; Pop
+            // and preserve any labels attached to the stfld instruction.
+            var spotLabels = new List<Label>(Labels(body[spotStoreIdx]));
+            body[spotStoreIdx].opcode = Pop;
+            body[spotStoreIdx].operand = null;
+            var popObj = new CodeInstruction(Pop);
+            Labels(popObj).AddRange(spotLabels);
+            body.Insert(spotStoreIdx + 1, popObj);
+            // Put saved labels on the FIRST pop so any branch lands before popping both args.
+            Labels(body[spotStoreIdx]).Clear();
+            Labels(body[spotStoreIdx]).AddRange(spotLabels);
+            Labels(popObj).Clear();
             return body;
+        }
+    }
+
+    [HarmonyPatch(typeof(SensorSystem), nameof(SensorSystem.OnUpdate))]
+    internal static class SensorNavalSolutionPatch
+    {
+        internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            var body = Read(original, instructions);
+            int resolveIdx = Site(body, Call, "ResolveFireControlProfile");
+            int buildIdx = Site(body, Call, "BuildSolution");
+            int minSolIdx = Site(body, Ldfld, "_fcMinSolution", 2, 1);
+            int clampStoreIdx = Site(body, Stfld, "_solution");
+            Require(resolveIdx > 0 && buildIdx > resolveIdx && minSolIdx > buildIdx && clampStoreIdx > minSolIdx);
+
+            int start = resolveIdx - 1; // ldarg.0; call ResolveFireControlProfile
+            Require(start >= 0 && body[start].opcode == Ldarg_0);
+            int end = clampStoreIdx + 1;
+            Require(end < body.Count && Labels(body[end]).Count > 0 && body[end].blocks.Count == 0);
+
+            var stepMethod = AccessTools.Method(typeof(DirectorCoordinator),
+                nameof(DirectorCoordinator.StepSensorNavalSolution));
+            var savedLabels = new List<Label>(Labels(body[start]));
+            body.RemoveRange(start, end - start);
+            var ldThis = new CodeInstruction(Ldarg_0);
+            Labels(ldThis).AddRange(savedLabels);
+            body.InsertRange(start, new[]
+            {
+                ldThis,
+                new CodeInstruction(Call, stepMethod)
+            });
+            return body;
+        }
+    }
+
+    [HarmonyPatch(typeof(WeaponSystemGun), "NeedsSpottingFire")]
+    internal static class GunNeedsSpottingFirePatch
+    {
+        private static void Postfix(WeaponSystemGun __instance, ref bool __result) =>
+            __result = DirectorCoordinator.NeedsGunSpottingFire(__instance, __result);
+    }
+
+    [HarmonyPatch(typeof(WeaponSystem), nameof(WeaponSystem.StartReload))]
+    internal static class GunStartReloadPatch
+    {
+        private static bool Prefix(WeaponSystem __instance) =>
+            !GunFeedCoordinator.SuppressBatchReload(__instance);
+    }
+
+    [HarmonyPatch(typeof(WeaponSystem), nameof(WeaponSystem.CanForceReload))]
+    internal static class GunCanForceReloadPatch
+    {
+        private static bool Prefix(WeaponSystem __instance, ref bool __result)
+        {
+            if (!GunFeedCoordinator.BlockForceReload(__instance))
+                return true;
+            __result = false;
+            return false;
         }
     }
 

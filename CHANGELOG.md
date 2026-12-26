@@ -1,5 +1,22 @@
 # SPEAR changelog
 
+## 0.34.0.0 — Guns & CIWS Phase 4: Naval Gunnery Observation Conditions & Ready-Load Feed (`[stable]` Beta, `Closes #71`)
+
+- **Honest naval gunnery observation & spotting** (`src/SPEAR.Guns/FireControl/GunObservationModel.cs`, `GunSplashLedger.cs`, `Runtime/DirectorCoordinator.cs`, `Patches/DirectorControlPatches.cs`, `Patches/CheckedBody.cs`):
+  - Gates live naval fire-control solution buildup (`SensorSystem.OnUpdate`, `RefreshGunNavalSolution`) and fall-of-shot observation (`ProcessGunSplash`, `CanGunObserveFallOfShot`, `ResolveGunDirector`, `GetGunRoundTrackingSensor`) on actual cached radar detection (`CheckTargetIsDetectableByRadar`, role-checked for surface vs. air), own visual/EO/IR range + terrain LOS (`RangeReaches` + `UnitsHaveDirectlLOS`), and clamped light factors (`[0, 1]`).
+  - Adds doctrinally bounded third-party friendly visual spotter fallback (active C2 only, non-submerged unit with live `IsObservedByVisual`, `+5.0 s` voice-relay delay, `0.5×` splash gain, capped at `0.85` stationary / `0.65` moving, transitioning cleanly out of spotting cadence at ceiling).
+  - Expands `GunSplashLedger` to `256` fixed slots (`0 B` steady-state) with lockstep overflow trimming and single-shot mid-flight deferral to impact when a round-tracking radar is lost mid-flight.
+  - Fixes vanilla short-range spotting-gate starvation by moving `_canFireSpotShotTime` stamping into `RecordGunSplash` after a Naval shot actually fires.
+  - Preserves read-only UI preview purity (`_gunPreviewTarget != null` skips live dish-FOV checks).
+- **Verified continuous lower-hoist replenishment for stock `MK45`** (`src/SPEAR.Guns/FireControl/GunFeedReplenisher.cs`, `Runtime/GunFeedCoordinator.cs`, `Patches/MountLifecycle.cs`):
+  - Models the 6-man crew's `16.0 rpm` (`3.75 s/rd`) lower hoist continuously replenishing the unmodified stock `MK45` 20-round loader drum with automatic idle top-up, reserve clamping, pause/damage/offline freeze, suppressed batch `StartReload()`, disabled `CanForceReload()`, and legacy mid-reload save clearing.
+  - Leaves `MK75`, `MK42`, multi-barrel feeds (`AK-130`, `AK-725`, `MK33`), and all Workshop overrides on exact native batch reload cycles.
+- **QA telemetry & offline verification** (`tools/SPEAR.QA/GunsProbe.cs`, `tests/SPEAR.Guns.Tests/ObservationAndFeedTests.cs`, `ObservationAndFeedDetours.cs`, [NAVAL_GUNNERY_AND_FEED.md](docs/internal/Guns/NAVAL_GUNNERY_AND_FEED.md)):
+  - Added read-only per-gun `observationSource`, `spotCeiling`, `continuousHoist`, `readyRounds`, `magazineTotal`, `isReloading`, and `remainingReloadTime` fields to `GunsProbe`.
+  - Added unit, `0 B` allocation benchmark, IL/label/mutation, Workshop, and isolated Harmony detour suites (`U01–U18`, `H01–H09`, `W01–W05`, `R01`; `43` Guns hooks).
+  - Automatically takes over overlapping gun fire-control hooks from `AlternativeWeaponsControl` (`3820312586`) at startup (`[Guns] OverrideOverlappingGunMods = true` by default) while preserving AWC's UI, orders, and missile features; setting it `false` leaves AWC hooks untouched with a one-time compatibility warning.
+  - Verified live on Steam `[stable]` `0.9.3-261216b` (`G01–G05`, `43` hooks, `0` patch/Guns errors, `96.8 FPS`).
+
 ## 0.33.0.0 — Sea-Skimmer Wave-Crest Strike Risk & Land-Attack Navigation Degradation (`[stable]` Beta, `Closes #32`)
 
 - **Sea-skimmer wave-crest strike risk & adaptive digital RADALT** (`src/SPEAR.Core/SeaSkimmerHazardMath.cs`, `src/SPEAR.Seeker/Patches/SeaSkimmerWaveHazardPatch.cs`):
