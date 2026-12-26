@@ -53,8 +53,9 @@ Adds two physically grounded, zero-GC terminal/navigation realism systems to `SP
 | `*109e*`, `*109m*`, `*tlam*` (Block IV/V) | `INS \| GNSS \| TERCOM \| DSMAC` | `ModernCrpaMCode` | +12 dB AJ margin vs early |
 | `usaf_agm-86c`, `*calcm*` | `INS \| GNSS` | `EarlyMilitaryOrCommercial` | TERCOM removed in CALCM conversion |
 | `kh-55`, `rk-55`, `ss-n-21`, `as-15` | `INS \| TERCOM` | `None` | Soviet Cold War ALCM/SLCM |
-| `KH-101`, `kh-555`, `3m14`, `ss_n_30`, `cj_10` | `INS \| GNSS \| TERCOM \| DSMAC` | `ModernCrpaMCode` | Modern tri-mode LACMs |
-| `scalp`, `storm_shadow`, `kepd`, `taurus`, `mdcn` | `INS \| GNSS \| TERCOM \| TerminalIir` | `ModernCrpaMCode` | Yields to IR/IIR lock on terminal |
+| `KH-101`, `kh-555`, `3m14`, `ss_n_30`, `cj_10`, `cj_20`/`kd_20`, `yj-18c`/`yj18_sub` | `INS \| GNSS \| TERCOM \| DSMAC` | `ModernCrpaMCode` | Modern tri-mode LACMs |
+| `mdcn` (SCALP Naval) | `INS \| GNSS \| TERCOM \| DSMAC \| TerminalIir` | `ModernCrpaMCode` | Retains DSMAC when load order overrides `GuidanceType=None`; yields to active seeker |
+| `scalp`, `storm_shadow`, `kepd`, `taurus` | `INS \| GNSS \| TERCOM \| TerminalIir` | `ModernCrpaMCode` | Yields to IR/IIR lock on terminal |
 | `agm-158a/b`, `jassm`, `agm-154c`, `agm-84k`, `slam` | `INS \| GNSS \| TerminalIir` | `ModernCrpaMCode` | Yields to IR/IIR lock on terminal |
 | `gbu-31/32/38`, `jdam`, `agm-154a`, `b-2_jsow` | `INS \| GNSS` | `EarlyMilitaryOrCommercial` | Pure GNSS/INS |
 | `gbu-39`, `prsm`, `atacms` | `INS \| GNSS` | `ModernCrpaMCode` | Modern anti-jam GNSS/INS |
@@ -70,11 +71,13 @@ Non-LACMs (ATGMs, SAMs, pure ASuW missiles such as `fr_as12`, `usa_bgm-71*`, `us
 - `NominalCepMeters` (clamped `[1.0, 200.0]`)
 
 ### Degradation & Fallback Rules
-1. **L-band GNSS Jamming (`1.0 s` throttled):** Queries `DynamicEwMod.State.EwJammerRegistry.ActiveJammers` for hostile radiating L-band / C2-attack jammers with LOS. `EarlyMilitaryOrCommercial` jams at `+12 dB` threshold; `ModernCrpaMCode` requires `+24 dB`.
-2. **TERCOM Relief Gate (`0.5 s` throttled terrain sample):** Rolling `~2.5 km` relief window over land. Flat terrain (`< 12 m` relief) or open water denies TERCOM fixes; `>= 45 m` relief gives full fix quality pulling CEP toward `~30–35 m`.
-3. **DSMAC Optical/Weather Gate (`<= 4 nm` terminal):** Checks daylight/strobe altitude (`< 250 m` night strobe retains `0.80`), cloud deck below missile, fog, snow, and rain. Clear lock tightens CEP toward `~6–8 m`.
-4. **INS Fallback Drift:** When no aid is active, CEP drifts linearly by `ImuDriftMetersPerSec` up to `MaxDriftMeters`, slewed horizontally (`60 m/s`) onto `Missile._currentKnownTargetPosition` in `CalcEstimatedTargetPosition` postfix and re-clamped to terrain height.
-5. **Terminal IIR Yield:** Missiles with `TerminalIir` yield (`AppliedOffsetMeters = 0`) once `_seeker._lockedOnTarget != null` so Phase 5 IIR homing owns terminal guidance cleanly.
+1. **L-band GNSS Jamming (`1.0 s` throttled):** Queries `DynamicEwMod.State.EwJammerRegistry.ActiveJammers` for hostile radiating strictly `L_Band` jammers with LOS using free-space L1 (`1.575 GHz`) Friis J/S (`10*log10(ERP_W / d_nm^2) + 56.26 dB`). `EarlyMilitaryOrCommercial` jams at `58 dB` J/S; `ModernCrpaMCode` requires `72 dB` J/S.
+2. **TERCOM Relief Gate (`0.5 s` throttled terrain sample):** Rolling two-bucket `~2.5 km` relief window over land. Flat terrain (`< 12 m` relief) or open water denies TERCOM fixes; `>= 45 m` relief gives full fix quality pulling CEP toward `~30–35 m`.
+3. **DSMAC Optical/Weather Gate (`<= 4 nm` terminal):** Checks daylight/strobe altitude (`< 250 m` night strobe retains `0.80`), MSL cloud deck below missile, fog, snow, and rain (`DsmacCep / max(0.25, q)` equilibrium). Clear lock tightens CEP toward `~6–8 m`.
+4. **INS Fallback Drift:** When no aid is active, CEP drifts linearly by `ImuDriftMetersPerSec` up to `MaxDriftMeters`, slewed horizontally (`60 m/s`) onto `Missile._currentKnownTargetPosition` clamped at surface height (`pos.y = max(0, groundY)` when `AppliedOffsetMeters > 2.0 m`).
+5. **Terminal IIR / TV Yield:** Missiles with `TerminalIir` yield (`AppliedOffsetMeters = 0`) unconditionally once `_seeker._lockedOnTarget != null` so active IIR/TV homing owns terminal guidance cleanly.
+
+> **Additional Workshop & saturation QA:** See [SEA_SKIMMER_AND_LAND_NAV_TEST_TABLE.md](SEA_SKIMMER_AND_LAND_NAV_TEST_TABLE.md) (Tables A–E, incl. `WS-01`–`WS-20` across 5 Workshop/IADS missions up to `198` live weapons vs `Type 055 2026`, `Type 052D P4`, `Gorshkov 22350`, `S-400`, `KJ-500`, `Y-9LG`, `J-16D`, `E-2D`, and `EA-18G 2020`).
 
 ---
 

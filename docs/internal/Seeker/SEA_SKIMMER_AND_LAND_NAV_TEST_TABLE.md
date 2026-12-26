@@ -2,7 +2,7 @@
 
 [Seeker Docs](README.md) | [Design Spec](SEA_SKIMMER_HAZARDS_AND_LAND_ATTACK_NAV.md) | [Issue #32](https://github.com/lynhan4530/SPEAR/issues/32)
 
-> **Automated QA status:** Live QA **PASSED** (2026-12-27, Sea Power `[stable]` `0.9.3-261216b`, `SPEAR 0.32.0.0`, `patchErrors=0`, `0` SPEAR errors). Vanilla (`SPEAR-Seeker-06-WaveHazard-LandNav.ini`, `121 FPS`) + 3 Workshop live QA missions (`SPEAR-Seeker-06-Workshop-Skimmers.ini`, `SPEAR-Seeker-06-Workshop-LandNav.ini`, `SPEAR-Seeker-06-Workshop-Round3.ini`, `64–81 FPS`) all verified. Offline suite: `tests/SPEAR.Seeker.Tests/WaveHazardAndLandNavTests.cs` (`0 B GC`, 990-munition sweep).
+> **Automated QA status:** Live QA **PASSED** (2026-12-27, Sea Power `[stable]` `0.9.3-261216b`, `SPEAR 0.33.0.0`, `patchErrors=0`, `0` SPEAR errors). Vanilla (`SPEAR-Seeker-06-WaveHazard-LandNav.ini`, `121 FPS`) + 5 Workshop/IADS live QA missions (`SPEAR-Seeker-06-Workshop-Skimmers.ini`, `SPEAR-Seeker-06-Workshop-LandNav.ini`, `SPEAR-Seeker-06-Workshop-Round3.ini`, `SPEAR-Seeker-06-Workshop-Saturation.ini`, `SPEAR-Seeker-06-Modern-IADS-Saturation.ini`, `24–81 FPS` up to `198` live weapons) all verified. Offline suite: `tests/SPEAR.Seeker.Tests/WaveHazardAndLandNavTests.cs` (`0 B GC`, 990-munition sweep).
 
 ---
 
@@ -84,7 +84,7 @@
 | `RG-08` | `SPEAR.Seeker` steady-state hot loop allocation (`10,000` iterations) | Offline — **0 B allocated** |
 | `RG-09` | Domain naming hygiene (no `Phase*`, `Stage*`, `Epic*`, `Bucket*`, `[P#]`) | `scripts/test-offline.ps1` — 0 leaks |
 | `RG-10` | Regression across all other pillars (`Core`, `Radar`, `IR`, `EW`, `Guns`, `CEC`, Python QA) | `scripts/test-offline.ps1` — 100% pass |
-| `RG-11` | `SPEAR.Loader` & `SPEAR.Game` version parity (`0.32.0.0`) | Release build check |
+| `RG-11` | `SPEAR.Loader` & `SPEAR.Game` version parity (`0.33.0.0`) | Release build check |
 | `RG-12` | Manual QA mission units (`usn_bb_iowa` carries `RGM-109C`, `ara_ddg_hercules` carries `MM38`, `usaf_b-52g` `LandAttack` carries `AGM-86C`, `wp_tu-16p` active `Buket_OECM`) | Verified against vanilla INIs |
 | `RG-13` | Throttled `0.25 s` over-water `TerrainUtils.GetHeightAt` cache in 50 Hz sea-skimmer & adaptive radalt loops | Code audit — avoids global terrain lock contention in saturation salvos |
 

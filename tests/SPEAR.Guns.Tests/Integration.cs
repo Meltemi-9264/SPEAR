@@ -19,6 +19,7 @@ internal static partial class Program
     {
         Check(typeof(WeaponSystemCIWS).Assembly.Location.Length > 0, "unaltered installed reference");
         CiwsMountState.VerifyBindings();
+        CiwsTrackCoordinator.VerifyBindings();
         var stock = new Dictionary<string, string> { ["FireRate"] = "5000", ["Effect"] = "tracer" };
         var resolved = new Dictionary<string, string>(stock);
         Check(StockMount.SameSection(stock, resolved), "unrelated virtual sections do not affect a stock gun");
@@ -34,11 +35,24 @@ internal static partial class Program
             var code = PatchProcessor.GetOriginalInstructions(method, out var gen);
             var patched = (name switch
             {
-                "FireAtTarget" => AimPermission.Transpiler(code, method),
+                "FireAtTarget" => AimPermission.Transpiler(code, method, gen),
                 "OnFixedUpdate" => FiringLoop.Transpiler(code, method, gen),
                 _ => OnboardTotal.Transpiler(code, method)
             }).ToList();
             Check(patched.Count > 0, name);
+            if (name == "FireAtTarget")
+            {
+                int canFire = patched.FindIndex(x => x.operand is MethodInfo m && m.Name == "CanFireOnTarget");
+                int beginEng = patched.FindIndex(x => x.operand is MethodInfo m && m.Name == "BeginEngagement");
+                Check(canFire > 0 && beginEng > canFire, "FireAtTarget gates BeginEngagement on CanFireOnTarget");
+                var mutatedFire = PatchProcessor.GetOriginalInstructions(method, out var fireGen);
+                mutatedFire.RemoveAt(0);
+                bool rejectedFire = false;
+                try { AimPermission.Transpiler(mutatedFire, method, fireGen).ToList(); }
+                catch (InvalidOperationException) { rejectedFire = true; }
+                Check(rejectedFire, "FireAtTarget rejects modified body");
+                continue;
+            }
             if (name != "OnFixedUpdate") continue;
             int Call(string site) => patched.FindIndex(x => x.operand is MethodInfo m && m.Name == site);
             Check(Call("Admit") < Call("ResolveFireTick") && Call("Finish") > Call("ResolveFireTick"), "kill order");
@@ -72,6 +86,17 @@ internal static partial class Program
         int Index(string site) => guarded.FindIndex(i => i.operand is MethodInfo m && m.Name == site);
         Check(Index("TrackFire") < Index("ArrivalAmount") && Index("ArrivalAmount") < Index("ExpectedHitsForBurstHeld") &&
             guarded.Count(i => i.operand is MethodInfo m && m.Name == "SamplePoisson") == 1, "one sampler after arrival gate");
+        Check(guarded.Count(i => i.operand is MethodInfo m && m.Name == "ObserveIncrement") == 1 &&
+            Index("ObserveIncrement") > Index("ArrivalAmount") &&
+            Index("ObserveIncrement") < Index("ExpectedHitsForBurstHeld"), "manual walk-on observation gated");
+        {
+            var mutatedArr = PatchProcessor.GetOriginalInstructions(resolver, out var arrGen);
+            mutatedArr.RemoveAt(0);
+            bool rejectedArr = false;
+            try { ArrivalGuards.Transpiler(mutatedArr, resolver, arrGen).ToList(); }
+            catch (InvalidOperationException) { rejectedArr = true; }
+            Check(rejectedArr, "ResolveFireTick rejects modified body");
+        }
         Check(guarded.Count(i => i.operand is MethodInfo m && m.Name == "Detached") == 1 &&
             guarded.Count(i => i.operand is MethodInfo m && m.Name == "PriorAge") == 1 &&
             guarded.Count(i => i.operand is MethodInfo m && m.Name == "PriorAmount") == 1, "single detached arrival hooks");
@@ -173,11 +198,12 @@ internal static partial class Program
         var errors = new List<string>();
         log.LogEvent += (_, e) => errors.Add(e.Data.ToString());
         Check(GunsPlugin.Initialize(log), string.Join("\n", errors));
-        Check(new Harmony(owner).GetPatchedMethods().Count() == 35, "all hooks present");
+        Check(new Harmony(owner).GetPatchedMethods().Count() == 39, "all hooks present");
         Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(WeaponSystemCIWS), "ResolveFireTick"))
             .Transpilers.Single().owner == owner, "single guarded native resolver");
         MountFixture();
         DirectorFixture();
+        TrackAndCueDetours();
         GunsPlugin.Shutdown();
         Check(!Harmony.HasAnyPatches(owner), "clean shutdown");
         var foreign = new Harmony("spear.tests.conflict");
