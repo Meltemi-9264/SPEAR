@@ -65,6 +65,7 @@ namespace SPEAR.Guns
         internal DirectorConsumerKey Key;
         internal object Target;
         internal bool IsConventionalGun;
+        internal bool IsLocalTrack;
     }
 
     internal struct ReleaseOutcome
@@ -322,7 +323,8 @@ namespace SPEAR.Guns
             object? preLaunchTarget,
             int nativeTargetCount,
             Func<int, object?>? nativeTargetAt,
-            bool hasUnvisitedOperationalSibling)
+            bool hasUnvisitedOperationalSibling,
+            bool isLocalTrack = true)
         {
             if (!sensorUsable || target == null)
                 return false;
@@ -426,7 +428,7 @@ namespace SPEAR.Guns
             // until end-of-tick so reversed update order picks the exact same winner.
             if (hasUnvisitedOperationalSibling || _pendingCount > 0)
             {
-                SubmitIntent(consumer, key, target, isConventionalGun);
+                SubmitIntent(consumer, key, target, isConventionalGun, isLocalTrack);
                 return false;
             }
 
@@ -434,7 +436,7 @@ namespace SPEAR.Guns
             return true;
         }
 
-        internal void SubmitIntent(object consumer, DirectorConsumerKey key, object target, bool isConventionalGun)
+        internal void SubmitIntent(object consumer, DirectorConsumerKey key, object target, bool isConventionalGun, bool isLocalTrack = true)
         {
             for (int i = 0; i < _pendingCount; i++)
             {
@@ -443,6 +445,7 @@ namespace SPEAR.Guns
                     _pending[i].Key = key;
                     _pending[i].Target = target;
                     _pending[i].IsConventionalGun = isConventionalGun;
+                    _pending[i].IsLocalTrack = isLocalTrack;
                     return;
                 }
             }
@@ -453,7 +456,8 @@ namespace SPEAR.Guns
                 Consumer = consumer,
                 Key = key,
                 Target = target,
-                IsConventionalGun = isConventionalGun
+                IsConventionalGun = isConventionalGun,
+                IsLocalTrack = isLocalTrack
             };
         }
 
@@ -494,9 +498,11 @@ namespace SPEAR.Guns
 
             // Pick canonical winner:
             // 1. Existing native target match (if any)
-            // 2. Lowest canonical DirectorConsumerKey (numeric section order, then ordinal name)
+            // 2. Local track priority over cue-only sibling
+            // 3. Lowest canonical DirectorConsumerKey (numeric section order, then ordinal name)
             int winnerIdx = -1;
             bool winnerMatchesNative = false;
+            bool winnerIsLocalTrack = false;
 
             for (int i = 0; i < _pendingCount; i++)
             {
@@ -530,12 +536,15 @@ namespace SPEAR.Guns
                 if (blockedByNative)
                     continue;
 
+                bool candidateIsLocalTrack = _pending[i].IsLocalTrack;
                 if (winnerIdx < 0 ||
                     (matchesNative && !winnerMatchesNative) ||
-                    (matchesNative == winnerMatchesNative && _pending[i].Key.CompareTo(_pending[winnerIdx].Key) < 0))
+                    (matchesNative == winnerMatchesNative && candidateIsLocalTrack && !winnerIsLocalTrack) ||
+                    (matchesNative == winnerMatchesNative && candidateIsLocalTrack == winnerIsLocalTrack && _pending[i].Key.CompareTo(_pending[winnerIdx].Key) < 0))
                 {
                     winnerIdx = i;
                     winnerMatchesNative = matchesNative;
+                    winnerIsLocalTrack = candidateIsLocalTrack;
                 }
             }
 

@@ -27,6 +27,14 @@ namespace SPEAR.Guns
                 b[arrival + 1].opcode == Ldloc_0 && b[quantity].opcode == Ldloc_1 &&
                 quantity < expected && b[expected - 3].opcode == Ldloc_1 &&
                 b[expected - 2].opcode == Ldarg_0 && b[expected - 1].LoadsField(AccessTools.Field(typeof(WeaponSystemCIWS), "_streamHeldDraw")));
+            // Gate Manual walk-on observation increment on local visual observation (0f when blind).
+            // Stack right before `add` is: [this, _roundsObservedAtTarget, increment].
+            int obsStore = Site(b, Stfld, "_roundsObservedAtTarget", 2, 1);
+            Require(obsStore == quantity + 6 && b[obsStore - 1].opcode == Add);
+            Before(b, obsStore - 1,
+                new(Ldarg_0),
+                new(Ldloc_0),
+                new(Call, AccessTools.Method(typeof(CiwsTrackCoordinator), nameof(CiwsTrackCoordinator.ObserveIncrement))));
             // Both observation and the single native sampler consume the same delayed quantity.
             Before(b, arrival, new(Ldarg_0), new(Ldloc_1), Hook(nameof(CiwsMountState.ArrivalAmount)),
                 new(Stloc_1), new(Ldloc_1), new(Ldc_R4, 0f), new(Bgt, resume), new(Ret));

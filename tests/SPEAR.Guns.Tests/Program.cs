@@ -46,6 +46,7 @@ internal static partial class Program
                 Accounting();
                 Arrivals();
                 FireControlTests();
+                TrackAndCueTests();
                 CheckInstructions();
                 using var child = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--detours")
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
