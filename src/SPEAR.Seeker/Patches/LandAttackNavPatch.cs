@@ -249,7 +249,7 @@ namespace SPEAR.Seeker.Patches
             if ((rec.State.Flags & LandAttackNavFlags.TerminalIirYielded) != 0)
                 return;
 
-            if (rec.State.AppliedOffsetMeters <= 0.5f)
+            if (rec.State.AppliedOffsetMeters <= 2.0f)
                 return;
 
             float offsetU = rec.State.AppliedOffsetMeters * SpearUnits.UnityPerMeter;
@@ -258,7 +258,7 @@ namespace SPEAR.Seeker.Patches
             pos.z += rec.State.DriftDirZ * offsetU;
 
             float groundY = TerrainUtils.GetHeightAt(new GeoPosition(pos));
-            pos.y = groundY > 0.001f ? MathF.Max(0f, groundY - 0.03f) : 0f;
+            pos.y = groundY > 0.001f ? groundY : 0f;
             __instance._currentKnownTargetPosition = pos;
             SeekerStateManager.LandNavDriftAppliedEvents++;
         }

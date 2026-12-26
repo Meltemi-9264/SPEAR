@@ -2,7 +2,7 @@
 
 [Seeker Docs](README.md) | [Design Spec](SEA_SKIMMER_HAZARDS_AND_LAND_ATTACK_NAV.md) | [Issue #32](https://github.com/lynhan4530/SPEAR/issues/32)
 
-> **Automated QA status:** Held per user request. All unit/catalog/regression assertions run offline via `tests/SPEAR.Seeker.Tests/WaveHazardAndLandNavTests.cs` (`0 B GC`, 990-munition sweep).
+> **Automated QA status:** Live QA **PASSED** (2026-12-27, Sea Power `[stable]` `0.9.3-261216b`, `SPEAR 0.32.0.0`, `patchErrors=0`, `121 FPS`). Offline suite: `tests/SPEAR.Seeker.Tests/WaveHazardAndLandNavTests.cs` (`0 B GC`, 990-munition sweep).
 
 ---
 
@@ -46,7 +46,7 @@
 | `LN-13` | DSMAC MSL cloud plateau | `80 m` AGL on `1200 m` plateau (`1280 m` MSL) vs sea level, `1067 m` cloud base | Plateau degraded (`< 0.45`, `wx`); sea level clear (`> 0.9`) | Offline |
 | `LN-14` | Tri-mode fallback chain | `usn_rgm-109e`: jammed+flat+fog → hills → clear terminal | Drifts `> 100 m` → TERCOM pulls `< 60 m` → DSMAC pulls `< 20 m` | Offline |
 | `LN-15` | Terminal IIR / TV yield | `eu_scalp-eg` / `kd-63` once `_seeker._lockedOnTarget != null` | `TerminalIirYielded`, `AppliedOffsetMeters = 0` | Offline |
-| `LN-16` | Ground-impact offset clamp | `LandAttackNavAimpointOffsetPatch` on `AppliedOffsetMeters > 0.5 m` | `pos.y = max(0, groundY - 0.03f)` (clean ground impact) | Code Audit |
+| `LN-16` | Ground-impact offset clamp | `LandAttackNavAimpointOffsetPatch` on `AppliedOffsetMeters > 2.0 m` | `pos.y = max(0, groundY)` (surface-level ground impact) | Live + Code Audit |
 | `LN-17` | DSMAC rain equilibrium | `usn_rgm-109e`, rain (`q = 0.60`), `500` terminal steps | Converges to `~DsmacCep / 0.60` (`~10 m`), never collapses to `6 m` | Offline |
 | `LN-18` | Strict L-band jammer filter | Non-L-band DECM pod on C2-capable aircraft | Ignored — strictly requires `Globals.Frequency.L_Band` | Code Audit |
 

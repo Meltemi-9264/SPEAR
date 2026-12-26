@@ -143,12 +143,12 @@ namespace SPEAR.Seeker.Patches
             {
                 SeekerStateManager.WaveCrestStrikeEvents++;
                 DM.Log(
-                    $"{__instance.FullIDData()} ditched into wave crest (SS{env.SeaState}, alt {altMeters:0.1}m, Hs {env.SignificantWaveHeightMeters:0.1}m)",
+                    $"{__instance.FullIDData()} ditched into wave crest (SS{env.SeaState}, alt {altMeters:F1}m, Hs {env.SignificantWaveHeightMeters:F1}m)",
                     DM.EventLogFilters.Destruction);
                 if (SeekerConfig.VerboseLogging)
                 {
                     SeekerPlugin.Log?.LogInfo(
-                        $"[Seeker] Wave-crest strike: {__instance.FullIDData()} SS{env.SeaState} alt={altMeters:0.1}m Hs={env.SignificantWaveHeightMeters:0.1}m tier={tier}");
+                        $"[Seeker] Wave-crest strike: {__instance.FullIDData()} SS{env.SeaState} alt={altMeters:F1}m Hs={env.SignificantWaveHeightMeters:F1}m tier={tier}");
                 }
                 __instance.Destruction(new Vector3(pos.x, 0f, pos.z), __instance.transform.rotation, null, createBlastzone: false);
             }

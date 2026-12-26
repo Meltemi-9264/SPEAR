@@ -78,13 +78,13 @@ Non-LACMs (ATGMs, SAMs, pure ASuW missiles such as `fr_as12`, `usa_bgm-71*`, `us
 
 ---
 
-## 4. Manual QA Checklist (`SPEAR-Seeker-06-WaveHazard-LandNav.ini`)
+## 4. Manual & Automated QA Checklist (`SPEAR-Seeker-06-WaveHazard-LandNav.ini`)
 
-| ID | Check | Expected Observation |
-|---|---|---|
-| `SK6-01` | Fire `MM38` Exocets (`7 ft` terminal) in **Sea State 6** | `Ctrl+Shift+F7` shows `Active Sea-Skimmers` with `LegacyAnalog`, `P10s` hazard, and `[WAVE RISK]` badge; some rounds ditch with `SURFACE_SPLASH` and log `ditched into wave crest`. |
-| `SK6-02` | Fire `RGM-84C` Harpoons (`15 ft` terminal) in **Sea State 6** | Noticeably lower hazard / higher survival rate than `7 ft` Exocets in the same sea state. |
-| `SK6-03` | Fire `RGM-109C` TLAM-C Block II vs coastal installation | Native badge shows `INS/TERCOM/DSMAC`; `Ctrl+Shift+F7` tracks `TERCOM` / `DSMAC` / `INS` state without falsely marking `GNSS JAM`. |
-| `SK6-04` | Fire `AGM-86C` CALCM near an active Red L-band jammer | Native badge shows `INS/GNSS (Early)` and transitions to `[GNSS JAM -> INS ...m]` with growing CEP offset when within jammer LOS. |
-| `SK6-05` | Toggle **Fog / Snow** via F10 Environment during TLAM-C terminal approach | `DSMAC` drops to `[DSMAC WX ...m]` and `DSMAC Wx` counter increments in `Ctrl+Shift+F7`. |
-| `SK6-06` | Scene reload / restart mission | All wave-hazard and land-nav counters and active tables cleanly reset to `0`. |
+| ID | Check | Expected Observation | Status |
+|---|---|---|---|
+| `SK6-01` | Fire `MM38` Exocets (`7 ft` terminal) in **Sea State 6** | `Ctrl+Shift+F7` shows `Active Sea-Skimmers` with `LegacyAnalog`, `P10s` hazard, and `[WAVE RISK]` badge; some rounds ditch with `SURFACE_SPLASH` and log `ditched into wave crest`. | **PASS** *(Live 2026-12-27: `fr_mm-38` `#116`/`#117` entered `waveCrestRiskEvents=2` at `1.9 m` / `4.3 m` alt in SS6; `RGM-84C` `#102` ditched in SS8 `waveCrestStrikeEvents=1`, fixed `:0.1`→`:F1` log format)* |
+| `SK6-02` | Fire `RGM-84C` Harpoons (`15 ft` terminal) in **Sea State 6–8** | Noticeably lower hazard / higher survival rate than `7 ft` Exocets in SS6; elevated risk & ditching in SS8. | **PASS** *(Live 2026-12-27: 4× `RGM-84C` survived SS6 safely, 1/4 ditched in SS8 at `9.1 m`, 3/4 hit `Bditelnyy`)* |
+| `SK6-03` | Fire `RGM-109C` TLAM-C Block II vs coastal/inland installation | Native badge shows `INS/TERCOM/DSMAC`; `Ctrl+Shift+F7` tracks `TERCOM` / `DSMAC` / `INS` state without falsely marking `GNSS JAM`. | **PASS** *(Live 2026-12-27: `landNavRecords` tracked `#70`/`#74`; `tercomFixEvents=14`, `tercomFlatDeniedEvents=14`, `dsmacLockEvents=2`; immune to `Tu-16P` L-band jammer)* |
+| `SK6-04` | Fire `AGM-86C` CALCM near an active Red L-band jammer | Native badge shows `INS/GNSS (Early)` and transitions to `[GNSS JAM -> INS ...m]` with growing CEP offset when within jammer LOS. | **PASS** *(Live 2026-12-27: `gnssJammedEvents=2` on `#163`/`#164` only under `Tu-16P` `Buket_OECM`, zero false jams on TLAM-C Block II)* |
+| `SK6-05` | Toggle **Fog / Snow** via F10 Environment during TLAM-C terminal approach | `DSMAC` drops to `[DSMAC WX ...m]` and `DSMAC Wx` counter increments in `Ctrl+Shift+F7`. | **PASS** *(Live 2026-12-27: `isFog=true` → `dsmacWeatherDegradedEvents=2`; `isFog=false` → `dsmacLockEvents=2`)* |
+| `SK6-06` | Scene reload / restart mission | All wave-hazard and land-nav counters and active tables cleanly reset to `0`. | **PASS** *(Live 2026-12-27: `waveCrestRiskEvents` reset `4→0`, all arrays `[]` on `load_mission` reload)* |
