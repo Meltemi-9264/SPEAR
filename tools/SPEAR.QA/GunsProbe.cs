@@ -17,6 +17,8 @@ namespace SPEAR.QA
             Assembly game = ProbeHelpers.FindSpearGameAssembly();
             Type plugin = game?.GetType("SPEAR.Guns.GunsPlugin", false);
             Type coordinator = game?.GetType("SPEAR.Guns.DirectorCoordinator", false);
+            Type trackCoord = game?.GetType("SPEAR.Guns.CiwsTrackCoordinator", false);
+            MethodInfo tryGetTrackSnap = trackCoord?.GetMethod("TryGetTrackSnapshot", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 
             bool active = false;
             if (plugin != null)
@@ -208,6 +210,35 @@ namespace SPEAR.QA
                                 }
                                 catch { }
                             }
+                            string sensingClass = "";
+                            string trackState = "";
+                            string trackSource = "";
+                            float localTrackAge = 0f;
+                            float cpaMeters = 0f;
+                            bool hasLiveOwnTrack = false;
+                            bool hasLiveSharedCue = false;
+                            bool canObserveWalkOn = false;
+                            if (tryGetTrackSnap != null)
+                            {
+                                try
+                                {
+                                    var tArgs = new object[] { c, null };
+                                    if (tryGetTrackSnap.Invoke(null, tArgs) is bool tOk && tOk && tArgs[1] != null)
+                                    {
+                                        object ts = tArgs[1];
+                                        Type tst = ts.GetType();
+                                        sensingClass = tst.GetField("SensingClass", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts)?.ToString() ?? "";
+                                        trackState = tst.GetField("TrackState", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts)?.ToString() ?? "";
+                                        trackSource = tst.GetField("TrackSource", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts)?.ToString() ?? "";
+                                        if (tst.GetField("LocalTrackAge", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts) is float lta) localTrackAge = lta;
+                                        if (tst.GetField("CpaMeters", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts) is float cm) cpaMeters = cm;
+                                        if (tst.GetField("HasLiveOwnTrack", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts) is bool hot) hasLiveOwnTrack = hot;
+                                        if (tst.GetField("HasLiveSharedCue", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts) is bool hsc) hasLiveSharedCue = hsc;
+                                        if (tst.GetField("CanObserveWalkOn", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(ts) is bool cow) canObserveWalkOn = cow;
+                                    }
+                                }
+                                catch { }
+                            }
                             ciwsOut.Add(new
                             {
                                 section = c._sectionName,
@@ -224,7 +255,15 @@ namespace SPEAR.QA
                                 liveFcGain,
                                 hasSnapshot = hasSnap,
                                 snapFcMode,
-                                snapFcGain
+                                snapFcGain,
+                                sensingClass,
+                                trackState,
+                                trackSource,
+                                localTrackAge,
+                                cpaMeters,
+                                hasLiveOwnTrack,
+                                hasLiveSharedCue,
+                                canObserveWalkOn
                             });
                         }
                         else if (w is WeaponSystemGun g)

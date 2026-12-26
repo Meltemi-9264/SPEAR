@@ -11,7 +11,7 @@ namespace SPEAR.Guns
     [HarmonyPatch(typeof(WeaponSystemCIWS), "FireAtTarget")]
     internal static class AimPermission
     {
-        internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original, ILGenerator generator)
         {
             var body = Read(original, instructions);
             int aligned = Site(body, Stfld, "_isAligned", 2, 1);
@@ -27,10 +27,21 @@ namespace SPEAR.Guns
             int reaction = Site(body, Ldfld, "_reactionReadyTime") - 2;
             Require(reaction > 0 && reaction < aligned && body[reaction].opcode == Call &&
                 body[reaction].operand is MethodInfo rmi && rmi.Name == "get_missionElapsedTime");
+            // Gate BeginEngagement on local fire-control track so cue-only mounts pre-slew without engaging.
+            int beginEng = Site(body, Call, "BeginEngagement");
+            Require(beginEng > reaction && beginEng < aligned && beginEng + 1 < body.Count &&
+                body[beginEng - 1].LoadsField(AccessTools.Field(typeof(WeaponSystemCIWS), "_currentClosestTarget")) &&
+                body[beginEng - 2].opcode == Ldarg_0 &&
+                body[beginEng - 3].opcode == Ldarg_0);
+            var skipBegin = generator.DefineLabel();
+            Labels(body[beginEng + 1]).Add(skipBegin);
             Before(body, reset, new(Ldarg_0), Hook(nameof(CiwsMountState.CanResetRanging)),
                 new(Brfalse, body[reset - 1].operand));
             body[firing].opcode = Call;
             body[firing].operand = Hook(nameof(CiwsMountState.Aligned)).operand;
+            Before(body, beginEng - 3, new(Ldarg_0),
+                new(Call, AccessTools.Method(typeof(CiwsTrackCoordinator), nameof(CiwsTrackCoordinator.CanFireOnTarget))),
+                new(Brfalse, skipBegin));
             Before(body, reaction, new(Ldarg_0),
                 new(Call, AccessTools.Method(typeof(DirectorCoordinator), nameof(DirectorCoordinator.BeforeCiwsFireAtTarget))));
             return body;

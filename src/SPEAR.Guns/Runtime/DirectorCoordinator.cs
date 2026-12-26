@@ -632,6 +632,7 @@ namespace SPEAR.Guns
                     rec.NativeTargetAt);
 
                 bool waitSibling = HasUnvisitedOperationalSibling(sensor, ciws);
+                bool isLocalTrack = CiwsTrackCoordinator.IsLocalTrackPriority(ciws, target);
                 rec.Lease.Request(
                     ciws,
                     key,
@@ -642,7 +643,8 @@ namespace SPEAR.Guns
                     sensor._preLaunchTargetObject,
                     NativeTargetCount(sensor),
                     rec.NativeTargetAt,
-                    waitSibling);
+                    waitSibling,
+                    isLocalTrack);
             }
         }
 
@@ -718,6 +720,49 @@ namespace SPEAR.Guns
             }
 
             return fc;
+        }
+
+        /// <summary>
+        /// Read-only preview of the mount's current FireControlClass without mutating any lease.
+        /// </summary>
+        internal static FireControlClass PeekCiwsFireControl(
+            FireControlMode? authored,
+            WeaponSystemCIWS ciws,
+            ObjectBase? target)
+        {
+            var sensors = ciws?._vwp?._associatedSensors;
+            if (ciws is null || sensors == null)
+                return FireControl.Classify(authored, sensors, ignoreDamage: false);
+            return ClassifyWithFilter(authored, sensors, ciws, target, readOnly: true);
+        }
+
+        /// <summary>
+        /// Read-only lookup of the best usable targeting radar currently supporting (ciws, target).
+        /// For single-target managed directors, requires an active lease for (ciws, target).
+        /// </summary>
+        internal static SensorSystemRadar? GetActiveCiwsDirector(WeaponSystemCIWS? ciws, ObjectBase? target)
+        {
+            var sensors = ciws?._vwp?._associatedSensors;
+            if (ciws is null || sensors == null || target is null)
+                return null;
+
+            SensorSystemRadar? best = null;
+            for (int i = 0; i < sensors.Count; i++)
+            {
+                if (!(sensors[i] is SensorSystemRadar radar) || radar._type != SensorSystemRadar.RadarType.Targeting)
+                    continue;
+                if (!IsSensorUsable(radar))
+                    continue;
+                if (IsManagedSingleTargetDirector(radar))
+                {
+                    if (!_directors.TryGetValue(radar, out var rec) || !rec.Lease.HasActiveGrant(ciws, target, sensorUsable: true))
+                        continue;
+                }
+                radar.ResolveFireControlProfile();
+                if (best is null || FireControlProfile.IsBetterDirector(true, radar._fcSolutionGainRate, true, best._fcSolutionGainRate))
+                    best = radar;
+            }
+            return best;
         }
 
         internal static void CopyBurstFcToFlight(WeaponSystemCIWS? ciws, ObjectBase? target, CiwsFlight? flight)

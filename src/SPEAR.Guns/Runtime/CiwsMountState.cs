@@ -173,9 +173,11 @@ namespace SPEAR.Guns
         internal static bool CanResetRanging(WeaponSystemCIWS gun) => Find(gun) == null || !Volley(gun);
 
         // Only this native branch has passed acquisition, arc, reaction, alignment AND range.
+        // Cue-only mounts stay aligned (pre-slew) without authorizing or starting fire.
         internal static bool Aligned(WeaponSystemCIWS gun)
         {
             var state = Find(gun);
+            if (!CiwsTrackCoordinator.CanFireOnTarget(gun)) return true;
             if (state != null) state._authorized = true;
             return gun._isFiring;
         }
@@ -255,10 +257,12 @@ namespace SPEAR.Guns
         internal static float TrackAge(float age, WeaponSystemCIWS gun, ObjectBase target)
         {
             if (ReferenceEquals(Tracked(gun), target) || !ReferenceEquals(Burst(gun), target) ||
-                !ReferenceEquals(Flying(gun), target)) return age;
+                !ReferenceEquals(Flying(gun), target))
+                return CiwsTrackCoordinator.ResolveLocalTrackAge(age, gun, target);
             var state = Find(gun);
-            return state != null && state.Flight.Pending(target)
-                ? (float)Math.Max(0, GameTime.missionElapsedTime - state.Flight.TrackStart) : age;
+            if (state != null && state.Flight.Pending(target))
+                return (float)Math.Max(0, GameTime.missionElapsedTime - state.Flight.TrackStart);
+            return CiwsTrackCoordinator.ResolveLocalTrackAge(age, gun, target);
         }
 
         // Called only after native validity, tracking and flight-clock initialization.
@@ -275,7 +279,10 @@ namespace SPEAR.Guns
                 travel, state._grant, clock);
             DirectorCoordinator.CopyBurstFcToFlight(gun, target, state.Flight);
             state.Flight.HeldDraw = Draw(gun);
-            if (ReferenceEquals(Tracked(gun), target)) state.Flight.TrackStart = TrackStart(gun);
+            if (CiwsTrackCoordinator.TryGetLocalTrackStartTime(gun, target, out double localStart))
+                state.Flight.TrackStart = localStart;
+            else if (ReferenceEquals(Tracked(gun), target))
+                state.Flight.TrackStart = TrackStart(gun);
             if (!overflow && state.Flight.Overflow)
                 GunsPlugin.Log?.LogWarning("[Guns] Arrival interval capacity exceeded. Leaving stream native.");
         }

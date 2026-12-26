@@ -55,6 +55,7 @@ namespace SPEAR.Guns
         {
             DirectorCoordinator.OnWeaponLoaded(__instance);
             if (!(__instance is WeaponSystemCIWS gun)) return;
+            CiwsTrackCoordinator.ClearMountOnLoad(gun);
             var state = CiwsMountState.Find(gun);
             if (state == null) return;
             string? saved = __2 || !gun._loadedAmmunitionCount.ContainsKey(state.Ammo)
