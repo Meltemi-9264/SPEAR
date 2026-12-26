@@ -14,7 +14,7 @@
 - **QA telemetry & offline verification** (`tools/SPEAR.QA/GunsProbe.cs`, `tests/SPEAR.Guns.Tests/ObservationAndFeedTests.cs`, `ObservationAndFeedDetours.cs`, [NAVAL_GUNNERY_AND_FEED.md](docs/internal/Guns/NAVAL_GUNNERY_AND_FEED.md)):
   - Added read-only per-gun `observationSource`, `spotCeiling`, `continuousHoist`, `readyRounds`, `magazineTotal`, `isReloading`, and `remainingReloadTime` fields to `GunsProbe`.
   - Added unit, `0 B` allocation benchmark, IL/label/mutation, Workshop, and isolated Harmony detour suites (`U01–U18`, `H01–H09`, `W01–W05`, `R01`; `43` Guns hooks).
-  - Emits a one-time startup warning when `AlternativeWeaponsControl` (`3820312586`) is also installed on `WeaponSystemGun.OnUpdate`, listing the five overlapping gun fire-control config keys (`BigGunsLocalSolution`, `LocalControlKeepsFiring`, `GunOneDirector`, `GunChannelLimit`, `StrictEmconOpticalShare = 0`).
+  - Automatically takes over overlapping gun fire-control hooks from `AlternativeWeaponsControl` (`3820312586`) at startup (`[Guns] OverrideOverlappingGunMods = true` by default) while preserving AWC's UI, orders, and missile features; setting it `false` leaves AWC hooks untouched with a one-time compatibility warning.
   - Verified live on Steam `[stable]` `0.9.3-261216b` (`G01–G05`, `43` hooks, `0` patch/Guns errors, `96.8 FPS`).
 
 ## 0.33.0.0 — Sea-Skimmer Wave-Crest Strike Risk & Land-Attack Navigation Degradation (`[stable]` Beta, `Closes #32`)

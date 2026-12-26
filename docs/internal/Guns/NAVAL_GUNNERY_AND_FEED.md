@@ -27,12 +27,8 @@
 
 ## Third-Party Mod Compatibility
 
-- **`AlternativeWeaponsControl` (Workshop `3820312586`):** Also patches `WeaponSystemGun.OnUpdate`, `NeedsSpottingFire`, `CanObserveFallOfShot`, and `GetFireControlSensor`. At startup, `GunsPlugin` emits a single warning if `com.rgreat.seapower.alternativeweaponscontrol` is detected on `WeaponSystemGun.OnUpdate`. For SPEAR naval gunnery observation and spotting behavior, set these overlapping keys in `StreamingAssets/user/AlternativeWeaponsControl/AlternativeWeaponsControl.cfg`:
-  - `BigGunsLocalSolution = false`
-  - `LocalControlKeepsFiring = false`
-  - `GunOneDirector = false`
-  - `GunChannelLimit = false`
-  - `StrictEmconOpticalShare = 0`
+- **`AlternativeWeaponsControl` (Workshop `3820312586`):** Also patches `WeaponSystemGun.OnUpdate`, `NeedsSpottingFire`, `CanObserveFallOfShot`, `GetFireControlSensor`, `activatePreLaunchGuidance`, and `WeaponSystem.EndEngageTask(bool)` (`EndTaskPrefix`/`EndTaskPostfix`).
+- When `[Guns] OverrideOverlappingGunMods = true` (default in `com.spear.seapower.cfg`), `GunsPlugin.ReclaimOverlappingGunControl` automatically yields only those overlapping AWC gun fire-control hooks to SPEAR at startup while preserving all unrelated AWC features (UI, Weapons Tab, Standing Orders, Point Fire, SAM controls, and `EndEngagePrefix` missile repeat). Setting `OverrideOverlappingGunMods = false` leaves AWC hooks untouched and logs a one-time compatibility warning.
 
 ## Live In-Game Verification (Steam `[stable]` `0.9.3-261216b`, `SPEAR 0.34.0.0`, `43` Guns hooks, `0` patch/Guns errors, `96.8 FPS` / `11.18 ms`)
 

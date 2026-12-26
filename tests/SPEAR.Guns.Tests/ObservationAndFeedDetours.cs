@@ -391,6 +391,54 @@ internal static partial class Program
                 DirectorCoordinator.ObservationProbeOverride = (_, s, _) => s != null ? false : (bool?)false;
                 Check(DirectorCoordinator.GetGunRoundTrackingSensor(gun) == null, "W02 Search/DirectedSearch round tracker gated when masked/jammed");
             }
+
+            // H10: AWC overlapping gun fire-control takeover yields only conflicting hooks and preserves unrelated AWC hooks
+            {
+                var awc = new HarmonyLib.Harmony(GunsPlugin.AwcHarmonyOwner);
+                var onUpdate = HarmonyLib.AccessTools.Method(typeof(WeaponSystemGun), nameof(WeaponSystemGun.OnUpdate), Type.EmptyTypes);
+                var needsSpot = HarmonyLib.AccessTools.Method(typeof(WeaponSystemGun), "NeedsSpottingFire", Type.EmptyTypes);
+                var endEngage = HarmonyLib.AccessTools.Method(typeof(WeaponSystem), "EndEngageTask", new[] { typeof(bool) });
+                var noop = new HarmonyLib.HarmonyMethod(typeof(Program), nameof(FakeAwcNoop));
+                var endTaskPrefix = new HarmonyLib.HarmonyMethod(typeof(Program), nameof(EndTaskPrefix));
+                var endEngagePrefix = new HarmonyLib.HarmonyMethod(typeof(Program), nameof(EndEngagePrefix));
+                try
+                {
+                    awc.Patch(onUpdate, prefix: noop);
+                    awc.Patch(needsSpot, prefix: noop);
+                    awc.Patch(endEngage, prefix: endTaskPrefix);
+                    awc.Patch(endEngage, prefix: endEngagePrefix);
+
+                    int reclaimed = GunsPlugin.ReclaimOverlappingGunControl(null);
+                    Check(reclaimed == 3, $"H10 reclaimed 3 overlapping AWC hooks (got {reclaimed})");
+
+                    var onUpdateOwners = HarmonyLib.Harmony.GetPatchInfo(onUpdate)?.Owners;
+                    Check(onUpdateOwners == null || !onUpdateOwners.Contains(GunsPlugin.AwcHarmonyOwner),
+                        "H10 AWC hook removed from WeaponSystemGun.OnUpdate");
+
+                    var spotOwners = HarmonyLib.Harmony.GetPatchInfo(needsSpot)?.Owners;
+                    Check(spotOwners == null || !spotOwners.Contains(GunsPlugin.AwcHarmonyOwner),
+                        "H10 AWC hook removed from WeaponSystemGun.NeedsSpottingFire");
+
+                    var endPrefixes = HarmonyLib.Harmony.GetPatchInfo(endEngage)?.Prefixes;
+                    bool hasEndTask = false;
+                    bool hasEndEngage = false;
+                    if (endPrefixes != null)
+                    {
+                        foreach (var p in endPrefixes)
+                        {
+                            if (p.owner != GunsPlugin.AwcHarmonyOwner) continue;
+                            if (p.PatchMethod.Name == nameof(EndTaskPrefix)) hasEndTask = true;
+                            if (p.PatchMethod.Name == nameof(EndEngagePrefix)) hasEndEngage = true;
+                        }
+                    }
+                    Check(!hasEndTask, "H10 AWC EndTaskPrefix removed from EndEngageTask");
+                    Check(hasEndEngage, "H10 unrelated AWC EndEngagePrefix preserved on EndEngageTask");
+                }
+                finally
+                {
+                    awc.UnpatchSelf();
+                }
+            }
         }
         finally
         {
@@ -398,4 +446,8 @@ internal static partial class Program
             DirectorCoordinator.ThirdPartySpotterOverride = null;
         }
     }
+
+    private static void FakeAwcNoop() { }
+    private static void EndTaskPrefix() { }
+    private static void EndEngagePrefix() { }
 }

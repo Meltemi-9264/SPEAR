@@ -120,7 +120,9 @@ namespace SPEAR.Game
                 RadarPlugin.InitializeCore, RadarPlugin.Shutdown);
             StartPillar(_seekerEnabled, "", "",
                 SeekerPlugin.InitializeCore, SeekerPlugin.Shutdown);
-            _pillarStatuses["Guns"] = GunsPlugin.Initialize(Logger) ? "Built-in active" : "Initialization failed";
+            bool overrideOverlappingGunMods = Config.Bind("Guns", "OverrideOverlappingGunMods", true,
+                "Automatically yield overlapping third-party gun fire-control hooks (such as AlternativeWeaponsControl's local solution, spotting bypass, and director channel hooks) to SPEAR while preserving that mod's UI, orders, and missile features. Changes apply on restart.").Value;
+            _pillarStatuses["Guns"] = GunsPlugin.Initialize(Logger, overrideOverlappingGunMods) ? "Built-in active" : "Initialization failed";
             StartPillar(_cicEnabled, "", "",
                 CicPlugin.InitializeCore, CicPlugin.Shutdown);
             if (RadarPlugin.IsActive || SeekerPlugin.IsActive)
