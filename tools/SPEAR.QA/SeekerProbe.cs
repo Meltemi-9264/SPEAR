@@ -67,6 +67,63 @@ namespace SPEAR.QA
                 }
             }
 
+            var waveHazardRecords = new List<object>();
+            if (ProbeHelpers.GetStaticMember(mgr, "_waveHazardRecords") is IDictionary waveDict)
+            {
+                foreach (DictionaryEntry kv in waveDict)
+                {
+                    object r = kv.Value;
+                    if (r == null) continue;
+                    object st = ProbeHelpers.GetMember(r, "State");
+                    object ev = ProbeHelpers.GetMember(r, "LastEval");
+                    waveHazardRecords.Add(new
+                    {
+                        weaponUid = ProbeHelpers.GetInt(r, "MissileUid"),
+                        ammoName = ProbeHelpers.GetString(r, "AmmoName"),
+                        radaltTier = ProbeHelpers.GetString(r, "RadaltTier"),
+                        altMeters = ProbeHelpers.GetFloat(r, "LastAltMeters"),
+                        isOverWater = ProbeHelpers.GetBool(r, "LastIsOverWater"),
+                        isAtRisk = ev != null && ProbeHelpers.GetBool(ev, "IsAtRisk"),
+                        hazardRatePerSec = ev != null ? ProbeHelpers.GetFloat(ev, "HazardRatePerSec") : 0f,
+                        tenSecStrikeProb = ev != null ? ProbeHelpers.GetFloat(ev, "TenSecStrikeProb") : 0f,
+                        adaptiveFloorMeters = ev != null ? ProbeHelpers.GetFloat(ev, "AdaptiveFloorMeters") : 0f,
+                        hsMeters = ev != null ? ProbeHelpers.GetFloat(ev, "SignificantWaveHeightMeters") : 0f,
+                        adaptiveFloorApplied = st != null && ProbeHelpers.GetBool(st, "AdaptiveFloorApplied"),
+                        struckWave = st != null && ProbeHelpers.GetBool(st, "StruckWave"),
+                        hazardAccum = st != null ? ProbeHelpers.GetFloat(st, "HazardAccum") : 0f
+                    });
+                }
+            }
+
+            var landNavRecords = new List<object>();
+            if (ProbeHelpers.GetStaticMember(mgr, "_landNavRecords") is IDictionary navDict)
+            {
+                foreach (DictionaryEntry kv in navDict)
+                {
+                    object r = kv.Value;
+                    if (r == null) continue;
+                    object prof = ProbeHelpers.GetMember(r, "Profile");
+                    object st = ProbeHelpers.GetMember(r, "State");
+                    landNavRecords.Add(new
+                    {
+                        weaponUid = ProbeHelpers.GetInt(r, "MissileUid"),
+                        ammoName = ProbeHelpers.GetString(r, "AmmoName"),
+                        targetName = ProbeHelpers.GetString(r, "TargetName"),
+                        gnssTier = prof != null ? ProbeHelpers.GetString(prof, "GnssTier") : string.Empty,
+                        hasTercom = prof != null && ProbeHelpers.GetBool(prof, "HasTercom"),
+                        hasDsmac = prof != null && ProbeHelpers.GetBool(prof, "HasDsmac"),
+                        hasTerminalIir = prof != null && ProbeHelpers.GetBool(prof, "HasTerminalIir"),
+                        flags = st != null ? ProbeHelpers.GetString(st, "Flags") : string.Empty,
+                        gnssJammed = ProbeHelpers.GetBool(r, "CachedGnssJammed"),
+                        gnssJamMarginDb = ProbeHelpers.GetFloat(r, "CachedGnssJamMarginDb"),
+                        tercomReliefMeters = st != null ? ProbeHelpers.GetFloat(st, "TercomReliefMeters") : 0f,
+                        dsmacQuality = st != null ? ProbeHelpers.GetFloat(st, "DsmacQuality") : 0f,
+                        cepMeters = st != null ? ProbeHelpers.GetFloat(st, "PositionErrorMeters") : 0f,
+                        appliedOffsetMeters = st != null ? ProbeHelpers.GetFloat(st, "AppliedOffsetMeters") : 0f
+                    });
+                }
+            }
+
             bool compact = req == null || req.Compact;
             return new
             {
@@ -84,8 +141,18 @@ namespace SPEAR.QA
                 opticalGimbalLimitEvents = ProbeHelpers.GetStaticInt(mgr, "OpticalGimbalLimitEvents"),
                 opticalCoastEvents = ProbeHelpers.GetStaticInt(mgr, "OpticalCoastEvents"),
                 opticalReacquireEvents = ProbeHelpers.GetStaticInt(mgr, "OpticalReacquireEvents"),
+                waveCrestRiskEvents = ProbeHelpers.GetStaticInt(mgr, "WaveCrestRiskEvents"),
+                waveCrestStrikeEvents = ProbeHelpers.GetStaticInt(mgr, "WaveCrestStrikeEvents"),
+                adaptiveRadaltLiftEvents = ProbeHelpers.GetStaticInt(mgr, "AdaptiveRadaltLiftEvents"),
+                gnssJammedEvents = ProbeHelpers.GetStaticInt(mgr, "GnssJammedEvents"),
+                tercomFixEvents = ProbeHelpers.GetStaticInt(mgr, "TercomFixEvents"),
+                tercomFlatDeniedEvents = ProbeHelpers.GetStaticInt(mgr, "TercomFlatDeniedEvents"),
+                dsmacLockEvents = ProbeHelpers.GetStaticInt(mgr, "DsmacLockEvents"),
+                dsmacWeatherDegradedEvents = ProbeHelpers.GetStaticInt(mgr, "DsmacWeatherDegradedEvents"),
                 rfRecords = (!compact || rfRecords.Count > 0) ? rfRecords : null,
-                opticalRecords = (!compact || opticalRecords.Count > 0) ? opticalRecords : null
+                opticalRecords = (!compact || opticalRecords.Count > 0) ? opticalRecords : null,
+                waveHazardRecords = (!compact || waveHazardRecords.Count > 0) ? waveHazardRecords : null,
+                landNavRecords = (!compact || landNavRecords.Count > 0) ? landNavRecords : null
             };
         }
 
