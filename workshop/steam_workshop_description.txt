@@ -11,8 +11,9 @@
 [*][b]Networked Datalinks & CEC[/b] — 4-tier warfare (CEC/NIFC-CA, Link 16, Link 11, standalone), datalink horizons, 1-hop OTH relays, battle-damage degradation, and repair recovery.
 [*][b]Directional Electronic Warfare & ELINT[/b] — Mainlobe/sidelobe jamming, band power & friendly EMI, burn-through & deception, RWR/ESM/MAWS map cones + audio warnings, Counter-ARM blinking, Auto-EW Crew, Compass Call C2 attack, and live ELINT.
 [*][b]Realistic Radars[/b] — Look-down & sea clutter, Doppler notch, multipath & wave shadowing, weather attenuation, planar array scan loss, physical scan cadence, zenith blind cones, 2D altitude blindness, live Sensor Info range curves, and 3D chaff clutter.
-[*][b]Multi-Spectrum Missile Seekers[/b] — Zero-dice RF (ARH/SARH/CMD), Optical (TV/EO contrast, sun glare, dusk washout, Laser extinction, overcast blocks), and IR/IIR seekers with physical chaff/flares/ship decoys, laser DIRCM, gimbal limits, and blind 3D INS coast.
+[*][b]Multi-Spectrum Missile Seekers[/b] — Zero-dice RF (ARH/SARH/CMD), Optical (TV/EO contrast, sun glare, dusk washout, Laser extinction, overcast blocks), and IR/IIR seekers with physical chaff/flares/ship decoys, laser DIRCM, gimbal limits, and blind 3D INS coast. ([i][stable] beta also adds sea-skimmer wave-crest hazards & GNSS/TERCOM/DSMAC land-attack nav.[/i])
 [*][b]Honest CIC & Crew Loop[/b] — OODA reaction loop tied to live datalink tier & battle damage, no psychic missile-intent peeking, CPA threat priority, dedicated surface/torpedo lane, Engagement Board badges, and save/load persistence.
+[*][b]Guns, CIWS & Unit Reference ([i][stable] beta[/i])[/b] — CIWS discharge accounting & detached burst streams, shared single-channel director ownership, observable-kinematics threat cueing, honest gunnery observation & [i]MK45[/i] continuous hoist feed, Aegis [i]SPY-1/6/7 → SPG-62[/i] CW time-sharing, RCS frequency-band scaling & submodel drop tanks, and native Unit Reference stat cards.
 [/list]
 
 See the [url=https://github.com/lynhan4530/SPEAR/wiki]GitHub Wiki[/url] for full manuals, math breakdowns, and in-game guides.
@@ -55,7 +56,7 @@ Config: [i]BepInEx/config/com.spear.seapower.cfg[/i]
 
 [img]https://raw.githubusercontent.com/lynhan4530/SPEAR/main/workshop/branding/workshop_ui/sec_05_roadmap.png[/img]
 [list]
-[*][b]Next:[/b] Realistic CIWS & naval gunnery fire control ([b]SPEAR.Guns[/b]) and Native Unit Reference stat cards.
+[*][b]In Beta ([i][stable][/i]):[/b] [b]SPEAR.Guns[/b] (Phases 1–4), Native Unit Reference stat cards, Aegis CW time-sharing, RCS band scaling, and sea-skimmer wave/land-attack nav (auto-promotes to [i]default[/i] when Sea Power updates).
 [*][b]Planned:[/b] Underwater/ASW sonar & torpedo realism, tactical AI doctrine, exoatmospheric BMD & AEGIS fidelity, ship damage cascades, and carrier flight-deck ops.
 [/list]
 

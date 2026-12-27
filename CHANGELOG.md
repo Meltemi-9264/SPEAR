@@ -9,6 +9,7 @@
   - Added `IrCoastMode` + `IrSeekerPhysicsMath.ResolveIrCoastMode(...)` so unacquired IR seekers (`!hadPriorIrLock && !wasDecoyCaptured && !isDircmBroken`) and missiles with active radio-command/datalink/wire mid-course guidance never latch `BallisticCoastActive` (protecting `wp_ss-n-14b` ASuW, `fr_mica-ir`, `knm_nsm_1a`, `knm_penguin_mk2`, `wp_ss-n-2c`, and VLS pitch-over in fog/rain/clutter).
   - Tracked sticky `HadPriorIrLock` and `WasDecoyCaptured` on `IrMissileRecord` and stopped decoy hard-capture from wiping `Coast.HasPriorLock` on LOAL/INS missiles, keeping post-flare INS coast working for LOAL/INS missiles and ballistic coast working for pure LOBL IR AAMs (`AIM-9M`, `R-73`).
   - Added `"ss_n_14"`, `"urk-5"`, and `"silex"` tokens to `IrSeekerClassifier`'s `ThermalContrastAsuw` rule and full ASW/dual-ASW catalog sweep tests in `tests/SPEAR.Seeker.Tests/Program.cs`.
+  - Backported to `release/default-0.9.3` (`81304f6`, `0.34.2.0` payload parity) so both Sea Power `default` (`0.9.3-261116`) and `[stable]` (`0.9.3-261216b+`) ship the fix in one dual-payload Steam Workshop release (`3861854208`).
 
 ## 0.34.1.0 — Saturation Hot-Path Performance & Cache Hygiene (`[stable]` Beta, `Closes #75`)
 
