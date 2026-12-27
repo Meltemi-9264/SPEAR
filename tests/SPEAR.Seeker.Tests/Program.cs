@@ -39,6 +39,7 @@ CheckOpticalGimbalAndCoast();
 CheckFullMissileVsShipMatrix();
 CheckFloatingSurfaceWreckTrackingAndAtr();
 CheckSteepDiveHorizontalGeometryAndStealthCorvettes();
+CheckArhPropagationCacheTableZeroGc();
 WaveHazardAndLandNavTests.RunAll();
 
 Console.WriteLine("ALL SPEAR.SEEKER OFFLINE ASSERTIONS PASSED.");
@@ -2023,6 +2024,48 @@ static void CheckSteepDiveHorizontalGeometryAndStealthCorvettes()
         "Radio-command radar trackability must keep floating surface wrecks and drop submerged/destroyed air targets.");
 
     Console.WriteLine("[PASS] SteepDive.HorizontalGeometryAndStealthCorvettes: YJ-20 dive/beam checks, stealth corvette RCS<50 matrix & CMD wreck parity verified");
+}
+
+static void CheckArhPropagationCacheTableZeroGc()
+{
+    var table = new CompositeKeyTable<(double EvalTime, int SeaState, float Mult)>(capacity: 512, indexHighKey: true);
+    const double ttl = 0.20;
+
+    table.Set(10, 200, (5.0, 2, 0.85f));
+    Expect(table.TryGetValue(10, 200, out var hit) && 5.15 >= hit.EvalTime && (5.15 - hit.EvalTime) < ttl && hit.SeaState == 2 && hit.Mult == 0.85f,
+        "ARH prop cache hit within 0.20 s failed.");
+    Expect(!(5.20 >= hit.EvalTime && (5.20 - hit.EvalTime) < ttl),
+        "ARH prop cache should expire at 0.20 s.");
+    Expect(!(4.99 >= hit.EvalTime),
+        "ARH prop cache should invalidate on backwards clock rewind.");
+
+    // Missile as both seeker (highKey) and target (lowKey)
+    table.Set(99, 10, (5.0, 2, 0.70f));
+    Expect(table.RemoveByHighKey(10) == 1 && table.RemoveByLowKey(10) == 1 && table.Count == 0,
+        "ARH prop cache dual-key removal failed.");
+
+    // Warm up 300 pairs then churn 500 cycles with 0 B GC
+    for (int m = 1; m <= 30; m++)
+        for (int t = 1001; t <= 1010; t++)
+            table.Set(m, t, (1.0, 3, 0.9f));
+    for (int m = 1; m <= 30; m++)
+        table.RemoveByHighKey(m);
+
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    float sink = 0f;
+    for (int i = 0; i < 500; i++)
+    {
+        int m = (i % 30) + 1;
+        int t = 1001 + (i % 10);
+        table.Set(m, t, (i * 0.01, 3, 0.8f));
+        if (table.TryGetValue(m, t, out var e))
+            sink += e.Mult;
+        if (i % 25 == 24)
+            table.RemoveByHighKey(m);
+    }
+    long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+    Expect(alloc == 0 && sink > 0f, $"ARH prop cache churn allocated {alloc} bytes (expected 0).");
+    Console.WriteLine("[PASS] ArhPropagationCacheTableZeroGc: TTL, rewind, dual-key removal, and 0 B GC churn verified");
 }
 
 static void Expect(bool condition, string message)

@@ -195,6 +195,7 @@ namespace DynamicEwMod.Patches
             if (EwConfig.EnableMod && pod._associatedTarget == null && !pod._geoPositionTargeted && pod.Jams.Value)
                 pod.Jams.Value = false;
             ClearVictimCacheForJammer(pod);
+            EwUnitStateManager.BumpJammerStateVersion();
             EwMultiPodAndSurgeManager.OnPodCeaseJam(pod);
         }
 
@@ -271,6 +272,9 @@ namespace DynamicEwMod.Patches
         [HarmonyPostfix]
         private static void ObjectBaseOnDestroyPostfix(ObjectBase __instance)
         {
+            if (__instance != null)
+                DirectionalJammingPatch.OnUnitDestroyed(__instance.UniqueID);
+            EwUnitStateManager.BumpJammerStateVersion();
             ClearVictimCacheForUnit(__instance);
             EwJammerRegistry.RemoveForUnit(__instance);
             EwMultiPodAndSurgeManager.OnUnitDestroyed(__instance);
@@ -290,6 +294,9 @@ namespace DynamicEwMod.Patches
         [HarmonyPostfix]
         private static void ObjectBaseDestroyObjectPostfix(ObjectBase __instance)
         {
+            if (__instance != null)
+                DirectionalJammingPatch.OnUnitDestroyed(__instance.UniqueID);
+            EwUnitStateManager.BumpJammerStateVersion();
             ClearVictimCacheForUnit(__instance);
             EwJammerRegistry.RemoveForUnit(__instance);
             EwMultiPodAndSurgeManager.OnUnitDestroyed(__instance);

@@ -20,7 +20,10 @@ namespace SPEAR.Seeker.Patches
             else if (__instance is ChaffCloud)
                 ChaffCloudManager.Remove(__instance.UniqueID);
             else if (__instance is Aircraft || __instance is Helicopter)
+            {
                 IrDircmManager.RemoveUnit(__instance.UniqueID);
+                SeekerStateManager.RemoveTargetPropagationCaches(__instance.UniqueID);
+            }
             else if (__instance is Vessel || __instance is Submarine)
                 SeekerStateManager.RemoveFloatingWreck(__instance);
         }
@@ -37,7 +40,10 @@ namespace SPEAR.Seeker.Patches
             else if (__instance is ChaffCloud)
                 ChaffCloudManager.Remove(__instance.UniqueID);
             else if (__instance is Aircraft || __instance is Helicopter)
+            {
                 IrDircmManager.RemoveUnit(__instance.UniqueID);
+                SeekerStateManager.RemoveTargetPropagationCaches(__instance.UniqueID);
+            }
             else if (__instance is Vessel || __instance is Submarine)
                 SeekerStateManager.RemoveFloatingWreck(__instance);
         }

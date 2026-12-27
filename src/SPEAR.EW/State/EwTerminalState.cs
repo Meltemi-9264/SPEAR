@@ -13,6 +13,7 @@ namespace DynamicEwMod.State
     {
         internal MissileEwProfile Profile;
         internal bool IsStrictRf;
+        internal bool IsArm;
         internal bool WasNormalizedAtLoad;
         internal bool IsPoweredRfDecoy;
         internal ArmGeneration ArmGen;
@@ -51,6 +52,16 @@ namespace DynamicEwMod.State
         internal TerminalSoftKillStage LastLoggedStage;
         internal double LastAimOffsetLogTime;
 
+        internal double CachedDefEcmTime;
+        internal int CachedDefEcmTargetUid;
+        internal int CachedDefEcmJammerStateVer;
+        internal bool CachedDefEcmHasJammer;
+        internal SensorSystemECM CachedDefEcm;
+        internal SensorSystemECM LastNamedEcm;
+        internal int CachedSalvoLoad;
+        internal double CachedSalvoLoadTime;
+        internal int CachedSalvoTargetUid;
+
         internal void Reset(int missileUid, string ammoName, SeekerEccmTier tier)
         {
             MissileUid = missileUid;
@@ -84,6 +95,15 @@ namespace DynamicEwMod.State
             HojPhaseRad = ((missileUid * 1103515245 + 12345) & 0x7FFF) / 32767f * (Mathf.PI * 2f);
             LastLoggedStage = TerminalSoftKillStage.None;
             LastAimOffsetLogTime = -1000.0;
+            CachedDefEcmTime = -1000.0;
+            CachedDefEcmTargetUid = 0;
+            CachedDefEcmJammerStateVer = 0;
+            CachedDefEcmHasJammer = false;
+            CachedDefEcm = null;
+            LastNamedEcm = null;
+            CachedSalvoLoad = 1;
+            CachedSalvoLoadTime = -1000.0;
+            CachedSalvoTargetUid = 0;
         }
     }
 
@@ -99,8 +119,9 @@ namespace DynamicEwMod.State
 
     internal sealed class DefendingUnitSalvoState
     {
-        internal int[] MissileUids = new int[32];
-        internal double[] LastSeenTimes = new double[32];
+        internal int[] MissileUids = new int[64];
+        internal double[] LastSeenTimes = new double[64];
+        internal int UsedSlots;
         internal int ActiveCount;
         internal int ChannelCap = 2;
     }
@@ -123,10 +144,10 @@ namespace DynamicEwMod.State
 
         // O(1) per-missile terminal EW state keyed by Missile.UniqueID, pooled to avoid GC during large salvos.
         private static readonly Dictionary<int, TerminalMissileRecord> _missileRecords =
-            new Dictionary<int, TerminalMissileRecord>(64);
+            new Dictionary<int, TerminalMissileRecord>(256);
 
         private static readonly Stack<TerminalMissileRecord> _recordPool =
-            new Stack<TerminalMissileRecord>(64);
+            new Stack<TerminalMissileRecord>(256);
 
         // Per-ECM auto-shutoff state keyed by SensorSystemECM reference.
         private static readonly Dictionary<SensorSystemECM, DefensiveEcmAutoState> _autoEcmStates =
@@ -197,8 +218,10 @@ namespace DynamicEwMod.State
             if (ap._guidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming)
                 return true;
 
-            return ap._secondaryPassiveRadarGuidanceType == AmmunitionParameters.SecondaryPassiveRadarGuidanceType.Full &&
-                   EwTableDatabase.IsKnownArmOrDualModeName(ap._ammunitionFileName);
+            if (ap._secondaryPassiveRadarGuidanceType != AmmunitionParameters.SecondaryPassiveRadarGuidanceType.Full)
+                return false;
+
+            return GetOrCreateMissileMeta(ap)?.IsArm ?? false;
         }
 
         internal static bool IsStrictRfMissile(Missile missile)
@@ -242,7 +265,9 @@ namespace DynamicEwMod.State
                 return existing;
 
             bool isRf = IsStrictRfAmmo(ap);
-            bool isArm = IsAntiRadiationOrDualModeArm(ap);
+            bool isArm = ap._guidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
+                (ap._secondaryPassiveRadarGuidanceType == AmmunitionParameters.SecondaryPassiveRadarGuidanceType.Full &&
+                 EwTableDatabase.IsKnownArmOrDualModeName(ap._ammunitionFileName));
             MissileEwProfile profile = (isRf || isArm)
                 ? EwTableDatabase.ResolveMissileProfile(ap._ammunitionFileName, ap._antiJammerBonus, isArm)
                 : default;
@@ -272,6 +297,7 @@ namespace DynamicEwMod.State
             {
                 Profile = profile,
                 IsStrictRf = isRf,
+                IsArm = isArm,
                 WasNormalizedAtLoad = false,
                 IsPoweredRfDecoy = isPoweredDecoy,
                 ArmGen = armGen
@@ -312,14 +338,23 @@ namespace DynamicEwMod.State
             int active = 0;
             bool updated = false;
 
-            for (int i = 0; i < st.MissileUids.Length; i++)
+            int scanLimit = st.UsedSlots;
+            for (int i = 0; i < scanLimit; i++)
             {
                 int id = st.MissileUids[i];
                 double t = st.LastSeenTimes[i];
-                if (id != 0 && (now - t) > 1.25)
+                if (id != 0)
                 {
-                    st.MissileUids[i] = 0;
-                    id = 0;
+                    if (now < t)
+                    {
+                        t = now;
+                        st.LastSeenTimes[i] = now;
+                    }
+                    else if ((now - t) > 1.25)
+                    {
+                        st.MissileUids[i] = 0;
+                        id = 0;
+                    }
                 }
 
                 if (id == missileUid)
@@ -345,7 +380,11 @@ namespace DynamicEwMod.State
 
             if (!updated)
             {
-                if (freeSlot < 0 && st.MissileUids.Length < 512)
+                if (freeSlot < 0 && st.UsedSlots < st.MissileUids.Length)
+                {
+                    freeSlot = st.UsedSlots;
+                }
+                else if (freeSlot < 0 && st.MissileUids.Length < 512)
                 {
                     int oldLen = st.MissileUids.Length;
                     int newLen = Math.Min(512, oldLen * 2);
@@ -356,9 +395,14 @@ namespace DynamicEwMod.State
                 int slot = freeSlot >= 0 ? freeSlot : oldestSlot;
                 st.MissileUids[slot] = missileUid;
                 st.LastSeenTimes[slot] = now;
+                if (slot >= st.UsedSlots)
+                    st.UsedSlots = slot + 1;
                 if (freeSlot >= 0)
                     active++;
             }
+
+            while (st.UsedSlots > 0 && st.MissileUids[st.UsedSlots - 1] == 0)
+                st.UsedSlots--;
 
             st.ActiveCount = active;
             return active;
@@ -378,9 +422,9 @@ namespace DynamicEwMod.State
                 return;
 
             int active = 0;
-            for (int i = 0; i < st.MissileUids.Length; i++)
+            for (int i = 0; i < st.UsedSlots; i++)
             {
-                if (st.MissileUids[i] != 0 && (now - st.LastSeenTimes[i]) <= 1.25)
+                if (st.MissileUids[i] != 0 && (now < st.LastSeenTimes[i] || (now - st.LastSeenTimes[i]) <= 1.25))
                     active++;
             }
             st.ActiveCount = active;
@@ -532,7 +576,7 @@ namespace DynamicEwMod.State
             if (_missileRecords.TryGetValue(uid, out TerminalMissileRecord rec))
             {
                 _missileRecords.Remove(uid);
-                if (_recordPool.Count < 128)
+                if (_recordPool.Count < 256)
                     _recordPool.Push(rec);
             }
 

@@ -92,4 +92,44 @@ Re-run of [SPEAR-Seeker-06-Modern-IADS-Saturation.ini](../../../tests/manual/SPE
 - **W2 parity vs W3/W4 divergence:** At `130–144` live weapons before heavy terminal jamming kicks in (`activeTracked = 2`), Optimized SPEAR runs within **`~6%`** of vanilla (`0.438×` vs `0.466×`). In W3/W4, **two factors compound**: (1) EW jamming degrades intercepts so `170–176` weapons stay alive vs `125–142` in vanilla (`+24–36%` more vanilla physics/weapon ticks), and (2) terminal EW/HOJ saturation (`activeTracked = 64`, `hojFallbackTicks = 725 → 1,686`, `uplinkDrops = 8,110 → 10,530`) triggers a **`+33` GC spike** in W3 (vs vanilla `+16`).
 - **Caveat:** This run compared Optimized SPEAR cleanly against **Vanilla (SPEAR OFF)** rather than a clean `BetterTacMap`-off build of commit `602b776`. Because `SPEAR-Seeker-06` is 100% ARH (`0` SARH, `0` CMD, `0` relayed missile uplinks), validating the SARH/CMD and Aegis time-share hot paths also requires a dedicated SARH/SM-2/CEC scenario.
 
+---
+
+## Wave 3 Clean 4-Way Saturation Comparison (`SPEAR-Seeker-06`, 2026-12-27)
+
+Follow-up clean benchmark on [SPEAR-Seeker-06-Modern-IADS-Saturation.ini](../../../tests/manual/SPEAR-Seeker-06-Modern-IADS-Saturation.ini) (`2×` requested TC, `allowPhysicsApprox = false`, `maxRealSeconds = 90`, `BetterTacMap` OFF, `VerboseLogging` OFF, fresh launch per profile, identical 15 Blue orders) comparing:
+- **Vanilla (SPEAR OFF)** (`PID 19448`)
+- **`0.34.0.0` (`602b776`)** (`PID 12852`, SHA-256 `F3EAC695C2C4454EA688DF9ED5BF5BF433815D9AB853CEC999E87CD57B76105F`, built from detached temp worktree)
+- **Wave 1+2 (`e383121`)** (`PID 22524`, SHA-256 `DB52DE459D1C9A7CE5BC27BCDE4130F9E96D7E7EC2CE4BCCF2E6D0553F3602F8`)
+- **Wave 3** (`PID 38376`, SHA-256 `60FAC32D90B9640AA625C15F7A87812D1A988A4A408FCDC22700DCCEF6ACEA41`)
+
+Wave 3 adds: (1) `0.20 s` per-`(missileUid, contactUid)` ARH propagation cache (`CompositeKeyTable`) + pool cap `256`, (2) pure-C# `SeekerJamNoiseCache` (`0.15 s` TTL) + `JammerStateVersion` invalidation across all EW state transitions, (3) `0.15 s` defensive ECM & salvo-load caching + cached `ActiveJammerName` + `CachedMissileMeta.IsArm` + `64`-slot `DefendingUnitSalvoState` high-water mark, and (4) memoized `EwTableDatabase.ReceiverProfile` (`ReceiverCacheKeyComparer` + `RebuildReceiverIndices`) + precomputed `ActiveReceiverInfo` bitmask & `distSq` early-out in `EwWarningManager`.
+
+| Window | Vanilla (SPEAR OFF) | `602b776` (`0.34.0.0`) | Wave 1+2 (`e383121`) | Wave 3 (new HEAD) | Wave 3 vs `602b776` | Wave 3 vs `e383121` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W1 (`+15 s`)** | `0.907×` (`89` wpns, `+8` GC) | `0.866×` (`83` wpns, `+7` GC) | `0.741×` (`86` wpns, `+12` GC) | **`0.867×`** (`87` wpns, `+11` GC) | `+0.1%` (`+4` GC) | **`+17.1%`** (`-1` GC) |
+| **W2 (`+15 s`)** | `0.466×` (`130` wpns, `+6` GC) | `0.428×` (`142` wpns, `+12` GC) | `0.438×` (`144` wpns, `+8` GC) | **`0.441×`** (`140` wpns, `+18` GC) | `+3.2%` (`+6` GC) | `+0.9%` (`+10` GC) |
+| **W3 (`+15 s`)** | `0.265×` (`142` wpns, `+16` GC) | `0.163×` *(timeout, `174` wpns, `+27` GC)* | `0.156×` *(timeout, `176` wpns, `+33` GC)* | **`0.194×`** *(no timeout, `171` wpns, `+28` GC)* | **`+19.4%`** (`+1` GC) | **`+24.9%`** (`-5` GC) |
+| **W4 (`+15 s`)** | `0.257×` (`125` wpns, `+11` GC) | `0.123×` *(timeout, `167` wpns, `+21` GC)* | `0.123×` *(timeout, `170` wpns, `+16` GC)* | **`0.122×`** *(timeout, `167` wpns, `+16` GC)* | `-0.7%` (`-5` GC) | `-0.6%` (`+0` GC) |
+| **Total (`W1–W4`)** | **`0.367×`** (`11.05 tick/s`, `+41` GC) | **`0.240×`** (`7.19 tick/s`, `+67` GC) | **`0.235×`** (`7.04 tick/s`, `+69` GC) | **`0.256×`** (`7.86 tick/s`, `+73` GC) | **`+6.9%`** sim rate / **`+9.2%`** `tick/s` | **`+9.2%`** sim rate / **`+11.6%`** `tick/s` |
+
+- **Wave 3 W3 terminal load:** `activeTrackedMissiles = 62`, `hojFallbackTicks = 1,230`, `totalMissileUplinkDrops = 9,613`, `rfRecords = 133` — Wave 3 completed the full `+15.05 s` window in `77.48 s` (no timeout!) despite **more** HOJ ticks and uplink drops than `602b776` (`847` / `6,601`) and `e383121` (`725` / `8,110`).
+- **Wave 3 W4 terminal load & memory:** `activeTrackedMissiles = 67` (`+26%` vs `602b776`'s `53`), `hojFallbackTicks = 2,931` (`+45%` vs `2,015`), `totalMissileUplinkDrops = 11,519`, heap `3.47 GiB` / used `2.89 GiB`, paused `35.7 FPS` (`0` SPEAR/patch/bridge/EW errors). Screenshot: `055149_801.png`.
+
+---
+
+## Clean 2-Way SARH / Aegis Comparison (`SPEAR-CEC-05`, 2026-12-27)
+
+Clean fresh-launch A/B on [SPEAR-CEC-05-Aegis-Saturation.ini](../../../tests/manual/SPEAR-CEC-05-Aegis-Saturation.ini) (`USS Bunker Hill` CG-52 + SPY-1A + 4× SPG-62 vs `Slava` + 2× `Sovremennyy`; `24` Red missiles ordered: `Slava` `8× wp_ss-n-12` + `2× Sovremennyy` `8× wp_ss-n-22` at `Bunker Hill`; `2×` requested TC, `allowPhysicsApprox = false`, `BetterTacMap` OFF, `VerboseLogging` OFF).
+
+| Window | `602b776` (`0.34.0.0`, `PID 30500`) | Wave 3 (`PID 8372`) | Notes |
+| --- | ---: | ---: | --- |
+| **W1 (`+15 s`)** | `+15.01 s` in `7.95 s` (**`1.888×`**, `11` wpns, `+4` GC) | `+15.01 s` in `8.04 s` (**`1.866×`**, `11` wpns, `+13` GC) | Full `2×` TC headroom |
+| **W2 (`+15 s`)** | `+15.03 s` in `7.62 s` (**`1.974×`**, `22` wpns, `+5` GC) | `+15.06 s` in `7.80 s` (**`1.929×`**, `22` wpns, `+6` GC) | Full `2×` TC headroom |
+| **W3 (`+15 s`)** | `+15.01 s` in `7.81 s` (**`1.923×`**, `25` wpns, `+2` GC) | `+15.01 s` in `7.92 s` (**`1.894×`**, `25` wpns, `+5` GC) | First `usn_rim-66h` SM-2MR SARH launches |
+| **W4 (`+15 s`)** | `+15.01 s` in `7.57 s` (**`1.983×`**, `26` wpns, `+1` GC) | `+15.00 s` in `7.53 s` (**`1.992×`**, `26` wpns, `+2` GC) | `2× usn_rim-66h` SARH airborne, `112.5 FPS` paused |
+| **Total (`W1–W4`)** | **`+60.06 s` in `30.94 s` (`1.941×`, `116.5 tick/s`, `+12` GC)** | **`+60.08 s` in `31.30 s` (`1.919×`, `109.5 tick/s`, `+26` GC)** | `-1.1%` (both capped at `2×` TC), `0` SPEAR/patch/bridge/EW errors |
+
+- **Memory at W4:** `602b776` heap `2.01 GiB` / used `1.70 GiB` vs Wave 3 heap `1.91 GiB` / used `1.73 GiB`.
+- **Note:** With `26` live missiles (`24` Red ASMs + `2` SM-2MR SARH), `SPEAR-CEC-05` runs comfortably at the `2.0×` time-compression cap (`~112 FPS` paused). Screenshots: `055807_590.png` (Wave 3), `060417_410.png` (`602b776`).
+
 

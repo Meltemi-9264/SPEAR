@@ -139,25 +139,41 @@ namespace SPEAR.Seeker.Patches
             if (!potentialContact.isAirTarget())
                 return;
 
-            float terrainAltU = Utils.TerrainAltForHorizon(missile, potentialContact);
-            bool isOverLand = potentialContact.TerrainHeightInUnity > 0f;
-            float targetAltOverClutterM = potentialContact.AltitudeOverClutter * SpearUnits.MetersPerUnity;
-
-            RfSeekerEvalResult eval = RfPropagationMath.EvaluateFull(
-                in profile,
-                in env,
-                SeekerStateManager.ToVec3(sourcePosition),
-                illumPosU: null,
-                SeekerStateManager.ToVec3(potentialContact.transform.position),
-                potentialContact.VisibleAltitude,
-                targetAltOverClutterM,
-                terrainAltU,
-                SeekerStateManager.ToVec3(potentialContact.UnityVelocityVector),
-                SeekerStateManager.ToVec3(missile.UnityVelocityVector),
-                isOverLand,
-                isTargetAirborne: true,
+            double now = GameTime.missionElapsedTime;
+            if (!SeekerStateManager.TryGetCachedArhPropagation(
                 missile.UniqueID,
-                potentialContact.UniqueID);
+                potentialContact.UniqueID,
+                now,
+                env.SeaState,
+                out RfSeekerEvalResult eval))
+            {
+                float terrainAltU = Utils.TerrainAltForHorizon(missile, potentialContact);
+                bool isOverLand = potentialContact.TerrainHeightInUnity > 0f;
+                float targetAltOverClutterM = potentialContact.AltitudeOverClutter * SpearUnits.MetersPerUnity;
+
+                eval = RfPropagationMath.EvaluateFull(
+                    in profile,
+                    in env,
+                    SeekerStateManager.ToVec3(sourcePosition),
+                    illumPosU: null,
+                    SeekerStateManager.ToVec3(potentialContact.transform.position),
+                    potentialContact.VisibleAltitude,
+                    targetAltOverClutterM,
+                    terrainAltU,
+                    SeekerStateManager.ToVec3(potentialContact.UnityVelocityVector),
+                    SeekerStateManager.ToVec3(missile.UnityVelocityVector),
+                    isOverLand,
+                    isTargetAirborne: true,
+                    missile.UniqueID,
+                    potentialContact.UniqueID);
+
+                SeekerStateManager.StoreCachedArhPropagation(
+                    missile.UniqueID,
+                    potentialContact.UniqueID,
+                    now,
+                    env.SeaState,
+                    in eval);
+            }
 
             bool shouldRecord = potentialContact == missile.CurrentIntendedTargetObject
                 || missile.CurrentIntendedTargetObject == null;

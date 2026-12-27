@@ -32,7 +32,10 @@ namespace DynamicEwMod.State
         internal static void Toggle(ObjectBase unit)
         {
             if (unit != null && unit.IsPlayerObject && Units.TryGetValue(unit, out var mode))
+            {
                 mode.Auto = !mode.Auto;
+                EwUnitStateManager.BumpJammerStateVersion();
+            }
         }
 
         internal static bool InPause(SensorSystemECM jammer)

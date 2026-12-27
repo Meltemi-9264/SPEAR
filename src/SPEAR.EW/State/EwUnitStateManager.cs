@@ -49,9 +49,16 @@ namespace DynamicEwMod.State
         internal static ObjectBase UiFocusedUnit;
         internal static event Action StateChanged;
         internal static event Action MapOverlayChanged;
+        internal static int JammerStateVersion { get; private set; } = 1;
+
+        internal static void BumpJammerStateVersion()
+        {
+            unchecked { JammerStateVersion++; }
+        }
 
         internal static void NotifyStateChanged()
         {
+            BumpJammerStateVersion();
             StateChanged?.Invoke();
         }
 
@@ -198,6 +205,7 @@ namespace DynamicEwMod.State
             _profileCacheGen++;
             _airframeBusCache.Clear();
             _defaultEaModes.Clear();
+            BumpJammerStateVersion();
             NotifyMapOverlayChanged();
         }
 
@@ -293,6 +301,7 @@ namespace DynamicEwMod.State
             _telemetryByUnitId.Clear();
             _liveJammerScratch.Clear();
             _manualSinglePodWakeUnits.Clear();
+            BumpJammerStateVersion();
         }
 
         internal static void ClearEaModes()
@@ -462,6 +471,7 @@ namespace DynamicEwMod.State
             if (unit == null)
                 return;
             _perUnitPodStrategies[unit.UniqueID] = strategy;
+            BumpJammerStateVersion();
             EwMultiPodAndSurgeManager.MarkSenseDirtyAndRefreshFuel(unit);
             StateChanged?.Invoke();
         }
@@ -515,13 +525,17 @@ namespace DynamicEwMod.State
             if (unit == null)
                 return;
             _perUnitJammerOverrides[unit.UniqueID] = mode;
+            BumpJammerStateVersion();
             StateChanged?.Invoke();
         }
 
         internal static void ClearPerUnitJammerOverride(ObjectBase unit)
         {
             if (unit != null && _perUnitJammerOverrides.Remove(unit.UniqueID))
+            {
+                BumpJammerStateVersion();
                 StateChanged?.Invoke();
+            }
         }
 
         internal static bool HasPerUnitJammerOverride(ObjectBase unit)
@@ -545,6 +559,7 @@ namespace DynamicEwMod.State
                 return;
 
             _perUnitJammerFocusBands[unit.UniqueID] = band;
+            BumpJammerStateVersion();
             StateChanged?.Invoke();
         }
 
@@ -553,6 +568,7 @@ namespace DynamicEwMod.State
             if (MacroJammerFocusBand == band)
                 return;
             MacroJammerFocusBand = band;
+            BumpJammerStateVersion();
             StateChanged?.Invoke();
         }
 
@@ -610,7 +626,10 @@ namespace DynamicEwMod.State
             _keysToRemove.Clear();
 
             if (changed)
+            {
+                BumpJammerStateVersion();
                 StateChanged?.Invoke();
+            }
         }
 
         internal static bool HasAnyUnitOverride(ObjectBase unit)
@@ -1223,6 +1242,7 @@ namespace DynamicEwMod.State
             if (MacroJammerMode == mode)
                 return;
             MacroJammerMode = mode;
+            BumpJammerStateVersion();
             StateChanged?.Invoke();
         }
 
@@ -1242,6 +1262,7 @@ namespace DynamicEwMod.State
             MacroJammerMode = MacroJammerMode == JammerEnergyMode.Wide
                 ? JammerEnergyMode.Spot
                 : JammerEnergyMode.Wide;
+            BumpJammerStateVersion();
             StateChanged?.Invoke();
         }
 

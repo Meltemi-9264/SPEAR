@@ -444,10 +444,66 @@ namespace SPEAR.Seeker.State
         };
 
         private static readonly Dictionary<int, SeekerTelemetryRecord> _records =
-            new Dictionary<int, SeekerTelemetryRecord>(64);
+            new Dictionary<int, SeekerTelemetryRecord>(256);
 
         private static readonly Stack<SeekerTelemetryRecord> _pool =
-            new Stack<SeekerTelemetryRecord>(64);
+            new Stack<SeekerTelemetryRecord>(256);
+
+        internal struct ArhPropagationCacheEntry
+        {
+            internal double EvalTime;
+            internal int SeaState;
+            internal RfSeekerEvalResult Eval;
+        }
+
+        internal const double ArhPropagationCacheTtlSec = 0.20;
+        private const int MaxArhPropagationCacheEntries = 4096;
+        private static readonly CompositeKeyTable<ArhPropagationCacheEntry> _arhPropCache =
+            new CompositeKeyTable<ArhPropagationCacheEntry>(capacity: 512, indexHighKey: true);
+
+        internal static bool TryGetCachedArhPropagation(
+            int missileUid,
+            int contactUid,
+            double now,
+            int seaState,
+            out RfSeekerEvalResult eval)
+        {
+            if (_arhPropCache.TryGetValue(missileUid, contactUid, out ArhPropagationCacheEntry cached)
+                && now >= cached.EvalTime
+                && (now - cached.EvalTime) < ArhPropagationCacheTtlSec
+                && cached.SeaState == seaState)
+            {
+                eval = cached.Eval;
+                return true;
+            }
+
+            eval = default;
+            return false;
+        }
+
+        internal static void StoreCachedArhPropagation(
+            int missileUid,
+            int contactUid,
+            double now,
+            int seaState,
+            in RfSeekerEvalResult eval)
+        {
+            if (_arhPropCache.Count >= MaxArhPropagationCacheEntries)
+                _arhPropCache.Clear();
+
+            ArhPropagationCacheEntry entry = new ArhPropagationCacheEntry
+            {
+                EvalTime = now,
+                SeaState = seaState,
+                Eval = eval
+            };
+            _arhPropCache.Set(missileUid, contactUid, in entry);
+        }
+
+        internal static void RemoveTargetPropagationCaches(int targetUid)
+        {
+            _arhPropCache.RemoveByLowKey(targetUid);
+        }
 
         internal sealed class OpticalWeaponRecord
         {
@@ -900,9 +956,10 @@ namespace SPEAR.Seeker.State
             _waterCheckCache.Clear();
             _aimpointOverLandCache.Clear();
             _floatingWreckLosCache.Clear();
+            _arhPropCache.Clear();
             foreach (var kv in _records)
             {
-                if (_pool.Count < 128)
+                if (_pool.Count < 256)
                     _pool.Push(kv.Value);
             }
             _records.Clear();
@@ -1208,10 +1265,12 @@ namespace SPEAR.Seeker.State
         internal static void RemoveMissile(int missileUid)
         {
             SalvoCoordinator.RemoveMissile(missileUid);
+            _arhPropCache.RemoveByHighKey(missileUid);
+            _arhPropCache.RemoveByLowKey(missileUid);
             if (_records.TryGetValue(missileUid, out SeekerTelemetryRecord rec))
             {
                 _records.Remove(missileUid);
-                if (_pool.Count < 128)
+                if (_pool.Count < 256)
                     _pool.Push(rec);
             }
             if (_irRecords.TryGetValue(missileUid, out IrMissileRecord irRec))
