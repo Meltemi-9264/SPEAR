@@ -13,6 +13,7 @@ namespace DynamicEwMod.State
         {
             _activeSet.Clear();
             _activeJammers.Clear();
+            EwUnitStateManager.BumpJammerStateVersion();
         }
 
         internal static List<SensorSystemECM> ActiveJammers => _activeJammers;
@@ -33,6 +34,7 @@ namespace DynamicEwMod.State
                 if (_activeSet.Add(ecm))
                 {
                     _activeJammers.Add(ecm);
+                    EwUnitStateManager.BumpJammerStateVersion();
                 }
             }
             else
@@ -40,6 +42,7 @@ namespace DynamicEwMod.State
                 if (_activeSet.Remove(ecm))
                 {
                     _activeJammers.Remove(ecm);
+                    EwUnitStateManager.BumpJammerStateVersion();
                 }
             }
         }
@@ -49,6 +52,7 @@ namespace DynamicEwMod.State
             if (unit == null)
                 return;
 
+            bool removedAny = false;
             for (int i = _activeJammers.Count - 1; i >= 0; i--)
             {
                 SensorSystemECM ecm = _activeJammers[i];
@@ -56,8 +60,11 @@ namespace DynamicEwMod.State
                 {
                     _activeSet.Remove(ecm);
                     _activeJammers.RemoveAt(i);
+                    removedAny = true;
                 }
             }
+            if (removedAny)
+                EwUnitStateManager.BumpJammerStateVersion();
         }
     }
 }

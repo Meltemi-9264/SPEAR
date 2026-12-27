@@ -16,6 +16,11 @@ namespace DynamicEwMod.Patches
     internal static class DirectionalJammingPatch
     {
         private const float RadToDeg = 57.29578f;
+        private static readonly SeekerJamNoiseCache _seekerJamCache = new SeekerJamNoiseCache();
+
+        internal static void ResetSeekerJamCache() => _seekerJamCache.Clear();
+
+        internal static void OnUnitDestroyed(int unitId) => _seekerJamCache.RemoveUnit(unitId);
 
         [HarmonyPatch(typeof(SearchRadar), "createRadarEchoes")]
         [HarmonyPrefix]
@@ -497,6 +502,54 @@ namespace DynamicEwMod.Patches
             float effJamResistance = Math.Max(jamResistance, profile.BaseJamResistance);
             RadarEnergyMode radarMode = EwUnitStateManager.GetEffectiveRadarMode(radarHost, radar, in profile);
 
+            Missile activeSeekerMissile = radar == null ? EwTerminalState.ActiveSeekerMissile : null;
+            int seekerMissileUid = 0;
+            int seekerTargetUid = 0;
+            int seekerIgnoreOwnerUid = 0;
+            int seekerAtkCount = 0;
+            int seekerActCount = 0;
+            int seekerStateVer = 0;
+            double seekerNow = 0.0;
+            if (activeSeekerMissile != null)
+            {
+                seekerMissileUid = activeSeekerMissile.UniqueID;
+                seekerTargetUid = target != null ? target.UniqueID : 0;
+                seekerIgnoreOwnerUid = ignoreJammersOwnedBy != null ? ignoreJammersOwnedBy.UniqueID : 0;
+                seekerAtkCount = attackingJammers != null ? attackingJammers.Count : 0;
+                seekerActCount = EwJammerRegistry.ActiveJammers.Count;
+                seekerStateVer = EwUnitStateManager.JammerStateVersion;
+                seekerNow = GameTime.missionElapsedTime;
+
+                if (_seekerJamCache.TryGet(
+                    seekerMissileUid,
+                    seekerTargetUid,
+                    seekerNow,
+                    (int)frequency,
+                    seekerAtkCount,
+                    seekerActCount,
+                    seekerStateVer,
+                    seekerIgnoreOwnerUid,
+                    effJamResistance,
+                    ignoreSupportJammers,
+                    selfScreeningTarget != null,
+                    Globals._useCombinedJammers,
+                    out double cachedSupportNoise,
+                    out double cachedSsjNoise))
+                {
+                    double crewRedFast = CrewAdapter.Read(crew).BurnThroughRangeReduction;
+                    __result = (float)EwPhysicsMath.ComputeCombinedBurnThroughMeters(
+                        cachedSupportNoise,
+                        cachedSsjNoise,
+                        rcs,
+                        peakPower,
+                        gainFactor,
+                        Globals.RcsValues._jamToSignalBurnThroughRatio,
+                        crewRedFast,
+                        maxDetectionRangeMeter);
+                    return false;
+                }
+            }
+
             bool hasTargetDir = false;
             Vector3 targetDir = Vector3.zero;
             if (target != null)
@@ -644,7 +697,10 @@ namespace DynamicEwMod.Patches
                 for (int i = 0; i < allActive.Count; i++)
                 {
                     SensorSystemECM fj = allActive[i];
-                    if (fj == null || EwReceiverModel.InPause(fj) || !EwUnitStateManager.IsSensorEffectivelyOn(fj) || fj._ecm == null)
+                    if (fj == null || !fj.Jams.Value || EwReceiverModel.InPause(fj) || !EwUnitStateManager.IsSensorEffectivelyOn(fj) || fj._ecm == null)
+                        continue;
+
+                    if (fj._ecm._ep != null && fj._ecm._ep._type == ECMParameters.ECMType.Defensive)
                         continue;
 
                     ObjectBase fjHost = fj._baseObject;
@@ -655,8 +711,7 @@ namespace DynamicEwMod.Patches
                         !EwUnitStateManager.IsPrimaryC2Frequency(frequency)) continue;
                     if (!EwMultiPodAndSurgeManager.TryResolveEffectiveArrayFace(fj, fjHost, sourcePosition,
                         out var face, out var ep, out _, out _)) continue;
-                    bool isOffensiveEmitting = fj.Jams.Value &&
-                        (ep._type == ECMParameters.ECMType.Offensive || ep._type == ECMParameters.ECMType.Universal);
+                    bool isOffensiveEmitting = ep._type == ECMParameters.ECMType.Offensive || ep._type == ECMParameters.ECMType.Universal;
                     if (!isOffensiveEmitting || !ep._frequencies.Contains(frequency))
                         continue;
 
@@ -767,6 +822,24 @@ namespace DynamicEwMod.Patches
                 ? SelfScreenEmconPatch.ComputeSelfScreenNoisePower(selfScreeningTarget, frequency, effJamResistance)
                 : 0.0;
             ssjNoise += escortSsjNoise;
+            if (activeSeekerMissile != null)
+            {
+                _seekerJamCache.Store(
+                    seekerMissileUid,
+                    seekerTargetUid,
+                    seekerNow,
+                    (int)frequency,
+                    seekerAtkCount,
+                    seekerActCount,
+                    seekerStateVer,
+                    seekerIgnoreOwnerUid,
+                    effJamResistance,
+                    ignoreSupportJammers,
+                    selfScreeningTarget != null,
+                    Globals._useCombinedJammers,
+                    supportNoiseFactor,
+                    ssjNoise);
+            }
             double crewRed = CrewAdapter.Read(crew).BurnThroughRangeReduction;
 
             double finalRange = EwPhysicsMath.ComputeCombinedBurnThroughMeters(

@@ -366,6 +366,21 @@ namespace DynamicEwMod.Patches
             return bestActiveEcm != null;
         }
 
+        private const double DefensiveEcmCacheTtlSec = 0.15;
+
+        private static bool IsCachedDefensiveEcmStillValid(SensorSystemECM ecm)
+        {
+            if (ecm == null || ecm.IsDestroyed || ecm.Inoperable.Value || ecm._ecm?._ep == null)
+                return false;
+            if (CarrierLaunchStandby.IsSilent(ecm) || EwReceiverModel.InPause(ecm))
+                return false;
+            if (!EwUnitStateManager.IsSensorEffectivelyOn(ecm))
+                return false;
+            if (ecm._ecm._ep._type == ECMParameters.ECMType.Offensive && !ecm.Jams.Value)
+                return false;
+            return true;
+        }
+
         private static void RunContinuousTerminalDefense(Missile missile, ObjectBase currentTarget, bool isEgManaged)
         {
             if (!isEgManaged)
@@ -406,8 +421,42 @@ namespace DynamicEwMod.Patches
             {
                 rec.TargetUid = currentTarget.UniqueID;
 
-                bool hasActiveJammer = EvaluateDefensiveEcmTrigger(
-                    missile, currentTarget, out SensorSystemECM bestEcm, out float rangeNmi, out float maxEnvNmi);
+                float maxEnvNmi = missile._isTargetAirborne
+                    ? TerminalEwMath.AirDeceptionMaxRangeNmi
+                    : TerminalEwMath.SurfaceDeceptionMaxRangeNmi;
+                float rangeNmi = (currentTarget.transform.position - missile.transform.position).magnitude / TerminalEwMath.UnityPerNmi;
+                bool hasActiveJammer;
+                SensorSystemECM bestEcm;
+                if (rangeNmi > maxEnvNmi)
+                {
+                    hasActiveJammer = false;
+                    bestEcm = null;
+                }
+                else
+                {
+                    int stateVer = EwUnitStateManager.JammerStateVersion;
+                    bool cacheValid = now >= rec.CachedDefEcmTime
+                        && (now - rec.CachedDefEcmTime) < DefensiveEcmCacheTtlSec
+                        && rec.CachedDefEcmTargetUid == currentTarget.UniqueID
+                        && rec.CachedDefEcmJammerStateVer == stateVer
+                        && (!rec.CachedDefEcmHasJammer || IsCachedDefensiveEcmStillValid(rec.CachedDefEcm));
+
+                    if (cacheValid)
+                    {
+                        hasActiveJammer = rec.CachedDefEcmHasJammer;
+                        bestEcm = hasActiveJammer ? rec.CachedDefEcm : null;
+                    }
+                    else
+                    {
+                        hasActiveJammer = EvaluateDefensiveEcmTrigger(
+                            missile, currentTarget, out bestEcm, out rangeNmi, out maxEnvNmi);
+                        rec.CachedDefEcmTime = now;
+                        rec.CachedDefEcmTargetUid = currentTarget.UniqueID;
+                        rec.CachedDefEcmJammerStateVer = stateVer;
+                        rec.CachedDefEcmHasJammer = hasActiveJammer;
+                        rec.CachedDefEcm = bestEcm;
+                    }
+                }
                 bool inPassiveHoj = rec.InHojFallback && (now - rec.LastHojTime) <= 0.5;
 
                 if (hasActiveJammer && bestEcm?._ecm?._ep != null &&
@@ -416,7 +465,11 @@ namespace DynamicEwMod.Patches
                     ECMParameters ep = bestEcm._ecm._ep;
                     CachedEcmMeta ecmMeta = EwUnitStateManager.GetOrCreateEcmMeta(ep);
                     EcmArchitecture arch = ecmMeta != null ? ecmMeta.Profile.Architecture : EcmArchitecture.Deceptive;
-                    rec.ActiveJammerName = bestEcm.DisplayName.Value ?? ep._systemName ?? string.Empty;
+                    if (!ReferenceEquals(rec.LastNamedEcm, bestEcm))
+                    {
+                        rec.LastNamedEcm = bestEcm;
+                        rec.ActiveJammerName = bestEcm.DisplayName.Value ?? ep._systemName ?? string.Empty;
+                    }
 
                     float effAjb = TerminalEwMath.ResolveRuntimeAntiJammerBonus(
                         missile._ap._antiJammerBonus, in profile, EwConfig.EnableMissileBonusNormalization);
@@ -426,9 +479,27 @@ namespace DynamicEwMod.Patches
                         surgeDecMult *= C2AttackMath.GetRadarEaPowerMultiplier(EwUnitStateManager.GetEffectiveEaMode(currentTarget));
                     int simBands = ecmMeta != null ? ecmMeta.Profile.SimultaneousBands : 1;
                     int decmCap = AirborneAnd3DEwMath.ComputeDecmChannelCapacity(arch, simBands);
-                    int activeSalvo = !rec.HasPassedTarget
-                        ? EwTerminalState.RecordAndGetActiveSalvoLoad(currentTarget.UniqueID, missile.UniqueID, decmCap, now)
-                        : 1;
+                    int activeSalvo;
+                    if (!rec.HasPassedTarget)
+                    {
+                        if (rec.CachedSalvoTargetUid == currentTarget.UniqueID
+                            && now >= rec.CachedSalvoLoadTime
+                            && (now - rec.CachedSalvoLoadTime) < DefensiveEcmCacheTtlSec)
+                        {
+                            activeSalvo = rec.CachedSalvoLoad;
+                        }
+                        else
+                        {
+                            activeSalvo = EwTerminalState.RecordAndGetActiveSalvoLoad(currentTarget.UniqueID, missile.UniqueID, decmCap, now);
+                            rec.CachedSalvoLoad = activeSalvo;
+                            rec.CachedSalvoLoadTime = now;
+                            rec.CachedSalvoTargetUid = currentTarget.UniqueID;
+                        }
+                    }
+                    else
+                    {
+                        activeSalvo = 1;
+                    }
 
                     if (DM._jamOverride == 1)
                     {

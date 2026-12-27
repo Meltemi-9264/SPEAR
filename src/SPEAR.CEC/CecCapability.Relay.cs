@@ -25,11 +25,16 @@ namespace SPEAR.CEC
         private static readonly Dictionary<(int, int), RouteCache> LocalSlots = new(512);
         private static double _lastRouteTime;
 
-        internal static void InvalidateRelayChoices() => Routes.Clear();
+        internal static void InvalidateRelayChoices()
+        {
+            Routes.Clear();
+            InvalidateDynamicCaches();
+        }
 
         internal static void NotifyDamageStateChanged()
         {
             Routes.Clear();
+            InvalidateDynamicCaches();
             ExternalRelayStateInvalidated?.Invoke();
         }
 

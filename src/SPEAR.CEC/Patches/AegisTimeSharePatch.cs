@@ -457,6 +457,8 @@ namespace SPEAR.CEC.Patches
             public ObjectBase TempTarget;
         }
 
+        private static AccessTools.FieldRef<object, Missile> _stateMissileRef;
+
         [HarmonyTargetMethod]
         private static MethodBase TargetMethod()
         {
@@ -464,7 +466,8 @@ namespace SPEAR.CEC.Patches
             if (terminalType == null)
                 return null;
 
-            _stateMissileField = AccessTools.Field(terminalType, "_missile");
+            FieldInfo fi = AccessTools.Field(terminalType, "_missile");
+            _stateMissileRef = fi != null ? AccessTools.FieldRefAccess<object, Missile>(fi) : null;
             return AccessTools.Method(terminalType, "ApproachTarget");
         }
 
@@ -472,10 +475,11 @@ namespace SPEAR.CEC.Patches
         private static void Prefix(object __instance, out DeferState __state)
         {
             __state = default;
-            if (!CecPlugin.IsLoaded || EgBridge.IsActive || __instance == null || _stateMissileField == null)
+            if (!CecPlugin.IsLoaded || EgBridge.IsActive || __instance == null || _stateMissileRef == null)
                 return;
 
-            if (!(_stateMissileField.GetValue(__instance) is Missile missile) || !missile._isTargetAirborne)
+            Missile missile = _stateMissileRef(__instance);
+            if (missile == null || !missile._isTargetAirborne)
                 return;
 
             if (!AegisTimeShareManager.ShouldBlockSarhSeeker(missile))
@@ -524,7 +528,7 @@ namespace SPEAR.CEC.Patches
     [HarmonyPatch]
     internal static class AegisMidCourseSelfDestructPatch
     {
-        private static FieldInfo _stateMissileField;
+        private static AccessTools.FieldRef<object, Missile> _stateMissileRef;
 
         [HarmonyTargetMethod]
         private static MethodBase TargetMethod()
@@ -533,17 +537,19 @@ namespace SPEAR.CEC.Patches
             if (terminalType == null)
                 return null;
 
-            _stateMissileField = AccessTools.Field(terminalType, "_missile");
+            FieldInfo fi = AccessTools.Field(terminalType, "_missile");
+            _stateMissileRef = fi != null ? AccessTools.FieldRefAccess<object, Missile>(fi) : null;
             return AccessTools.Method(terminalType, "CheckSelfDestruct");
         }
 
         [HarmonyPrefix]
         private static bool Prefix(object __instance)
         {
-            if (!CecPlugin.IsLoaded || EgBridge.IsActive || __instance == null || _stateMissileField == null)
+            if (!CecPlugin.IsLoaded || EgBridge.IsActive || __instance == null || _stateMissileRef == null)
                 return true;
 
-            if (!(_stateMissileField.GetValue(__instance) is Missile missile))
+            Missile missile = _stateMissileRef(__instance);
+            if (missile == null)
                 return true;
 
             return !AegisTimeShareManager.IsMidCourseOrWaiting(missile);

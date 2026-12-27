@@ -668,7 +668,7 @@ namespace SPEAR.Seeker.Patches
 
             double now = GameTime.missionElapsedTime;
             rec.LastChaffEvalTime = now;
-            ChaffCloudManager.PruneDead();
+            ChaffCloudManager.EnsurePruned();
 
             // 1. If already locked onto a physical chaff/decoy cloud, maintain lock until cloud decays, passes CPA, or leaves gimbal cone.
             if (__instance._lockedOnCountermeasure is ChaffCloud lockedCloud)
@@ -834,7 +834,7 @@ namespace SPEAR.Seeker.Patches
 
             double now = GameTime.missionElapsedTime;
             rec.LastChaffEvalTime = now;
-            ChaffCloudManager.PruneDead();
+            ChaffCloudManager.EnsurePruned();
 
             SensorSystemRadar illum = RefGuidingRadar != null ? RefGuidingRadar(__instance) : missile._guidingRadarSystem;
             if (illum == null)
@@ -1001,7 +1001,7 @@ namespace SPEAR.Seeker.Patches
 
             double now = GameTime.missionElapsedTime;
             rec.LastChaffEvalTime = now;
-            ChaffCloudManager.PruneDead();
+            ChaffCloudManager.EnsurePruned();
 
             Vector3 fcrPos = fcr.SensorPosition;
             float fcrMaxRangeU = fcr._radar._rp._maxRange;

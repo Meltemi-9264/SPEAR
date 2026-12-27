@@ -24,12 +24,15 @@ namespace DynamicEwMod.State
     internal struct RelayHop
     {
         internal ObjectBase A, B, Hub;
+        internal long PairKey;
+        internal int HubUid;
         internal RelayReason Reason;
         internal float Load;
         internal uint Bands;
         internal double Time;
         internal bool Relief;
-        internal bool Missile => B is SeaPower.Missile;
+        internal bool IsMissile;
+        internal bool Missile => IsMissile;
         internal bool Matches(ObjectBase a, ObjectBase b) => (A == a && B == b) || (A == b && B == a);
     }
 
@@ -38,6 +41,8 @@ namespace DynamicEwMod.State
         private static readonly Dictionary<int, bool> _manualDisabledByUnitId = new(256);
         private static readonly HashSet<int> _covertRelayAllowedByUnitId = new();
         private static readonly List<RelayHop> Links = new(1024);
+        private static readonly Dictionary<long, int> _linkIndexByPair = new(256);
+        private static readonly Dictionary<int, int> _activeCountByHubUid = new(64);
         private static readonly List<ActiveRelayRecord> Hubs = new(256);
         private static readonly Dictionary<int, int> HubIndex = new(256);
         private static readonly List<ObjectBase> SyncUnits = new(64);
@@ -46,7 +51,56 @@ namespace DynamicEwMod.State
         private static bool _dirty;
         private static bool _syncDirty;
         private static bool _inSync;
+        internal static int RelayTopologyVersion { get; private set; }
         internal static int TotalAntiJamSaves, TotalOthRelayLinks, TotalC2IsolationReliefs, TotalRelayEsmDetections;
+
+        private static long MakeUnorderedPairKey(ObjectBase a, ObjectBase b)
+        {
+            int idA = !ReferenceEquals(a, null) ? a.UniqueID : 0;
+            int idB = !ReferenceEquals(b, null) ? b.UniqueID : 0;
+            int lo = idA <= idB ? idA : idB;
+            int hi = idA <= idB ? idB : idA;
+            return ((long)hi << 32) | (uint)lo;
+        }
+
+        private static void IncrementHubCount(int hubUid)
+        {
+            if (_activeCountByHubUid.TryGetValue(hubUid, out int count))
+                _activeCountByHubUid[hubUid] = count + 1;
+            else
+                _activeCountByHubUid[hubUid] = 1;
+        }
+
+        private static void DecrementHubCount(int hubUid)
+        {
+            if (!_activeCountByHubUid.TryGetValue(hubUid, out int count))
+                return;
+            if (count <= 1)
+                _activeCountByHubUid.Remove(hubUid);
+            else
+                _activeCountByHubUid[hubUid] = count - 1;
+        }
+
+        private static void RemoveLinkAt(int idx)
+        {
+            int last = Links.Count - 1;
+            RelayHop removed = Links[idx];
+            if (removed.HubUid != 0)
+                DecrementHubCount(removed.HubUid);
+            _linkIndexByPair.Remove(removed.PairKey);
+
+            if (idx != last)
+            {
+                RelayHop moved = Links[last];
+                Links[idx] = moved;
+                _linkIndexByPair[moved.PairKey] = idx;
+            }
+
+            Links.RemoveAt(last);
+            if (!removed.IsMissile)
+                RelayTopologyVersion++;
+            _dirty = true;
+        }
         internal static int ActiveRelayedPeerCount { get; private set; }
         internal static int ActiveRelayedUplinkCount { get; private set; }
         internal static int ActiveRelayNodeCount { get { Refresh(); return Hubs.Count; } }
@@ -58,6 +112,9 @@ namespace DynamicEwMod.State
             EwDatalinkManager.ResetMission();
             SyncUnits.Clear();
             Links.Clear();
+            _linkIndexByPair.Clear();
+            _activeCountByHubUid.Clear();
+            RelayTopologyVersion++;
             Hubs.Clear();
             HubIndex.Clear();
             TotalAntiJamSaves = TotalOthRelayLinks = TotalC2IsolationReliefs = TotalRelayEsmDetections = 0;
@@ -73,6 +130,7 @@ namespace DynamicEwMod.State
         {
             _dirty = true;
             _syncDirty = true;
+            RelayTopologyVersion++;
             EwDatalinkManager.ResetPeerCache();
             if (CecPlugin.IsLoaded) CecCapability.InvalidateRelayChoices();
         }
@@ -89,8 +147,7 @@ namespace DynamicEwMod.State
                     if (now - h.Time <= 2 && h.A != null && !h.A.IsDestroyed && h.B != null && !h.B.IsDestroyed &&
                         h.Hub != null && h.A._taskforce == h.Hub._taskforce && (h.B._taskforce == h.A._taskforce || (h.Missile && h.B._taskforce == null)) &&
                         CanUnitRelay(h.Hub, h.Bands, out _) && (!h.Missile || IsMidcourse((Missile)h.B))) continue;
-                    Links.RemoveAt(i);
-                    _dirty = true;
+                    RemoveLinkAt(i);
                 }
             }
             if (!_inSync && (_syncDirty || _lastSyncTime < 0 || now - _lastSyncTime >= 0.75))
@@ -188,7 +245,7 @@ namespace DynamicEwMod.State
                 _covertRelayAllowedByUnitId.Remove(id);
                 _manualDisabledByUnitId[id] = true;
                 for (int i = Links.Count - 1; i >= 0; i--)
-                    if (Links[i].Hub == unit) Links.RemoveAt(i);
+                    if (Links[i].Hub == unit) RemoveLinkAt(i);
             }
             Invalidate();
             EwUnitStateManager.NotifyMapOverlayChanged();
@@ -218,7 +275,7 @@ namespace DynamicEwMod.State
             if (emconOn)
             {
                 for (int i = Links.Count - 1; i >= 0; i--)
-                    if (Links[i].Hub == unit) Links.RemoveAt(i);
+                    if (Links[i].Hub == unit) RemoveLinkAt(i);
             }
             Invalidate();
             EwUnitStateManager.NotifyMapOverlayChanged();
@@ -228,22 +285,29 @@ namespace DynamicEwMod.State
         {
             _dirty = true;
             _syncDirty = true;
+            RelayTopologyVersion++;
             EwDatalinkManager.ResetPeerCache();
             EwUnitStateManager.NotifyMapOverlayChanged();
         }
 
         internal static void OnUnitDestroyed(ObjectBase unit)
         {
-            _manualDisabledByUnitId.Remove(unit.UniqueID);
-            _covertRelayAllowedByUnitId.Remove(unit.UniqueID);
+            if (unit == null) return;
+            int uid = unit.UniqueID;
+            _manualDisabledByUnitId.Remove(uid);
+            _covertRelayAllowedByUnitId.Remove(uid);
+            EwDatalinkManager.OnUnitDestroyed(uid);
+            bool isMissile = unit is Missile;
             int previous = Links.Count;
             for (int i = Links.Count - 1; i >= 0; i--)
-                if (Links[i].Hub == unit || Links[i].A == unit || Links[i].B == unit)
+            {
+                RelayHop h = Links[i];
+                if (h.HubUid == uid || ReferenceEquals(h.Hub, unit) || ReferenceEquals(h.A, unit) || ReferenceEquals(h.B, unit))
                 {
-                    Links.RemoveAt(i);
-                    _dirty = true;
+                    RemoveLinkAt(i);
                 }
-            if (Links.Count < previous) Invalidate();
+            }
+            if (!isMissile && Links.Count < previous) Invalidate();
         }
 
         internal static EwRelayTier GetUnitRelayTier(ObjectBase unit)
@@ -361,25 +425,56 @@ namespace DynamicEwMod.State
         private static bool Available(ObjectBase a, ObjectBase b, ObjectBase r, uint bands, bool gatewayEndpoint = false)
         {
             if (r == null || r == a || (!gatewayEndpoint && r == b) || !CanUnitRelay(r, bands, out _) || r._taskforce != a._taskforce) return false;
-            int used = 0;
-            for (int i = 0; i < Links.Count; i++)
-                if (Links[i].Hub == r && !Links[i].Matches(a, b)) used++;
+            int used = _activeCountByHubUid.TryGetValue(r.UniqueID, out int hubCount) ? hubCount : 0;
+            if (used > 0 && _linkIndexByPair.TryGetValue(MakeUnorderedPairKey(a, b), out int existingIdx) && Links[existingIdx].Hub == r)
+                used--;
             return used < DatalinkRelayMath.GetMaxConcurrentLinks(GetUnitRelayTier(r));
         }
 
         private static void Record(ObjectBase a, ObjectBase b, ObjectBase r, RelayReason reason, float load, uint bands, bool relief = false)
         {
-            var hop = new RelayHop { A = a, B = b, Hub = r, Bands = bands, Reason = reason, Load = load, Relief = relief, Time = GameTime.missionElapsedTime };
+            long pairKey = MakeUnorderedPairKey(a, b);
+            int hubUid = !ReferenceEquals(r, null) ? r.UniqueID : 0;
+            bool isMissile = b is SeaPower.Missile;
+            var hop = new RelayHop
+            {
+                A = a,
+                B = b,
+                Hub = r,
+                PairKey = pairKey,
+                HubUid = hubUid,
+                Bands = bands,
+                Reason = reason,
+                Load = load,
+                Relief = relief,
+                IsMissile = isMissile,
+                Time = GameTime.missionElapsedTime
+            };
             _dirty = true;
-            for (int i = 0; i < Links.Count; i++)
-                if (Links[i].Matches(a, b))
+            if (_linkIndexByPair.TryGetValue(pairKey, out int existingIdx))
+            {
+                RelayHop prev = Links[existingIdx];
+                if (prev.HubUid != hubUid)
                 {
-                    if (relief && !Links[i].Relief) TotalC2IsolationReliefs++;
-                    if (Links[i].Relief && !relief) hop.Relief = true;
-                    Links[i] = hop;
-                    return;
+                    if (prev.HubUid != 0)
+                        DecrementHubCount(prev.HubUid);
+                    if (hubUid != 0)
+                        IncrementHubCount(hubUid);
+                    if (!isMissile || !prev.IsMissile)
+                        RelayTopologyVersion++;
                 }
+                if (relief && !prev.Relief) TotalC2IsolationReliefs++;
+                if (prev.Relief && !relief) hop.Relief = true;
+                Links[existingIdx] = hop;
+                return;
+            }
+
+            _linkIndexByPair[pairKey] = Links.Count;
+            if (hubUid != 0)
+                IncrementHubCount(hubUid);
             Links.Add(hop);
+            if (!isMissile)
+                RelayTopologyVersion++;
             if (relief) TotalC2IsolationReliefs++;
             else if (reason == RelayReason.Oth) TotalOthRelayLinks++;
             else TotalAntiJamSaves++;
@@ -388,16 +483,20 @@ namespace DynamicEwMod.State
         internal static bool TryGetHop(ObjectBase a, ObjectBase b, out RelayHop hop)
         {
             Tick(GameTime.missionElapsedTime);
-            for (int i = 0; i < Links.Count; i++)
-                if (Links[i].Matches(a, b)) { hop = Links[i]; return true; }
+            if (a != null && b != null && _linkIndexByPair.TryGetValue(MakeUnorderedPairKey(a, b), out int idx))
+            {
+                hop = Links[idx];
+                return true;
+            }
             hop = default;
             return false;
         }
 
         internal static void Release(ObjectBase a, ObjectBase b)
         {
-            for (int i = Links.Count - 1; i >= 0; i--)
-                if (!Links[i].Relief && Links[i].Matches(a, b)) { Links.RemoveAt(i); _dirty = true; }
+            if (a == null || b == null) return;
+            if (_linkIndexByPair.TryGetValue(MakeUnorderedPairKey(a, b), out int idx) && !Links[idx].Relief)
+                RemoveLinkAt(idx);
         }
 
         private static List<ObjectBase> Group(Taskforce tf, int group) => group == 0 ? tf._taskforceAircraft :

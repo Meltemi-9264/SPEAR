@@ -211,9 +211,11 @@ namespace DynamicEwMod.State
                     altHeatMult * busHeatMult,
                     altCoolMult * busCoolMult);
 
-                if ((prevOverheated != st.IsOverheated || prevSurging != st.IsSurging) && unit.IsPlayerObject)
+                if (prevOverheated != st.IsOverheated || prevSurging != st.IsSurging)
                 {
-                    EwUnitStateManager.NotifyMapOverlayChanged();
+                    EwUnitStateManager.BumpJammerStateVersion();
+                    if (unit.IsPlayerObject)
+                        EwUnitStateManager.NotifyMapOverlayChanged();
                 }
             }
 
@@ -267,6 +269,7 @@ namespace DynamicEwMod.State
             st.ForceSenseDirty = true;
             st.LastUnscaledSenseTime = UnityEngine.Time.unscaledTime;
             RefreshMultiPodAndThreatSensing(unit, st);
+            EwUnitStateManager.BumpJammerStateVersion();
             MarkSenseDirtyAndRefreshFuel(unit);
         }
 
@@ -274,6 +277,8 @@ namespace DynamicEwMod.State
         {
             if (pod == null)
                 return;
+
+            EwUnitStateManager.BumpJammerStateVersion();
 
 
             ObjectBase unit = pod._baseObject;
@@ -307,6 +312,8 @@ namespace DynamicEwMod.State
         {
             if (unit == null)
                 return;
+
+            EwUnitStateManager.BumpJammerStateVersion();
 
             if (_statesByUnitId.TryGetValue(unit.UniqueID, out UnitPodAndSurgeState st))
             {
@@ -663,6 +670,7 @@ namespace DynamicEwMod.State
             if (st == null)
                 _statesByUnitId[unit.UniqueID] = st = new UnitPodAndSurgeState { UnitRef = unit };
             st.IsSurging = active;
+            EwUnitStateManager.BumpJammerStateVersion();
             MarkSenseDirtyAndRefreshFuel(unit);
             return active;
         }

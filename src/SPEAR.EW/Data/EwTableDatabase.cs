@@ -14,14 +14,70 @@ namespace DynamicEwMod.Data
         private static readonly Dictionary<string, ReceiverTier> Receivers =
             new Dictionary<string, ReceiverTier>(StringComparer.OrdinalIgnoreCase);
 
+        private static readonly List<(string Pattern, ReceiverTier Tier)> PlatformReceivers =
+            new List<(string, ReceiverTier)>(32);
+
+        private static readonly List<(string Key, ReceiverTier Tier)> SystemReceivers =
+            new List<(string, ReceiverTier)>(64);
+
+        private sealed class ReceiverCacheKeyComparer : IEqualityComparer<(string Name, string Platform)>
+        {
+            public static readonly ReceiverCacheKeyComparer Instance = new ReceiverCacheKeyComparer();
+
+            public bool Equals((string Name, string Platform) x, (string Name, string Platform) y) =>
+                string.Equals(x.Name, y.Name, StringComparison.Ordinal) &&
+                string.Equals(x.Platform, y.Platform, StringComparison.Ordinal);
+
+            public int GetHashCode((string Name, string Platform) obj)
+            {
+                unchecked
+                {
+                    return (StringComparer.Ordinal.GetHashCode(obj.Name) * 397) ^
+                           StringComparer.Ordinal.GetHashCode(obj.Platform);
+                }
+            }
+        }
+
+        private static readonly Dictionary<(string Name, string Platform), ReceiverTier> _receiverProfileCache =
+            new Dictionary<(string, string), ReceiverTier>(128, ReceiverCacheKeyComparer.Instance);
+
+        private static void RebuildReceiverIndices()
+        {
+            PlatformReceivers.Clear();
+            SystemReceivers.Clear();
+            _receiverProfileCache.Clear();
+            foreach (var pair in Receivers)
+            {
+                if (pair.Key.Length > 1 && pair.Key[0] == '@')
+                    PlatformReceivers.Add((pair.Key.Substring(1), pair.Value));
+                else
+                    SystemReceivers.Add((pair.Key, pair.Value));
+            }
+        }
+
         internal static string ReceiverKey(string name) =>
             (name ?? "").Replace("AN/", "", StringComparison.OrdinalIgnoreCase)
                 .Replace("_", "").Replace("-", "").Replace(" ", "").Replace("(", "").Replace(")", "");
 
-        // Called once at receiver initialization. Prefer exact game IDs over Workshop aliases.
+        // Prefer exact game IDs over Workshop aliases; memoized per (name, platform) for zero-GC lookups.
         internal static int ReceiverCount => Receivers.Count;
 
         internal static ReceiverTier ReceiverProfile(string name, string platform = null)
+        {
+            string normName = name ?? string.Empty;
+            string normPlatform = platform ?? string.Empty;
+            var cacheKey = (normName, normPlatform);
+            if (_receiverProfileCache.TryGetValue(cacheKey, out ReceiverTier cached))
+                return cached;
+
+            ReceiverTier result = ComputeReceiverProfile(normName, normPlatform);
+            if (_receiverProfileCache.Count >= 1024)
+                _receiverProfileCache.Clear();
+            _receiverProfileCache[cacheKey] = result;
+            return result;
+        }
+
+        private static ReceiverTier ComputeReceiverProfile(string name, string platform)
         {
             string key = ReceiverKey(name);
             // Only generic systems inherit an aircraft-specific profile.
@@ -32,24 +88,28 @@ namespace DynamicEwMod.Data
                 string unit = ReceiverKey(platform);
                 int best = 0;
                 ReceiverTier match = default;
-                foreach (var pair in Receivers)
+                for (int i = 0; i < PlatformReceivers.Count; i++)
                 {
-                    if (pair.Key.Length <= best || pair.Key[0] != '@' ||
-                        unit.IndexOf(pair.Key.Substring(1), StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    best = pair.Key.Length;
-                    match = pair.Value;
+                    var pair = PlatformReceivers[i];
+                    if (pair.Pattern.Length + 1 <= best ||
+                        unit.IndexOf(pair.Pattern, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    best = pair.Pattern.Length + 1;
+                    match = pair.Tier;
                 }
                 if (best != 0) return match;
             }
             if (Receivers.TryGetValue(key, out var tier)) return tier;
             int longest = 0;
             tier = ReceiverTier.EarlyDigital;
-            foreach (var pair in Receivers)
-                if (pair.Key.Length > longest && pair.Key[0] != '@' && key.IndexOf(pair.Key, StringComparison.OrdinalIgnoreCase) >= 0)
+            for (int i = 0; i < SystemReceivers.Count; i++)
+            {
+                var pair = SystemReceivers[i];
+                if (pair.Key.Length > longest && key.IndexOf(pair.Key, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    tier = pair.Value;
+                    tier = pair.Tier;
                     longest = pair.Key.Length;
                 }
+            }
             if (longest == 0 && (key.IndexOf("wideband", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 key.IndexOf("digitalELINT", StringComparison.OrdinalIgnoreCase) >= 0))
                 return ReceiverTier.Wideband;
@@ -59,6 +119,9 @@ namespace DynamicEwMod.Data
         private static void LoadReceivers(Assembly assembly, string path)
         {
             Receivers.Clear();
+            PlatformReceivers.Clear();
+            SystemReceivers.Clear();
+            _receiverProfileCache.Clear();
             using var stream = OpenTableStream(assembly, path, "DynamicEwMod.Data.esm_system_profiles.csv");
             if (stream == null)
                 throw new InvalidDataException("Missing ESM receiver profiles");
@@ -71,7 +134,12 @@ namespace DynamicEwMod.Data
                 string[] fields = line.Split(',');
                 if (fields.Length != 2 || string.IsNullOrWhiteSpace(fields[0]) || !Enum.TryParse(fields[1].Trim(), out ReceiverTier tier))
                     throw new InvalidDataException("Bad ESM profile " + line);
-                Receivers.Add(ReceiverKey(fields[0]), tier);
+                string key = ReceiverKey(fields[0]);
+                Receivers.Add(key, tier);
+                if (key.Length > 1 && key[0] == '@')
+                    PlatformReceivers.Add((key.Substring(1), tier));
+                else
+                    SystemReceivers.Add((key, tier));
             }
         }
 
@@ -519,6 +587,7 @@ namespace DynamicEwMod.Data
             _airframes.Clear();
             foreach (var pair in _builtInEcms) _ecms.Add(pair.Key, pair.Value);
             foreach (var pair in _builtInReceivers) Receivers.Add(pair.Key, pair.Value);
+            RebuildReceiverIndices();
         }
 
         internal static bool RegisterExternalEcm(string name, EcmEwProfile profile, bool allowOverride)
@@ -533,6 +602,7 @@ namespace DynamicEwMod.Data
             string key = ReceiverKey(name);
             if (key.Length == 0 || key == "@" || (!allowOverride && _builtInReceivers.ContainsKey(key))) return false;
             Receivers[key] = tier;
+            RebuildReceiverIndices();
             return true;
         }
 

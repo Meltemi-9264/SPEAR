@@ -22,9 +22,42 @@ namespace DynamicEwMod.Patches
             return fi != null ? AccessTools.FieldRefAccess<object, ObjectBase>(fi) : null;
         }
 
+        private sealed class JammerVictimCache
+        {
+            internal double NextScanTime = -1000.0;
+            internal readonly List<ObjectBase> Victims = new List<ObjectBase>(16);
+        }
+
+        private const double EcmScanIntervalSec = 0.20;
+        private static readonly Dictionary<int, JammerVictimCache> _jammerVictimCaches =
+            new Dictionary<int, JammerVictimCache>(32);
+
+        private static void ClearVictimCacheForUnit(ObjectBase unit)
+        {
+            var ecms = unit?._obp?._ecmSystems;
+            if (ecms == null || _jammerVictimCaches.Count == 0)
+                return;
+            for (int i = 0; i < ecms.Count; i++)
+            {
+                SensorSystemECM e = ecms[i];
+                if (e != null)
+                    _jammerVictimCaches.Remove(e.GetHashCode());
+            }
+        }
+
+        private static void ClearVictimCacheForJammer(SensorSystemECM jammer)
+        {
+            if (jammer != null && _jammerVictimCaches.Count > 0)
+                _jammerVictimCaches.Remove(jammer.GetHashCode());
+        }
+
         [HarmonyPatch(typeof(ObjectsManager), nameof(ObjectsManager.Awake))]
         [HarmonyPostfix]
-        private static void BeginMission() => EwPlugin.ResetMission();
+        private static void BeginMission()
+        {
+            _jammerVictimCaches.Clear();
+            EwPlugin.ResetMission();
+        }
 
         [HarmonyPatch(typeof(SensorSystemECM), "OnUpdate")]
         [HarmonyPostfix]
@@ -43,7 +76,10 @@ namespace DynamicEwMod.Patches
                 return;
 
             if (!__instance.IsOn.Value || __instance.Inoperable.Value || __instance._ecm?._ep == null)
+            {
+                ClearVictimCacheForJammer(__instance);
                 return;
+            }
 
             ECMParameters ep = __instance._ecm._ep;
             if (ep._type == ECMParameters.ECMType.Defensive)
@@ -51,18 +87,59 @@ namespace DynamicEwMod.Patches
 
             ObjectBase owner = __instance._baseObject;
             if (owner == null || owner.IsDestroyed)
+            {
+                ClearVictimCacheForJammer(__instance);
                 return;
+            }
 
             bool grouped = EwUnitStateManager.GetOrCreateEcmMeta(ep).Profile.HasArrayGroup;
             if (!__instance.Jams.Value || EwReceiverModel.InPause(__instance) ||
-                !EwMultiPodAndSurgeManager.IsCanonicalArrayGroupJammer(__instance, owner)) return;
+                !EwMultiPodAndSurgeManager.IsCanonicalArrayGroupJammer(__instance, owner))
+            {
+                ClearVictimCacheForJammer(__instance);
+                return;
+            }
             if (!grouped && (!EwConfig.EnableMultiBeamAndSalvoSaturation ||
                 !EwMultiPodAndSurgeManager.GetPodAndEscortSummary(owner, out UnitPodAndSurgeState st) ||
-                st.PrimaryJammer != __instance || st.ActiveVirtualBeamCount < 2)) return;
+                st.PrimaryJammer != __instance || st.ActiveVirtualBeamCount < 2))
+            {
+                ClearVictimCacheForJammer(__instance);
+                return;
+            }
+
+            double now = GameTime.missionElapsedTime;
+            int jKey = __instance.GetHashCode();
+            if (!_jammerVictimCaches.TryGetValue(jKey, out JammerVictimCache victimCache))
+            {
+                victimCache = new JammerVictimCache();
+                _jammerVictimCaches[jKey] = victimCache;
+            }
+            else if (now < victimCache.NextScanTime && (victimCache.NextScanTime - now) <= EcmScanIntervalSec + 0.5)
+            {
+                // Vanilla SensorSystemECM.OnFixedUpdate removes `this` from every victim every tick.
+                // Replay the cached secondary-beam / array-face victims with zero raycasts or allocations.
+                List<ObjectBase> cachedVictims = victimCache.Victims;
+                for (int i = 0; i < cachedVictims.Count; i++)
+                {
+                    ObjectBase v = cachedVictims[i];
+                    if (v == null || v.IsDestroyed || v == owner || v._taskforce == owner._taskforce ||
+                        v.isSubmerged() || (v is Aircraft vac && !vac._isInFlight) || (v is Helicopter vhelo && !vhelo._isInFlight))
+                        continue;
+                    if (!v._ECMSystemsTryingToJamMe.Contains(__instance))
+                        v._ECMSystemsTryingToJamMe.Add(__instance);
+                }
+                return;
+            }
+            victimCache.NextScanTime = now + EcmScanIntervalSec;
+            victimCache.Victims.Clear();
 
             List<ObjectBase> allObjs = Singleton<ObjectsManager>.Instance?._listOfAllObjects;
             if (allObjs == null)
                 return;
+
+            UnitSensorCache sensorCache = Singleton<UnitSensorCache>.InstanceExists()
+                ? Singleton<UnitSensorCache>.Instance
+                : null;
 
 
             for (int i = 0; i < allObjs.Count; i++)
@@ -97,10 +174,13 @@ namespace DynamicEwMod.Patches
                 if (!EwMultiPodAndSurgeManager.TryMatchAnyBeamForVictim(__instance, owner, obj.transform.position, halfFov, out _, out _))
                     continue;
 
-                LineOfSightResult los = TerrainUtils.IsLineOfSightBetween(owner, obj, jamPos.y);
+                LineOfSightResult los = sensorCache != null
+                    ? sensorCache.UnitsHaveRadarlLOS(owner, obj, jamPos.y, distUnity)
+                    : TerrainUtils.IsLineOfSightBetween(owner, obj, jamPos.y);
                 if (los._los && los._isValid)
                 {
                     obj._ECMSystemsTryingToJamMe.Add(__instance);
+                    victimCache.Victims.Add(obj);
                 }
             }
         }
@@ -114,6 +194,8 @@ namespace DynamicEwMod.Patches
             // Native cease clears both destinations, but OnUpdate won't refresh Jams while paused.
             if (EwConfig.EnableMod && pod._associatedTarget == null && !pod._geoPositionTargeted && pod.Jams.Value)
                 pod.Jams.Value = false;
+            ClearVictimCacheForJammer(pod);
+            EwUnitStateManager.BumpJammerStateVersion();
             EwMultiPodAndSurgeManager.OnPodCeaseJam(pod);
         }
 
@@ -190,6 +272,10 @@ namespace DynamicEwMod.Patches
         [HarmonyPostfix]
         private static void ObjectBaseOnDestroyPostfix(ObjectBase __instance)
         {
+            if (__instance != null)
+                DirectionalJammingPatch.OnUnitDestroyed(__instance.UniqueID);
+            EwUnitStateManager.BumpJammerStateVersion();
+            ClearVictimCacheForUnit(__instance);
             EwJammerRegistry.RemoveForUnit(__instance);
             EwMultiPodAndSurgeManager.OnUnitDestroyed(__instance);
             EwUnitStateManager.OnUnitDestroyed(__instance);
@@ -208,6 +294,10 @@ namespace DynamicEwMod.Patches
         [HarmonyPostfix]
         private static void ObjectBaseDestroyObjectPostfix(ObjectBase __instance)
         {
+            if (__instance != null)
+                DirectionalJammingPatch.OnUnitDestroyed(__instance.UniqueID);
+            EwUnitStateManager.BumpJammerStateVersion();
+            ClearVictimCacheForUnit(__instance);
             EwJammerRegistry.RemoveForUnit(__instance);
             EwMultiPodAndSurgeManager.OnUnitDestroyed(__instance);
             EwUnitStateManager.OnUnitDestroyed(__instance);

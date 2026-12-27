@@ -26,6 +26,7 @@ namespace SPEAR.CEC.Patches
     internal static class HandoffPatch
     {
         private const double RetryCooldownSeconds = 1.0;
+        private const double HealthyCheckThrottleSeconds = 0.25;
 
         /// <summary>
         /// True while <see cref="Missile.OnUpdateEveryFrame"/> or <see cref="Missile.OnFixedUpdate"/>
@@ -35,9 +36,29 @@ namespace SPEAR.CEC.Patches
         internal static bool IsCheckingRadioConnection { get; private set; }
 
         private static readonly Dictionary<int, double> _lastAttemptByMissile = new Dictionary<int, double>();
+        private static readonly Dictionary<int, double> _lastHealthyCheckByMissile = new Dictionary<int, double>();
         private static double _lastPruneTime;
 
         private static double _lastBatchFixedTime = double.NaN;
+
+        internal static void Reset()
+        {
+            _lastAttemptByMissile.Clear();
+            _lastHealthyCheckByMissile.Clear();
+            _lastPruneTime = 0.0;
+            _lastBatchFixedTime = double.NaN;
+        }
+
+        [HarmonyPatch(typeof(ObjectBase), nameof(ObjectBase.destroyObject))]
+        [HarmonyPostfix]
+        private static void ObjectBase_DestroyObject_Postfix(ObjectBase __instance)
+        {
+            if (CecPlugin.IsLoaded
+                && (__instance is Vessel || __instance is Aircraft || __instance is Helicopter || __instance is Submarine || __instance is LandUnit))
+            {
+                CecCapability.InvalidateDynamicCaches();
+            }
+        }
         private static readonly List<(Missile Missile, ObjectBase OriginalLauncher)> _fixedUpdateAliases =
             new List<(Missile, ObjectBase)>(32);
 
@@ -245,6 +266,36 @@ namespace SPEAR.CEC.Patches
 
                 SensorSystemRadar currentRadar = __instance._guidingRadarSystem;
                 ObjectBase launcher = __instance._launchPlatform;
+
+                double now = GameTime.missionElapsedTime;
+                int id = __instance.UniqueID;
+                if (now < _lastPruneTime - 0.5)
+                {
+                    _lastPruneTime = now;
+                    _lastAttemptByMissile.Clear();
+                    _lastHealthyCheckByMissile.Clear();
+                }
+
+                bool immediateBreak = __instance.ConnectionLost.Value
+                                      || __instance.ConnectionLostForever.Value
+                                      || currentRadar == null
+                                      || currentRadar.IsDestroyed
+                                      || currentRadar.Inoperable.Value
+                                      || !currentRadar.IsOn.Value
+                                      || currentRadar._baseObject == null
+                                      || currentRadar._baseObject.IsDestroyed;
+
+                if (!immediateBreak)
+                {
+                    if (_lastHealthyCheckByMissile.TryGetValue(id, out double lastHealthy)
+                        && now >= lastHealthy
+                        && (now - lastHealthy) < HealthyCheckThrottleSeconds)
+                    {
+                        return;
+                    }
+                    _lastHealthyCheckByMissile[id] = now;
+                }
+
                 bool allowLocalEmconDatalinkMidcourse = EgBridge.IsActive
                     && isSarh
                     && launcher != null
@@ -320,10 +371,7 @@ namespace SPEAR.CEC.Patches
                 if (!linkBroken && !needsTerminalPromotion)
                     return;
 
-                double now = GameTime.missionElapsedTime;
-                int id = __instance.UniqueID;
-
-                if (_lastAttemptByMissile.TryGetValue(id, out double last) && now - last < RetryCooldownSeconds)
+                if (_lastAttemptByMissile.TryGetValue(id, out double last) && now >= last && now - last < RetryCooldownSeconds)
                     return;
                 _lastAttemptByMissile[id] = now;
 
@@ -331,6 +379,7 @@ namespace SPEAR.CEC.Patches
                 {
                     _lastPruneTime = now;
                     _lastAttemptByMissile.Clear();
+                    _lastHealthyCheckByMissile.Clear();
                 }
 
                 bool requireIllum = needsTerminalPromotion || (isSarh && isTerminalWindow);

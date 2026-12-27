@@ -101,6 +101,7 @@ namespace DynamicEwMod
             State.CarrierLaunchStandby.ResetMission();
             State.EwUnitStateManager.ResetMission();
             State.EwTerminalState.ResetMission();
+            Patches.DirectionalJammingPatch.ResetSeekerJamCache();
             State.EwDatalinkRelayManager.Reset();
             State.EwTriangulationManager.ResetMission();
             State.EwElintJournal.ClearAll();

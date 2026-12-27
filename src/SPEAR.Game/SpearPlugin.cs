@@ -30,7 +30,7 @@ namespace SPEAR.Game
     public sealed partial class SpearPlugin : BaseUnityPlugin
     {
         internal const string Id = "com.spear.seapower";
-        internal const string Version = "0.34.0.0";
+        internal const string Version = "0.34.1.0";
 
         private static SpearPlugin? _instance;
         private SensorCatalog? _catalog;
@@ -42,6 +42,7 @@ namespace SPEAR.Game
         private ConfigEntry<bool> _ewEnabled = null!;
         private ConfigEntry<bool> _radarEnabled = null!;
         private ConfigEntry<bool> _seekerEnabled = null!;
+        private ConfigEntry<bool> _gunsEnabled = null!;
         private ConfigEntry<bool> _cicEnabled = null!;
 
         private void Awake()
@@ -56,6 +57,7 @@ namespace SPEAR.Game
             _ewEnabled = BindPillar("EW");
             _radarEnabled = BindPillar("Radar");
             _seekerEnabled = BindPillar("Seeker");
+            _gunsEnabled = BindPillar("Guns");
             _cicEnabled = BindPillar("CIC");
             UnitReference.UnitReferencePlugin.BindConfig(Config);
             SpearOverlayUi.Install(Id + ".overlayui");
@@ -97,6 +99,7 @@ namespace SPEAR.Game
                 if (_ewEnabled.Value) _pillarStatuses["EW"] = reason;
                 if (_radarEnabled.Value) _pillarStatuses["Radar"] = reason;
                 if (_seekerEnabled.Value) _pillarStatuses["Seeker"] = reason;
+                if (_gunsEnabled.Value) _pillarStatuses["Guns"] = reason;
                 if (_cicEnabled.Value) _pillarStatuses["CIC"] = reason;
                 yield break;
             }
@@ -120,9 +123,17 @@ namespace SPEAR.Game
                 RadarPlugin.InitializeCore, RadarPlugin.Shutdown);
             StartPillar(_seekerEnabled, "", "",
                 SeekerPlugin.InitializeCore, SeekerPlugin.Shutdown);
-            bool overrideOverlappingGunMods = Config.Bind("Guns", "OverrideOverlappingGunMods", true,
-                "Automatically yield overlapping third-party gun fire-control hooks (such as AlternativeWeaponsControl's local solution, spotting bypass, and director channel hooks) to SPEAR while preserving that mod's UI, orders, and missile features. Changes apply on restart.").Value;
-            _pillarStatuses["Guns"] = GunsPlugin.Initialize(Logger, overrideOverlappingGunMods) ? "Built-in active" : "Initialization failed";
+            if (!_gunsEnabled.Value)
+            {
+                Logger.LogInfo("[Guns] Disabled. No hooks registered.");
+                _pillarStatuses["Guns"] = "Disabled";
+            }
+            else
+            {
+                bool overrideOverlappingGunMods = Config.Bind("Guns", "OverrideOverlappingGunMods", true,
+                    "Automatically yield overlapping third-party gun fire-control hooks (such as AlternativeWeaponsControl's local solution, spotting bypass, and director channel hooks) to SPEAR while preserving that mod's UI, orders, and missile features. Changes apply on restart.").Value;
+                _pillarStatuses["Guns"] = GunsPlugin.Initialize(Logger, overrideOverlappingGunMods) ? "Built-in active" : "Initialization failed";
+            }
             StartPillar(_cicEnabled, "", "",
                 CicPlugin.InitializeCore, CicPlugin.Shutdown);
             if (RadarPlugin.IsActive || SeekerPlugin.IsActive)

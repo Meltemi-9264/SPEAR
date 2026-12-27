@@ -624,7 +624,7 @@ namespace SPEAR.Guns
 
         internal static void EndShipStep(ObjectBase unit)
         {
-            if (unit is null || !_ships.TryGetValue(unit, out var tracker) || !tracker.HasManagedRadars)
+            if (unit is null || unit._obp == null || !_ships.TryGetValue(unit, out var tracker) || !tracker.HasManagedRadars)
                 return;
 
             tracker.InFixedStep = false;
@@ -1209,7 +1209,7 @@ namespace SPEAR.Guns
                 cache = new SensorObsCache();
                 _sensorObsCaches.Add(radar, cache);
             }
-            if (ReferenceEquals(cache.Target, target) && now < cache.NextEvalTime)
+            if (ReferenceEquals(cache.Target, target) && IsObsCacheFresh(now, cache.NextEvalTime, SensorObsCacheIntervalS))
                 return cache.Result;
 
             bool detected = ws.CheckTargetIsDetectableByRadar(radar, target);
@@ -1265,7 +1265,7 @@ namespace SPEAR.Guns
                     cache = new SensorObsCache();
                     _sensorObsCaches.Add(sensor, cache);
                 }
-                if (ReferenceEquals(cache.Target, target) && now < cache.NextEvalTime)
+                if (ReferenceEquals(cache.Target, target) && IsObsCacheFresh(now, cache.NextEvalTime, SensorObsCacheIntervalS))
                     return cache.Result;
 
                 bool detected = false;
@@ -1311,7 +1311,7 @@ namespace SPEAR.Guns
                 return false;
 
             double now = GameTime.missionElapsedTime;
-            if (ReferenceEquals(state.CachedVisualTarget, target) && now < state.NextVisualEvalTime)
+            if (ReferenceEquals(state.CachedVisualTarget, target) && IsObsCacheFresh(now, state.NextVisualEvalTime, SensorObsCacheIntervalS))
             {
                 bestLightFactor = state.CachedVisualLightFactor;
                 return state.CachedVisualResult;
@@ -1393,7 +1393,7 @@ namespace SPEAR.Guns
             }
 
             double now = GameTime.missionElapsedTime;
-            if (ReferenceEquals(state.CachedSpotterTarget, target) && now < state.NextSpotterEvalTime)
+            if (ReferenceEquals(state.CachedSpotterTarget, target) && IsObsCacheFresh(now, state.NextSpotterEvalTime, SpotterObsCacheIntervalS))
                 return state.CachedSpotterResult;
 
             bool found = false;
@@ -1412,6 +1412,9 @@ namespace SPEAR.Guns
             state.CachedSpotterResult = found;
             return found;
         }
+
+        private static bool IsObsCacheFresh(double now, double nextEvalTime, double intervalS) =>
+            now < nextEvalTime && (nextEvalTime - now) <= intervalS + 0.5;
 
         internal static GunObservationDecision EvaluateGunObservation(
             WeaponSystemGun? gun,

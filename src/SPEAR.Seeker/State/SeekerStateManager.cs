@@ -24,6 +24,22 @@ namespace SPEAR.Seeker.State
         internal float IllumChaffAttenDb;
         internal float ChaffLossAccumSec;
         internal double LastChaffCheckTime;
+        internal double LastSarhTryLockEvalTime = -1000.0;
+        internal int LastSarhTryLockTargetUid;
+        internal int LastSarhTryLockRadarHash;
+        internal int LastSarhTryLockChaffCount;
+        internal RfSeekerEvalResult CachedSarhTryLockEval;
+        internal float CachedSarhTryLockIllumAttenDb;
+        internal float CachedSarhTryLockMissileAttenDb;
+        internal float CachedSarhTryLockChaffLegMult = 1f;
+        internal double LastConnEvalTime = -1000.0;
+        internal int LastConnTargetUid;
+        internal int LastConnRadarHash;
+        internal int LastConnChaffCount;
+        internal RfSeekerEvalResult CachedConnEval;
+        internal float CachedConnUplinkAttenDb;
+        internal float CachedConnTargetLegAttenDb;
+        internal float CachedConnChaffMult = 1f;
         internal bool IsBistatic;
         internal bool ActiveLockBlocked;
 
@@ -118,6 +134,22 @@ namespace SPEAR.Seeker.State
             IllumChaffAttenDb = 0f;
             ChaffLossAccumSec = 0f;
             LastChaffCheckTime = -1000.0;
+            LastSarhTryLockEvalTime = -1000.0;
+            LastSarhTryLockTargetUid = 0;
+            LastSarhTryLockRadarHash = 0;
+            LastSarhTryLockChaffCount = 0;
+            CachedSarhTryLockEval = default;
+            CachedSarhTryLockIllumAttenDb = 0f;
+            CachedSarhTryLockMissileAttenDb = 0f;
+            CachedSarhTryLockChaffLegMult = 1f;
+            LastConnEvalTime = -1000.0;
+            LastConnTargetUid = 0;
+            LastConnRadarHash = 0;
+            LastConnChaffCount = 0;
+            CachedConnEval = default;
+            CachedConnUplinkAttenDb = 0f;
+            CachedConnTargetLegAttenDb = 0f;
+            CachedConnChaffMult = 1f;
             IsBistatic = false;
             ActiveLockBlocked = false;
             PrevInLookdown = false;
@@ -265,6 +297,10 @@ namespace SPEAR.Seeker.State
             internal double LastJamCheckTime = -1000.0;
             internal double LastTerrainSampleTime = -1000.0;
             internal float LastTerrainHeightMeters;
+            internal double LastDriftGroundSampleTime = -1000.0;
+            internal float LastDriftSampleX;
+            internal float LastDriftSampleZ;
+            internal float CachedDriftGroundY;
             internal bool CachedGnssJammed;
             internal float CachedGnssJamMarginDb = -99f;
             internal bool PrevGnssJammed;
@@ -284,6 +320,10 @@ namespace SPEAR.Seeker.State
                 LastJamCheckTime = -1000.0;
                 LastTerrainSampleTime = -1000.0;
                 LastTerrainHeightMeters = 0f;
+                LastDriftGroundSampleTime = -1000.0;
+                LastDriftSampleX = 0f;
+                LastDriftSampleZ = 0f;
+                CachedDriftGroundY = 0f;
                 CachedGnssJammed = false;
                 CachedGnssJamMarginDb = -99f;
                 PrevGnssJammed = false;
@@ -404,10 +444,66 @@ namespace SPEAR.Seeker.State
         };
 
         private static readonly Dictionary<int, SeekerTelemetryRecord> _records =
-            new Dictionary<int, SeekerTelemetryRecord>(64);
+            new Dictionary<int, SeekerTelemetryRecord>(256);
 
         private static readonly Stack<SeekerTelemetryRecord> _pool =
-            new Stack<SeekerTelemetryRecord>(64);
+            new Stack<SeekerTelemetryRecord>(256);
+
+        internal struct ArhPropagationCacheEntry
+        {
+            internal double EvalTime;
+            internal int SeaState;
+            internal RfSeekerEvalResult Eval;
+        }
+
+        internal const double ArhPropagationCacheTtlSec = 0.20;
+        private const int MaxArhPropagationCacheEntries = 4096;
+        private static readonly CompositeKeyTable<ArhPropagationCacheEntry> _arhPropCache =
+            new CompositeKeyTable<ArhPropagationCacheEntry>(capacity: 512, indexHighKey: true);
+
+        internal static bool TryGetCachedArhPropagation(
+            int missileUid,
+            int contactUid,
+            double now,
+            int seaState,
+            out RfSeekerEvalResult eval)
+        {
+            if (_arhPropCache.TryGetValue(missileUid, contactUid, out ArhPropagationCacheEntry cached)
+                && now >= cached.EvalTime
+                && (now - cached.EvalTime) < ArhPropagationCacheTtlSec
+                && cached.SeaState == seaState)
+            {
+                eval = cached.Eval;
+                return true;
+            }
+
+            eval = default;
+            return false;
+        }
+
+        internal static void StoreCachedArhPropagation(
+            int missileUid,
+            int contactUid,
+            double now,
+            int seaState,
+            in RfSeekerEvalResult eval)
+        {
+            if (_arhPropCache.Count >= MaxArhPropagationCacheEntries)
+                _arhPropCache.Clear();
+
+            ArhPropagationCacheEntry entry = new ArhPropagationCacheEntry
+            {
+                EvalTime = now,
+                SeaState = seaState,
+                Eval = eval
+            };
+            _arhPropCache.Set(missileUid, contactUid, in entry);
+        }
+
+        internal static void RemoveTargetPropagationCaches(int targetUid)
+        {
+            _arhPropCache.RemoveByLowKey(targetUid);
+        }
 
         internal sealed class OpticalWeaponRecord
         {
@@ -615,6 +711,9 @@ namespace SPEAR.Seeker.State
         [ThreadStatic]
         internal static bool ActiveIsPoppingUp;
 
+        [ThreadStatic]
+        internal static bool ActiveBallisticAbortActive;
+
         // Thread-static contexts for Utils.GetInterceptionChance outer -> inner overload
         [ThreadStatic]
         internal static Missile InterceptMissile;
@@ -686,6 +785,123 @@ namespace SPEAR.Seeker.State
         private const int MaxFloatingWrecks = 32;
         internal static readonly List<ObjectBase> FloatingWrecks = new List<ObjectBase>(MaxFloatingWrecks);
 
+        private const double WaterCheckCacheIntervalSec = 0.25;
+        private const float DirectLosHeightOffsetUnity = 0.0453571f;
+        private const int TerrainLayerMask = 1024;
+        private const double FloatingWreckLosCacheIntervalSec = 0.30;
+
+        private struct WaterCheckCacheEntry
+        {
+            internal double Time;
+            internal bool IsOverWater;
+        }
+
+        private struct AimpointLandCacheEntry
+        {
+            internal double Lat;
+            internal double Lon;
+            internal bool IsOverLand;
+        }
+
+        private struct FloatingWreckLosCacheEntry
+        {
+            internal double Time;
+            internal bool HasLos;
+        }
+
+        private static readonly Dictionary<int, WaterCheckCacheEntry> _waterCheckCache =
+            new Dictionary<int, WaterCheckCacheEntry>(64);
+
+        private static readonly Dictionary<int, AimpointLandCacheEntry> _aimpointOverLandCache =
+            new Dictionary<int, AimpointLandCacheEntry>(32);
+
+        private static readonly Dictionary<long, FloatingWreckLosCacheEntry> _floatingWreckLosCache =
+            new Dictionary<long, FloatingWreckLosCacheEntry>(32);
+
+        private static readonly List<long> _losPruneKeys = new List<long>(16);
+
+        internal static bool ResolveMissileIsOverWater(Missile missile, double now)
+        {
+            if (missile == null)
+                return true;
+
+            if (now >= missile._launchTime + 0.25
+                && missile._hasControl
+                && missile.NeedsTerrainHeightCalculation
+                && float.IsFinite(missile.TerrainHeightInUnity)
+                && MathF.Abs(missile.TerrainHeightInUnity) > 1e-6f)
+            {
+                return missile.TerrainHeightInUnity <= 0.001f;
+            }
+
+            int uid = missile.UniqueID;
+            if (_waterCheckCache.TryGetValue(uid, out WaterCheckCacheEntry cached)
+                && now >= cached.Time
+                && (now - cached.Time) < WaterCheckCacheIntervalSec)
+            {
+                return cached.IsOverWater;
+            }
+
+            bool isOverWater = TerrainUtils.GetHeightAt(missile._geoPosition) <= 0.001f;
+            if (_waterCheckCache.Count >= 512)
+                _waterCheckCache.Clear();
+            _waterCheckCache[uid] = new WaterCheckCacheEntry { Time = now, IsOverWater = isOverWater };
+            return isOverWater;
+        }
+
+        internal static bool ResolveAimpointOverLand(Missile missile)
+        {
+            if (missile == null)
+                return false;
+
+            GeoPosition aim = missile.AimPointGeoPosition;
+            int uid = missile.UniqueID;
+            if (_aimpointOverLandCache.TryGetValue(uid, out AimpointLandCacheEntry cached)
+                && Math.Abs(aim._latitude - cached.Lat) <= 1e-6
+                && Math.Abs(aim._longitude - cached.Lon) <= 1e-6)
+            {
+                return cached.IsOverLand;
+            }
+
+            bool isOverLand = TerrainUtils.GetHeightAt(aim) > 0.001f;
+            if (_aimpointOverLandCache.Count >= 512)
+                _aimpointOverLandCache.Clear();
+            _aimpointOverLandCache[uid] = new AimpointLandCacheEntry
+            {
+                Lat = aim._latitude,
+                Lon = aim._longitude,
+                IsOverLand = isOverLand
+            };
+            return isOverLand;
+        }
+
+        internal static bool HasFloatingWreckDirectLos(WeaponBase weapon, ObjectBase wreck)
+        {
+            if (weapon == null || wreck == null)
+                return false;
+
+            double now = GameTime.missionElapsedTime;
+            long key = CompositeKeyTable<int>.Pack(weapon.UniqueID, wreck.UniqueID);
+            if (_floatingWreckLosCache.TryGetValue(key, out FloatingWreckLosCacheEntry cached)
+                && now >= cached.Time
+                && (now - cached.Time) < FloatingWreckLosCacheIntervalSec)
+            {
+                return cached.HasLos;
+            }
+
+            Vector3 p1 = weapon.transform.position;
+            Vector3 p2 = wreck.transform.position;
+            float distU = (p2 - p1).magnitude;
+            p1.y += DirectLosHeightOffsetUnity;
+            p2.y += DirectLosHeightOffsetUnity;
+            bool hasLos = !(distU > 1e-4f && Physics.Raycast(p1, p2 - p1, distU * 0.999f, TerrainLayerMask));
+
+            if (_floatingWreckLosCache.Count >= 512)
+                _floatingWreckLosCache.Clear();
+            _floatingWreckLosCache[key] = new FloatingWreckLosCacheEntry { Time = now, HasLos = hasLos };
+            return hasLos;
+        }
+
         internal static void RegisterFloatingWreck(ObjectBase obj)
         {
             if (obj == null || !(obj is Vessel || obj is Submarine))
@@ -712,6 +928,20 @@ namespace SPEAR.Seeker.State
             if (obj == null)
                 return;
 
+            int wreckUid = obj.UniqueID;
+            if (_floatingWreckLosCache.Count > 0)
+            {
+                uint uid = (uint)wreckUid;
+                _losPruneKeys.Clear();
+                foreach (var kv in _floatingWreckLosCache)
+                {
+                    if ((uint)kv.Key == uid)
+                        _losPruneKeys.Add(kv.Key);
+                }
+                for (int i = 0; i < _losPruneKeys.Count; i++)
+                    _floatingWreckLosCache.Remove(_losPruneKeys[i]);
+            }
+
             for (int i = FloatingWrecks.Count - 1; i >= 0; i--)
             {
                 ObjectBase existing = FloatingWrecks[i];
@@ -723,9 +953,13 @@ namespace SPEAR.Seeker.State
         internal static void ClearAll()
         {
             FloatingWrecks.Clear();
+            _waterCheckCache.Clear();
+            _aimpointOverLandCache.Clear();
+            _floatingWreckLosCache.Clear();
+            _arhPropCache.Clear();
             foreach (var kv in _records)
             {
-                if (_pool.Count < 128)
+                if (_pool.Count < 256)
                     _pool.Push(kv.Value);
             }
             _records.Clear();
@@ -806,6 +1040,19 @@ namespace SPEAR.Seeker.State
 
         internal static void RemoveWeapon(int weaponUid)
         {
+            _waterCheckCache.Remove(weaponUid);
+            _aimpointOverLandCache.Remove(weaponUid);
+            if (_floatingWreckLosCache.Count > 0)
+            {
+                _losPruneKeys.Clear();
+                foreach (var kv in _floatingWreckLosCache)
+                {
+                    if ((int)(kv.Key >> 32) == weaponUid)
+                        _losPruneKeys.Add(kv.Key);
+                }
+                for (int i = 0; i < _losPruneKeys.Count; i++)
+                    _floatingWreckLosCache.Remove(_losPruneKeys[i]);
+            }
             if (_opticalRecords.TryGetValue(weaponUid, out OpticalWeaponRecord optRec))
             {
                 _opticalRecords.Remove(weaponUid);
@@ -1018,10 +1265,12 @@ namespace SPEAR.Seeker.State
         internal static void RemoveMissile(int missileUid)
         {
             SalvoCoordinator.RemoveMissile(missileUid);
+            _arhPropCache.RemoveByHighKey(missileUid);
+            _arhPropCache.RemoveByLowKey(missileUid);
             if (_records.TryGetValue(missileUid, out SeekerTelemetryRecord rec))
             {
                 _records.Remove(missileUid);
-                if (_pool.Count < 128)
+                if (_pool.Count < 256)
                     _pool.Push(rec);
             }
             if (_irRecords.TryGetValue(missileUid, out IrMissileRecord irRec))

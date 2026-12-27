@@ -267,7 +267,9 @@ namespace DynamicEwMod.State
                 Vector3 origin = face.SensorPosition;
                 float dist = (pos - origin).magnitude;
                 if (dist > RadarCalculator.getRadarHorizon(origin.y, pos.y, false, Utils.TerrainAltForHorizon(host, victim))) continue;
-                var los = TerrainUtils.IsLineOfSightBetween(host, victim, origin.y);
+                var los = Singleton<UnitSensorCache>.InstanceExists()
+                    ? Singleton<UnitSensorCache>.Instance.UnitsHaveRadarlLOS(host, victim, origin.y, dist)
+                    : TerrainUtils.IsLineOfSightBetween(host, victim, origin.y);
                 if (!los._isValid || !los._los) continue;
 
                 float best = 0f;

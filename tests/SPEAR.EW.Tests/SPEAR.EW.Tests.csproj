@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/SPEAR.Core/CompositeKeyTable.cs" Link="Core/CompositeKeyTable.cs" />
+    <Compile Include="../../src/SPEAR.EW/Physics/SeekerJamNoiseCache.cs" Link="Physics/SeekerJamNoiseCache.cs" />
     <Compile Include="../../src/SPEAR.EW/State/EwCoordinationRules.cs" Link="State/EwCoordinationRules.cs" />
     <Compile Include="../../src/SPEAR.EW/Data/EwBands.cs" Link="Data/EwBands.cs" />
     <Compile Include="../../src/SPEAR.EW/Physics/DatalinkRelayMath.cs" Link="Physics/DatalinkRelayMath.cs" />

@@ -146,12 +146,24 @@ namespace DynamicEwMod.State
             internal Globals.Frequency Band;
         }
 
-        private static readonly FieldInfo SimultaneousVoiceoversField =
-            typeof(VoiceMessage).GetField("_simultaneousVoiceovers", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly AccessTools.FieldRef<VoiceMessage, bool> RefSimultaneousVoiceovers =
+            CreateSimultaneousVoiceoversRef();
         private static readonly AccessTools.FieldRef<SensorSystem, SensorSystem.State> RefSensorState =
             CreateSensorStateRef();
         private static readonly Func<ObjectBase, Missile, bool> CallIgnoresMissile =
             CreateIgnoresMissileDelegate();
+
+        private static AccessTools.FieldRef<VoiceMessage, bool> CreateSimultaneousVoiceoversRef()
+        {
+            try
+            {
+                return AccessTools.FieldRefAccess<VoiceMessage, bool>("_simultaneousVoiceovers");
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         private static Func<ObjectBase, Missile, bool> CreateIgnoresMissileDelegate()
         {
@@ -185,13 +197,22 @@ namespace DynamicEwMod.State
             return RefSensorState != null && RefSensorState(sensor) == SensorSystem.State.Run;
         }
 
+        private struct ActiveReceiverInfo
+        {
+            internal SensorSystemESM Sensor;
+            internal uint EffectiveBandMask;
+            internal float AngularResolutionDeg;
+            internal ReceiverTier Tier;
+            internal float OverHorizonMultiplier;
+        }
+
         private static int _nextEmitterKey = 1;
         private static ConditionalWeakTable<object, EmitterToken> _emitterTokens = new();
         private static ConditionalWeakTable<ObjectBase, UnitWarningState> _unitStates = new();
         private static readonly List<ObjectBase> _playerUnits = new(64);
         private static readonly List<ActiveRadarEmitter> _activeRadars = new(128);
         private static readonly List<ActiveMissileEmitter> _activeMissiles = new(128);
-        private static readonly List<SensorSystemESM> _activeReceivers = new(8);
+        private static readonly List<ActiveReceiverInfo> _activeReceivers = new(8);
         private static readonly List<WarningEntry> _wedgeScratch = new(16);
         private static readonly Dictionary<Globals.Frequency, float> _receptionCache = new(16);
         private static readonly List<ObjectBase> _radarTargetScratch = new(8);
@@ -469,9 +490,27 @@ namespace DynamicEwMod.State
                     if (isSub && ((s._isSubmarineSensor && !IsSubmarineMastRunning(s)) || (isSubmerged && !s._isSubmarineSensor)))
                         continue;
 
-                    _activeReceivers.Add(s);
-                    ReceiverTier tier = EwTableDatabase.ReceiverProfile(s._esm._ep._systemName, unit._obp._objectIniName);
-                    float res = s._esm._ep._angularResolutionDegrees > 0f ? s._esm._ep._angularResolutionDegrees : 25f;
+                    ESMParameters ep = s._esm._ep;
+                    ReceiverTier tier = EwTableDatabase.ReceiverProfile(ep._systemName, unit._obp._objectIniName);
+                    float res = ep._angularResolutionDegrees > 0f ? ep._angularResolutionDegrees : 25f;
+                    uint bandMask = 0u;
+                    List<Globals.Frequency> freqs = ep._frequencies;
+                    if (freqs != null)
+                    {
+                        for (int f = 0; f < freqs.Count; f++)
+                            bandMask |= (uint)freqs[f];
+                    }
+                    if (WarningPhysicsMath.IsGenericPlaceholderRwr(ep._systemName))
+                        bandMask |= WarningPhysicsMath.GenericPlaceholderBandMask;
+
+                    _activeReceivers.Add(new ActiveReceiverInfo
+                    {
+                        Sensor = s,
+                        EffectiveBandMask = bandMask,
+                        AngularResolutionDeg = res,
+                        Tier = tier,
+                        OverHorizonMultiplier = ep._overHorizonMultiplier
+                    });
                     if (_activeReceivers.Count == 1 || res < bestResolution)
                     {
                         bestResolution = res;
@@ -479,8 +518,8 @@ namespace DynamicEwMod.State
                     }
                     if (tier > bestTier)
                         bestTier = tier;
-                    if (s._esm._ep._overHorizonMultiplier > bestHorizonMult)
-                        bestHorizonMult = s._esm._ep._overHorizonMultiplier;
+                    if (ep._overHorizonMultiplier > bestHorizonMult)
+                        bestHorizonMult = ep._overHorizonMultiplier;
                 }
             }
 
@@ -633,16 +672,31 @@ namespace DynamicEwMod.State
                 : WarningPhysicsMath.DefaultPlumeRangeNm;
             float maxGlideNm = hasDualBandMaws ? WarningPhysicsMath.DefaultDualBandGlideRangeNm : 0f;
 
+            float maxMawsCheckU = Math.Max(maxPlumeNm, maxGlideNm) * WarningPhysicsMath.UnityPerNmi;
+
             for (int i = 0; i < _activeMissiles.Count; i++)
             {
                 ActiveMissileEmitter me = _activeMissiles[i];
                 if (me.Missile == null || me.Missile.IsDestroyed || me.Missile._taskforce == unit._taskforce)
                     continue;
 
-                Vector3 delta = unitPos - me.Position;
-                float distUnity = delta.magnitude;
-                if (distUnity < 0.01f)
+                bool canCheckArh = hasActiveRf && me.IsArhActive;
+                if (!hasActiveMaws && !canCheckArh)
                     continue;
+
+                float maxCheckU = hasActiveMaws ? maxMawsCheckU : 0f;
+                if (canCheckArh)
+                {
+                    float arhMaxU = Math.Max(me.ActiveRangeUnity * 1.35f, 150f);
+                    if (arhMaxU > maxCheckU)
+                        maxCheckU = arhMaxU;
+                }
+
+                Vector3 delta = unitPos - me.Position;
+                float distSq = delta.sqrMagnitude;
+                if (distSq < 1e-4f || distSq > maxCheckU * maxCheckU)
+                    continue;
+                float distUnity = Mathf.Sqrt(distSq);
                 float rangeNm = distUnity / WarningPhysicsMath.UnityPerNmi;
 
                 bool checkedLos = false;
@@ -909,23 +963,19 @@ namespace DynamicEwMod.State
 
             for (int i = 0; i < _activeReceivers.Count; i++)
             {
-                SensorSystemESM s = _activeReceivers[i];
-                ESMParameters ep = s._esm._ep;
-                bool isGeneric = WarningPhysicsMath.IsGenericPlaceholderRwr(ep._systemName);
-                if (!WarningPhysicsMath.EvaluateBandCoverage(band, ep._frequencies, isGeneric))
+                ActiveReceiverInfo rx = _activeReceivers[i];
+                if (!WarningPhysicsMath.EvaluateBandCoverage(band, rx.EffectiveBandMask, isGenericPlaceholder: false))
                     continue;
 
-                float res = ep._angularResolutionDegrees > 0f ? ep._angularResolutionDegrees : 25f;
-                ReceiverTier tier = EwTableDatabase.ReceiverProfile(ep._systemName, s._baseObject?._obp?._objectIniName);
-                if (!found || res < bestRes)
+                if (!found || rx.AngularResolutionDeg < bestRes)
                 {
-                    bestRes = res;
+                    bestRes = rx.AngularResolutionDeg;
                     found = true;
                 }
-                if (tier > bestTier)
-                    bestTier = tier;
-                if (ep._overHorizonMultiplier > bestHorizon)
-                    bestHorizon = ep._overHorizonMultiplier;
+                if (rx.Tier > bestTier)
+                    bestTier = rx.Tier;
+                if (rx.OverHorizonMultiplier > bestHorizon)
+                    bestHorizon = rx.OverHorizonMultiplier;
             }
 
             return found;
@@ -1063,8 +1113,8 @@ namespace DynamicEwMod.State
             bool simultaneous = false;
             try
             {
-                if (SimultaneousVoiceoversField != null)
-                    simultaneous = (bool)SimultaneousVoiceoversField.GetValue(vm);
+                if (RefSimultaneousVoiceovers != null)
+                    simultaneous = RefSimultaneousVoiceovers(vm);
             }
             catch
             {
@@ -1585,6 +1635,8 @@ namespace DynamicEwMod.State
         {
             if (source == null)
                 return 0;
+            if (_emitterTokens.TryGetValue(source, out EmitterToken existing))
+                return existing.Key;
             return _emitterTokens.GetValue(source, _ => new EmitterToken(_nextEmitterKey++)).Key;
         }
     }

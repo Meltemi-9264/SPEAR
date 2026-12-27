@@ -22,6 +22,8 @@ CheckEwDbCompat();
 CheckUnitReferenceFormatting();
 CheckRcsBandMath();
 CheckSubmodelTankRcsHelper();
+CheckCompositeKeyTable();
+CheckRadarChaffMathCullingParity();
 
 static void CheckExternalProfiles()
 {
@@ -1197,6 +1199,345 @@ static void CheckSubmodelTankRcsHelper()
     Expect(counted == 10_000 && bytes == 0, $"SubmodelTankRcsHelper allocated {bytes} bytes over 10k calls.");
 
     Console.WriteLine($"PASS: submodel drop-tank RCS gating, Workshop guards, extra-fuel check, anti-double-count & zero-GC ({bytes} bytes)");
+}
+
+static void CheckCompositeKeyTable()
+{
+    var table = new CompositeKeyTable<int>(32, indexHighKey: true);
+    int[] highs = { int.MinValue, -17, 0, 42, int.MaxValue };
+    int[] lows = { int.MinValue, -5, 0, 1001, int.MaxValue };
+
+    for (int i = 0; i < highs.Length; i++)
+    {
+        for (int j = 0; j < lows.Length; j++)
+        {
+            table.Set(highs[i], lows[j], i * 100 + j);
+        }
+    }
+    Expect(table.Count == 25, $"Expected 25 entries, got {table.Count}.");
+
+    // Overwrite existing key without mutating indexes.
+    table.Set(int.MinValue, int.MaxValue, 999);
+    Expect(table.Count == 25 && table.TryGetValue(int.MinValue, int.MaxValue, out int ov) && ov == 999,
+        "Overwrite must preserve count and update value.");
+
+    // TryGetKeysForLowKey returns all 5 highs for low=0.
+    Expect(table.TryGetKeysForLowKey(0, out var lowKeys) && lowKeys != null && lowKeys.Count == 5,
+        "Expected 5 indexed keys for lowKey=0.");
+
+    // Remove single entry.
+    Expect(table.Remove(0, 0) && !table.Remove(0, 0) && table.Count == 24,
+        "Single remove must succeed once and be idempotent.");
+
+    // RemoveByLowKey & duplicate idempotency.
+    Expect(table.RemoveByLowKey(0) == 4 && table.Count == 20, "RemoveByLowKey(0) must remove remaining 4 entries.");
+    Expect(table.RemoveByLowKey(0) == 0 && table.Count == 20, "Duplicate RemoveByLowKey(0) must return 0.");
+
+    // RemoveByHighKey & duplicate idempotency.
+    Expect(table.RemoveByHighKey(int.MinValue) == 4 && table.Count == 16, "RemoveByHighKey(MinValue) must remove 4 entries.");
+    Expect(table.RemoveByHighKey(int.MinValue) == 0 && table.Count == 16, "Duplicate RemoveByHighKey(MinValue) must return 0.");
+
+    // Clear and reuse.
+    table.Clear();
+    Expect(table.Count == 0 && !table.TryGetKeysForLowKey(1001, out _), "Clear must empty entries and secondary indexes.");
+    table.Set(7, 9, 123);
+    Expect(table.Count == 1 && table.TryGetValue(7, 9, out int reused) && reused == 123, "Table must be reusable after Clear.");
+
+    // indexHighKey: false mode.
+    var lowOnly = new CompositeKeyTable<double>(16, indexHighKey: false);
+    lowOnly.Set(1, 50, 1.5);
+    lowOnly.Set(2, 50, 2.5);
+    Expect(lowOnly.RemoveByHighKey(1) == 0 && lowOnly.Count == 2, "RemoveByHighKey must be a no-op when unindexed.");
+    Expect(lowOnly.RemoveByLowKey(50) == 2 && lowOnly.Count == 0, "RemoveByLowKey must still remove all entries.");
+
+    // Zero-GC steady state check (100k updates + lookups on existing keys).
+    table.Clear();
+    for (int r = 1; r <= 8; r++)
+        for (int t = 1; t <= 8; t++)
+            table.Set(r, t, r + t);
+    int sink = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        int r = (i & 7) + 1;
+        int t = ((i >> 3) & 7) + 1;
+        table.Set(r, t, i);
+        if (table.TryGetValue(r, t, out int v)) sink += v;
+    }
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    sink = 0;
+    for (int i = 0; i < 100_000; i++)
+    {
+        int r = (i & 7) + 1;
+        int t = ((i >> 3) & 7) + 1;
+        table.Set(r, t, i);
+        if (table.TryGetValue(r, t, out int v)) sink += v;
+    }
+    long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+    Expect(sink != 0 && bytes == 0, $"CompositeKeyTable steady-state allocated {bytes} bytes.");
+
+    // Wave-churn regression: 500 distinct (low, high) pairs (> old 256 pool cap, <= 2048) must allocate 0 B after warmup.
+    var waveTable = new CompositeKeyTable<int>(600, indexHighKey: true);
+    for (int wave = 0; wave < 2; wave++)
+    {
+        for (int k = 1; k <= 500; k++)
+            waveTable.Set(k + 10_000, k, wave * 1000 + k);
+        for (int k = 1; k <= 500; k++)
+            waveTable.RemoveByLowKey(k);
+    }
+    long waveBefore = GC.GetAllocatedBytesForCurrentThread();
+    int waveRemoved = 0;
+    for (int wave = 0; wave < 5; wave++)
+    {
+        for (int k = 1; k <= 500; k++)
+            waveTable.Set(k + 10_000, k, wave * 1000 + k);
+        for (int k = 1; k <= 500; k++)
+            waveRemoved += waveTable.RemoveByLowKey(k);
+    }
+    long waveBytes = GC.GetAllocatedBytesForCurrentThread() - waveBefore;
+    Expect(waveRemoved == 2500 && waveTable.Count == 0 && waveBytes == 0,
+        $"CompositeKeyTable 500-key wave churn allocated {waveBytes} bytes (removed={waveRemoved}, count={waveTable.Count}).");
+
+    // Timing sanity check: single-lookup Set on existing keys vs raw Dictionary<long, int>.
+    var rawDict = new System.Collections.Generic.Dictionary<long, int>(64);
+    for (int r = 1; r <= 8; r++)
+        for (int t = 1; t <= 8; t++)
+            rawDict[CompositeKeyTable<int>.Pack(r, t)] = r + t;
+    var swTable = System.Diagnostics.Stopwatch.StartNew();
+    for (int i = 0; i < 200_000; i++)
+        table.Set((i & 7) + 1, ((i >> 3) & 7) + 1, i);
+    swTable.Stop();
+    var swRaw = System.Diagnostics.Stopwatch.StartNew();
+    for (int i = 0; i < 200_000; i++)
+        rawDict[CompositeKeyTable<int>.Pack((i & 7) + 1, ((i >> 3) & 7) + 1)] = i;
+    swRaw.Stop();
+    double ratio = swRaw.ElapsedTicks > 0 ? (double)swTable.ElapsedTicks / swRaw.ElapsedTicks : 1.0;
+
+    Console.WriteLine($"PASS: CompositeKeyTable indexing, idempotency, edge keys, clear, 100k zero-GC ({bytes} B), 500-key wave churn ({waveBytes} B), Set/Dict ratio {ratio:F2}x");
+}
+
+static void CheckRadarChaffMathCullingParity()
+{
+    var rng = new Random(75001);
+    float uPerM = SpearUnits.UnityPerMeter;
+    float uPerKt = SpearUnits.UnityPerSecPerKnot;
+    const float TwoRearthInv = 1f / (2f * SpearUnits.EarthRadiusRadarMeters);
+    const float RadToDeg = 180f / MathF.PI;
+
+    static float RefChord(Vec3 startPosM, Vec3 endPosM, Vec3 cloudPosM, float rH, float rV, float exclM)
+    {
+        float sx = startPosM.X, sy = MathF.Max(0f, startPosM.Y), sz = startPosM.Z;
+        float dx = endPosM.X - sx, dy = MathF.Max(0f, endPosM.Y) - sy, dz = endPosM.Z - sz;
+        float rayLen = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (!float.IsFinite(rayLen) || rayLen < 1.0f) return 0f;
+        float tMax = exclM > 0f ? Math.Clamp((rayLen - exclM) / rayLen, 0f, 1f) : 1f;
+        if (tMax <= 1e-5f) return 0f;
+        float ox = (sx - cloudPosM.X) / rH, oy = (sy - MathF.Max(0f, cloudPosM.Y)) / rV, oz = (sz - cloudPosM.Z) / rH;
+        float ux = dx / rH, uy = dy / rV, uz = dz / rH;
+        float a = ux * ux + uy * uy + uz * uz;
+        if (a <= 1e-12f || !float.IsFinite(a)) return 0f;
+        float b = ox * ux + oy * uy + oz * uz;
+        float c = ox * ox + oy * oy + oz * oz - 1f;
+        float disc = b * b - a * c;
+        if (disc <= 0f || !float.IsFinite(disc)) return 0f;
+        float sd = MathF.Sqrt(disc);
+        float t0 = MathF.Max(0f, (-b - sd) / a);
+        float t1 = MathF.Min(tMax, (-b + sd) / a);
+        if (dy < -1e-5f) t1 = MathF.Min(t1, -sy / dy);
+        else if (dy > 1e-5f) t0 = MathF.Max(t0, -sy / dy);
+        return t1 > t0 ? (t1 - t0) * rayLen : 0f;
+    }
+
+    static float RefOneWay(PassiveChaffCloudSnapshot[] clouds, int n, Vec3 sU, Vec3 eU, RfBand band, float exclMargin)
+    {
+        float bw = RadarChaffMath.GetBandWeight(band);
+        if (!(bw > 0f)) return 0f;
+        float mPerU = SpearUnits.MetersPerUnity;
+        Vec3 sM = new Vec3(sU.X * mPerU, MathF.Max(0f, sU.Y * mPerU), sU.Z * mPerU);
+        Vec3 eM = new Vec3(eU.X * mPerU, MathF.Max(0f, eU.Y * mPerU), eU.Z * mPerU);
+        float db = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly var c = ref clouds[i];
+            if (!c.IsEligible) continue;
+            Vec3 cM = new Vec3(c.PositionU.X * mPerU, MathF.Max(0f, c.PositionU.Y * mPerU), c.PositionU.Z * mPerU);
+            float chord = RefChord(sM, eM, cM, c.HorizontalRadiusMeters, c.VerticalHalfHeightMeters, exclMargin > 0f ? c.HorizontalRadiusMeters + exclMargin : 0f);
+            if (chord <= 0f) continue;
+            db += RadarChaffMath.ComputeOneWayCloudAttenDb(c.EffectiveRcsSqm, c.HorizontalRadiusMeters, c.VerticalHalfHeightMeters, chord, bw, cM.Y);
+            if (db >= 16f) return 16f;
+        }
+        return Math.Clamp(db, 0f, 16f);
+    }
+
+    static RadarChaffEval RefMono(in RadarProfile profile, PassiveChaffCloudSnapshot[] clouds, int n, Vec3 sU, Vec3 sVelU, Vec3 tU, Vec3 tVelU, float beamW, float gateM)
+    {
+        RfBand band = RadarChaffMath.ResolveEffectiveBand(in profile);
+        float bw = RadarChaffMath.GetBandWeight(band);
+        if (!(bw > 0f)) return RadarChaffEval.Neutral;
+        float mPerU = SpearUnits.MetersPerUnity;
+        Vec3 sM = new Vec3(sU.X * mPerU, MathF.Max(0f, sU.Y * mPerU), sU.Z * mPerU);
+        Vec3 tM = new Vec3(tU.X * mPerU, MathF.Max(0f, tU.Y * mPerU), tU.Z * mPerU);
+        float tDx = tM.X - sM.X, tDy = tM.Y - sM.Y, tDz = tM.Z - sM.Z;
+        float rT = MathF.Sqrt(tDx * tDx + tDy * tDy + tDz * tDz);
+        if (rT < 1f) return RadarChaffEval.Neutral;
+        float tH = MathF.Sqrt(tDx * tDx + tDz * tDz);
+        float tEl = tH > 0.1f ? (MathF.Atan2(tDy, tH) - tH * TwoRearthInv) * RadToDeg : (tDy >= 0f ? 90f : -90f);
+        float tHx = tH > 0.1f ? tDx / tH : 0f, tHz = tH > 0.1f ? tDz / tH : 0f;
+        float halfBw = Math.Clamp(beamW, 0.5f, 90f) * 0.5f;
+        float slGain = RadarChaffMath.GetSidelobeLinearGain(in profile);
+        float safeGate = MathF.Max(25f, gateM);
+        bool fan2D = !profile.Is3D && profile.Antenna != RadarAntennaKind.Pesa && profile.Antenna != RadarAntennaKind.Aesa;
+        float fanMaxEl = profile.MaxElevationDeg > 5f ? profile.MaxElevationDeg : 45f;
+        float sVx = sVelU.X * mPerU, sVy = sVelU.Y * mPerU, sVz = sVelU.Z * mPerU;
+        float vrT = ((tVelU.X * mPerU - sVx) * tDx + (tVelU.Y * mPerU - sVy) * tDy + (tVelU.Z * mPerU - sVz) * tDz) / rT;
+        float cn = 0f, twoWayDb = 0f;
+        int hits = 0;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly var cl = ref clouds[i];
+            if (!cl.IsEligible) continue;
+            Vec3 cM = new Vec3(cl.PositionU.X * mPerU, MathF.Max(0f, cl.PositionU.Y * mPerU), cl.PositionU.Z * mPerU);
+            float cDx = cM.X - sM.X, cDy = cM.Y - sM.Y, cDz = cM.Z - sM.Z;
+            float rC = MathF.Sqrt(cDx * cDx + cDy * cDy + cDz * cDz);
+            if (twoWayDb < 24f)
+            {
+                float ch = RefChord(sM, tM, cM, cl.HorizontalRadiusMeters, cl.VerticalHalfHeightMeters, 0f);
+                if (ch > 0f)
+                {
+                    hits++;
+                    twoWayDb = MathF.Min(24f, twoWayDb + 2f * RadarChaffMath.ComputeOneWayCloudAttenDb(cl.EffectiveRcsSqm, cl.HorizontalRadiusMeters, cl.VerticalHalfHeightMeters, ch, bw, cM.Y));
+                }
+            }
+            if (rC < 1f || cn >= 250f || rT < rC - safeGate) continue;
+            bool inAz, inEl;
+            if (RadarChaffMath.ComputeCloudElevationBoundsDeg(in sM, in cM, cl.VerticalHalfHeightMeters, out float botEl, out float topEl, out float cH))
+            {
+                float cAzHalf = MathF.Asin(Math.Clamp(cl.HorizontalRadiusMeters / cH, 0f, 1f)) * RadToDeg;
+                if (tH > 0.1f)
+                {
+                    float dotH = Math.Clamp(tHx * (cDx / cH) + tHz * (cDz / cH), -1f, 1f);
+                    inAz = MathF.Acos(dotH) * RadToDeg <= halfBw + cAzHalf;
+                }
+                else inAz = cH <= cl.HorizontalRadiusMeters;
+                inEl = fan2D ? (botEl <= fanMaxEl && topEl >= -10f) : (tEl >= botEl - halfBw && tEl <= topEl + halfBw);
+            }
+            else
+            {
+                inAz = tH <= cl.HorizontalRadiusMeters;
+                inEl = MathF.Abs(tEl) >= (90f - MathF.Max(15f, halfBw));
+            }
+            float angGain = (inAz && inEl) ? 1f : slGain;
+            float vrC = ((cl.VelocityU.X * mPerU - sVx) * cDx + (cl.VelocityU.Y * mPerU - sVy) * cDy + (cl.VelocityU.Z * mPerU - sVz) * cDz) / rC;
+            float dopp = RadarChaffMath.ComputeDopplerClutterFactor(profile.SignalClass, (vrT - vrC) * SpearUnits.KnotsPerMps);
+            float stc = 250f / (rC + 250f);
+            float nearCn = 0.055f * stc * stc * stc;
+            float win = safeGate + cl.HorizontalRadiusMeters;
+            float sep = MathF.Abs(rT - rC);
+            float sameCs = (inAz && inEl && sep <= win) ? 0.012f * (1f - sep / MathF.Max(1f, win)) : 0f;
+            float contrib = (nearCn + sameCs) * cl.EffectiveRcsSqm * bw * angGain * dopp;
+            if (contrib > 0f && float.IsFinite(contrib)) cn = MathF.Min(250f, cn + contrib);
+        }
+        float cMult = Math.Clamp(cn > 0f ? MathF.Pow(1f + cn, -0.25f) : 1f, 0.10f, 1f);
+        float aMult = Math.Clamp(twoWayDb > 0f ? MathF.Pow(10f, -twoWayDb / 40f) : 1f, 0.10f, 1f);
+        return new RadarChaffEval(cn, cMult, twoWayDb, aMult, cMult < 0.98f || aMult < 0.98f, hits);
+    }
+
+    RadarAntennaKind[] antennas = { RadarAntennaKind.Mechanical2D, RadarAntennaKind.Mechanical3D, RadarAntennaKind.Pesa, RadarAntennaKind.Aesa };
+    RadarSignalClass[] classes = { RadarSignalClass.NonCoherentPulse, RadarSignalClass.Mti, RadarSignalClass.EarlyPulseDoppler, RadarSignalClass.ModernDigitalPd };
+    RfBand[] bands = { RfBand.S, RfBand.C, RfBand.X, RfBand.Ku };
+    PassiveChaffCloudSnapshot[] clouds = new PassiveChaffCloudSnapshot[8];
+    float maxOneWayDelta = 0f, maxCnDelta = 0f, maxDbDelta = 0f, maxMultDelta = 0f;
+
+    for (int trial = 0; trial < 5000; trial++)
+    {
+        var profile = RadarProfile.Create(antennas[trial & 3], classes[(trial >> 2) & 3], bands[(trial >> 4) & 3]);
+        Vec3 sU = new Vec3((float)(rng.NextDouble() * 4000 - 2000) * uPerM, (float)(rng.NextDouble() * 120) * uPerM, (float)(rng.NextDouble() * 4000 - 2000) * uPerM);
+        bool zenithCase = (trial % 50) == 0;
+        Vec3 tU = zenithCase
+            ? new Vec3(sU.X + 0.02f * uPerM, sU.Y + (float)(200 + rng.NextDouble() * 5000) * uPerM, sU.Z + 0.02f * uPerM)
+            : new Vec3(sU.X + (float)(rng.NextDouble() * 30000 - 15000) * uPerM, (float)(rng.NextDouble() * 4000) * uPerM, sU.Z + (float)(rng.NextDouble() * 30000 - 15000) * uPerM);
+        Vec3 sVel = new Vec3((float)(rng.NextDouble() * 40 - 20) * uPerKt, 0f, (float)(rng.NextDouble() * 40 - 20) * uPerKt);
+        Vec3 tVel = new Vec3((float)(rng.NextDouble() * 800 - 400) * uPerKt, 0f, (float)(rng.NextDouble() * 800 - 400) * uPerKt);
+        float beamW = 0.8f + (float)rng.NextDouble() * 30f;
+        float gateM = RadarChaffMath.ResolveRangeGateHalfMeters(profile.SignalClass);
+
+        int nClouds = 1 + (trial % clouds.Length);
+        for (int c = 0; c < nClouds; c++)
+        {
+            Vec3 cPos;
+            if (c == 0 && (trial % 25) == 0)
+            {
+                // Overhead cloud right on top of radar mast (cHoriz < 1 m).
+                cPos = new Vec3(sU.X + 0.3f * uPerM, sU.Y + (float)(10 + rng.NextDouble() * 200) * uPerM, sU.Z + 0.3f * uPerM);
+            }
+            else if (c == 0 && (trial % 3) == 0)
+            {
+                // Along ray (including behind-start / near-target / sea-clamped).
+                float frac = (float)(rng.NextDouble() * 1.4 - 0.2);
+                cPos = new Vec3(
+                    sU.X + (tU.X - sU.X) * frac + (float)(rng.NextDouble() * 120 - 60) * uPerM,
+                    MathF.Max(0f, sU.Y + (tU.Y - sU.Y) * frac + (float)(rng.NextDouble() * 60 - 30) * uPerM),
+                    sU.Z + (tU.Z - sU.Z) * frac + (float)(rng.NextDouble() * 120 - 60) * uPerM);
+            }
+            else
+            {
+                cPos = new Vec3(
+                    sU.X + (float)(rng.NextDouble() * 24000 - 12000) * uPerM,
+                    (float)(rng.NextDouble() * 1500) * uPerM,
+                    sU.Z + (float)(rng.NextDouble() * 24000 - 12000) * uPerM);
+            }
+            float rH = 60f + (float)rng.NextDouble() * 220f;
+            float rV = 25f + (float)rng.NextDouble() * 80f;
+            float rcs = 25f + (float)rng.NextDouble() * 7000f;
+            Vec3 cVel = new Vec3((float)(rng.NextDouble() * 30 - 15) * uPerKt, 0f, (float)(rng.NextDouble() * 30 - 15) * uPerKt);
+            clouds[c] = new PassiveChaffCloudSnapshot(c + 1, cPos, cVel, rcs, rcs, rH, rV, 2f, RfCountermeasureKind.PassiveShipChaff);
+        }
+
+        float excl = (trial % 2) == 0 ? 0f : 150f;
+        float opt1 = RadarChaffMath.EvaluateOneWayPathAttenuationDb(clouds, nClouds, in sU, in tU, profile.Band, excl);
+        float ref1 = RefOneWay(clouds, nClouds, sU, tU, profile.Band, excl);
+        float d1 = MathF.Abs(opt1 - ref1);
+        if (d1 > maxOneWayDelta) maxOneWayDelta = d1;
+
+        var optM = RadarChaffMath.EvaluateMonostatic(in profile, clouds, nClouds, in sU, in sVel, in tU, in tVel, beamW, gateM);
+        var refM = RefMono(in profile, clouds, nClouds, sU, sVel, tU, tVel, beamW, gateM);
+        float dCn = MathF.Abs(optM.ClutterToNoiseRatio - refM.ClutterToNoiseRatio);
+        float dDb = MathF.Abs(optM.TwoWayPathAttenDb - refM.TwoWayPathAttenDb);
+        float dMul = MathF.Abs(optM.CombinedRangeMultiplier - refM.CombinedRangeMultiplier);
+        if (dCn > maxCnDelta) maxCnDelta = dCn;
+        if (dDb > maxDbDelta) maxDbDelta = dDb;
+        if (dMul > maxMultDelta) maxMultDelta = dMul;
+
+        Expect(d1 <= 1e-4f && dDb <= 1e-4f && dCn <= 1e-3f && dMul <= 1e-4f && optM.IntersectingCloudCount == refM.IntersectingCloudCount,
+            $"Chaff culling parity mismatch on trial {trial}: d1={d1:E2}, dDb={dDb:E2}, dCn={dCn:E2}, dMul={dMul:E2}, hits={optM.IntersectingCloudCount}/{refM.IntersectingCloudCount}");
+    }
+
+    // 50k zero-GC check on culled RadarChaffMath.
+    var gcProf = RadarProfile.Create(RadarAntennaKind.Aesa, RadarSignalClass.ModernDigitalPd, RfBand.X);
+    Vec3 gcS = new Vec3(0f, 25f * uPerM, 0f);
+    Vec3 gcT = new Vec3(20000f * uPerM, 50f * uPerM, 0f);
+    Vec3 gcV = new Vec3(-200f * uPerKt, 0f, 0f);
+    PassiveChaffCloudSnapshot[] gcClouds =
+    {
+        new PassiveChaffCloudSnapshot(1, new Vec3(-2000f * uPerM, 40f * uPerM, 500f * uPerM), default, 4200f, 4200f, 150f, 45f, 2f, RfCountermeasureKind.PassiveShipChaff),
+        new PassiveChaffCloudSnapshot(2, new Vec3(10000f * uPerM, 40f * uPerM, 8000f * uPerM), default, 4200f, 4200f, 150f, 45f, 2f, RfCountermeasureKind.PassiveShipChaff),
+        new PassiveChaffCloudSnapshot(3, new Vec3(5000f * uPerM, 40f * uPerM, 0f), default, 4200f, 4200f, 150f, 45f, 2f, RfCountermeasureKind.PassiveShipChaff)
+    };
+    float gcSink = 0f;
+    for (int i = 0; i < 100; i++)
+    {
+        gcSink += RadarChaffMath.EvaluateOneWayPathAttenuationDb(gcClouds, 3, in gcS, in gcT, RfBand.X, 150f);
+        gcSink += RadarChaffMath.EvaluateMonostatic(in gcProf, gcClouds, 3, in gcS, default, in gcT, in gcV, 2f, 80f).CombinedRangeMultiplier;
+    }
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    gcSink = 0f;
+    for (int i = 0; i < 50_000; i++)
+    {
+        gcSink += RadarChaffMath.EvaluateOneWayPathAttenuationDb(gcClouds, 3, in gcS, in gcT, RfBand.X, 150f);
+        gcSink += RadarChaffMath.EvaluateMonostatic(in gcProf, gcClouds, 3, in gcS, default, in gcT, in gcV, 2f, 80f).CombinedRangeMultiplier;
+    }
+    long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+    Expect(gcSink > 0f && bytes == 0, $"RadarChaffMath culled loop allocated {bytes} bytes.");
+    Console.WriteLine($"PASS: RadarChaffMath culling parity (5k trials, max1Way={maxOneWayDelta:E2}, maxDb={maxDbDelta:E2}, maxCn={maxCnDelta:E2}, maxMult={maxMultDelta:E2}) & 50k zero-GC ({bytes} bytes)");
 }
 
 static void Expect(bool condition, string message)

@@ -91,6 +91,7 @@ namespace EwCalibrationTest
 
             Check1_TablesAndBandNormalization();
             CheckRelay();
+            CheckSeekerJamNoiseCacheAndReceiverProfileZeroGc();
             Check2_DirectionalMainlobeVsSidelobe();
             Check3_EraStandoffBalance();
             Check4_FiniteBandDilution();
@@ -2546,6 +2547,105 @@ CopyFrom=no_such_id");
             }
             long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert(alloc == 0 && sink != 0.0, "AshmAudit.ZeroGc10k", $"allocated={alloc} bytes");
+        }
+
+        private static void CheckSeekerJamNoiseCacheAndReceiverProfileZeroGc()
+        {
+            var cache = new SeekerJamNoiseCache(initialCapacity: 512, ttlSec: 0.15, maxEntries: 4096);
+            cache.Store(101, 202, 10.00, 3, 2, 11, 7, 0, 0.45f, false, true, true, 1.25, 0.75);
+
+            // Exact hit within TTL
+            Assert(cache.TryGet(101, 202, 10.14, 3, 2, 11, 7, 0, 0.45f, false, true, true, out double sup, out double ssj)
+                   && sup == 1.25 && ssj == 0.75,
+                "SeekerJamCache.HitWithinTtl", "Exact hit inside 0.15 s TTL");
+
+            // Miss at TTL boundary & clock rewind
+            Assert(!cache.TryGet(101, 202, 10.15, 3, 2, 11, 7, 0, 0.45f, false, true, true, out _, out _),
+                "SeekerJamCache.TtlExpiry", "Miss at >= 0.15 s");
+            Assert(!cache.TryGet(101, 202, 9.99, 3, 2, 11, 7, 0, 0.45f, false, true, true, out _, out _),
+                "SeekerJamCache.ClockRewind", "Miss on backwards clock rewind");
+
+            // Miss on every invalidation key
+            Assert(!cache.TryGet(101, 203, 10.05, 3, 2, 11, 7, 0, 0.45f, false, true, true, out _, out _), "SeekerJamCache.TargetUid", "Target change");
+            Assert(!cache.TryGet(101, 202, 10.05, 4, 2, 11, 7, 0, 0.45f, false, true, true, out _, out _), "SeekerJamCache.Freq", "Freq change");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 3, 11, 7, 0, 0.45f, false, true, true, out _, out _), "SeekerJamCache.AtkCount", "Attacking jammer count");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 12, 7, 0, 0.45f, false, true, true, out _, out _), "SeekerJamCache.ActCount", "Active jammer count");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 11, 8, 0, 0.45f, false, true, true, out _, out _), "SeekerJamCache.StateVer", "JammerStateVersion");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 11, 7, 9, 0.45f, false, true, true, out _, out _), "SeekerJamCache.IgnoreOwner", "IgnoreOwnerUid");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 11, 7, 0, 0.46f, false, true, true, out _, out _), "SeekerJamCache.JamRes", "EffJamResistance");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 11, 7, 0, 0.45f, true, true, true, out _, out _), "SeekerJamCache.IgnoreSup", "IgnoreSupportJammers");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 11, 7, 0, 0.45f, false, false, true, out _, out _), "SeekerJamCache.HasSsj", "HasSelfScreeningTarget");
+            Assert(!cache.TryGet(101, 202, 10.05, 3, 2, 11, 7, 0, 0.45f, false, true, false, out _, out _), "SeekerJamCache.Combined", "UseCombinedJammers");
+
+            // RemoveUnit clears both highKey (missile) and lowKey (target)
+            cache.Store(300, 101, 10.00, 3, 2, 11, 7, 0, 0.45f, false, true, true, 2.0, 1.0);
+            cache.RemoveUnit(101);
+            Assert(cache.Count == 0, "SeekerJamCache.RemoveUnitBoth", $"count={cache.Count}");
+
+            // Overflow cap clears cleanly
+            cache.Store(1, 2, 10.00, 3, 2, 11, 7, 0, 0.45f, false, true, true, 1.0, 1.0);
+            cache.Clear();
+            Assert(cache.Count == 0, "SeekerJamCache.Clear", $"count={cache.Count}");
+
+            // 0 B GC stress across 300 missile x target pairs & 500 wave cycles
+            for (int m = 1; m <= 30; m++)
+                for (int t = 1001; t <= 1010; t++)
+                    cache.Store(m, t, 1.0, 3, 2, 11, 1, 0, 0.5f, false, true, true, 1.0, 0.5);
+            for (int m = 1; m <= 30; m++)
+                cache.RemoveUnit(m);
+
+            long beforeCache = GC.GetAllocatedBytesForCurrentThread();
+            double cacheSink = 0.0;
+            for (int cycle = 0; cycle < 500; cycle++)
+            {
+                int m = (cycle % 30) + 1;
+                int t = 1001 + (cycle % 10);
+                cache.Store(m, t, cycle * 0.01, 3, 2, 11, 1, 0, 0.5f, false, true, true, 1.2, 0.3);
+                if (cache.TryGet(m, t, cycle * 0.01 + 0.05, 3, 2, 11, 1, 0, 0.5f, false, true, true, out double s1, out double s2))
+                    cacheSink += s1 + s2;
+                if (cycle % 25 == 24)
+                    cache.RemoveUnit(m);
+            }
+            long cacheAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeCache;
+            Assert(cacheAlloc == 0 && cacheSink > 0.0, "SeekerJamCache.ZeroGc500Cycles", $"allocated={cacheAlloc} bytes");
+
+            // Sweep full esm_system_profiles.csv and assert memoized ReceiverProfile is 0 B GC.
+            using (var stream = typeof(Program).Assembly.GetManifestResourceStream("DynamicEwMod.Data.esm_system_profiles.csv"))
+            {
+                Assert(stream != null, "ReceiverProfile.CsvStream", "Missing embedded esm_system_profiles.csv");
+                using var reader = new System.IO.StreamReader(stream);
+                reader.ReadLine();
+                int swept = 0;
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    string[] parts = line.Split(',');
+                    string raw = parts[0].Trim();
+                    ReceiverTier expected = Enum.Parse<ReceiverTier>(parts[1].Trim());
+                    ReceiverTier actual = raw.StartsWith("@", StringComparison.Ordinal)
+                        ? EwTableDatabase.ReceiverProfile("USAircraftESM", raw.Substring(1))
+                        : EwTableDatabase.ReceiverProfile(raw, "test_platform");
+                    Assert(actual == expected, "ReceiverProfile.CsvSweep", $"{raw}: got {actual}, expected {expected}");
+                    swept++;
+                }
+                Assert(swept > 20, "ReceiverProfile.CsvSweepCount", $"swept={swept}");
+            }
+
+            // Generic platform fallbacks + warm up cache
+            _ = EwTableDatabase.ReceiverProfile("USAircraftESM", "usn_fa-18e");
+            _ = EwTableDatabase.ReceiverProfile("AircraftRWR", "plan_j-16");
+            _ = EwTableDatabase.ReceiverProfile("ESM", "usn_cg_bunker_hill");
+            long beforeRx = GC.GetAllocatedBytesForCurrentThread();
+            int rxSink = 0;
+            for (int i = 0; i < 5000; i++)
+            {
+                rxSink += (int)EwTableDatabase.ReceiverProfile("USAircraftESM", "usn_fa-18e");
+                rxSink += (int)EwTableDatabase.ReceiverProfile("AircraftRWR", "plan_j-16");
+                rxSink += (int)EwTableDatabase.ReceiverProfile("ESM", "usn_cg_bunker_hill");
+            }
+            long rxAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeRx;
+            Assert(rxAlloc == 0 && rxSink >= 0, "ReceiverProfile.ZeroGc5k", $"allocated={rxAlloc} bytes");
         }
     }
 }

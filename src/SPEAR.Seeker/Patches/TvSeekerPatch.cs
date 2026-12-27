@@ -545,12 +545,7 @@ namespace SPEAR.Seeker.Patches
             if (!seeker.isInRange(wreck))
                 return;
 
-            Vector3 p1 = weapon.transform.position;
-            Vector3 p2 = wreck.transform.position;
-            float distU = (p2 - p1).magnitude;
-            p1.y += DirectLosHeightOffsetUnity;
-            p2.y += DirectLosHeightOffsetUnity;
-            if (distU > 1e-4f && Physics.Raycast(p1, p2 - p1, distU * 0.999f, TerrainLayerMask))
+            if (!SeekerStateManager.HasFloatingWreckDirectLos(weapon, wreck))
                 return;
 
             seeker._potentialContacts.Add(wreck);

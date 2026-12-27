@@ -273,5 +273,10 @@ namespace SPEAR.Seeker.State
         {
             ChaffCloudRegistry.PruneDead();
         }
+
+        internal static void EnsurePruned()
+        {
+            ChaffCloudRegistry.EnsurePruned();
+        }
     }
 }

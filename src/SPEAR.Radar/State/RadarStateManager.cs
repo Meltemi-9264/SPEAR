@@ -89,14 +89,14 @@ namespace SPEAR.Radar.State
         private static ConditionalWeakTable<RadarParameters, StrongBox<float>> _originalIniLookDown =
             new ConditionalWeakTable<RadarParameters, StrongBox<float>>();
 
-        private static readonly Dictionary<long, FcrCoastEntry> _fcrCoast =
-            new Dictionary<long, FcrCoastEntry>(64);
+        private static readonly CompositeKeyTable<FcrCoastEntry> _fcrCoast =
+            new CompositeKeyTable<FcrCoastEntry>(64, indexHighKey: true);
 
-        private static readonly Dictionary<long, RadarTrackEvalEntry> _trackEvals =
-            new Dictionary<long, RadarTrackEvalEntry>(128);
+        private static readonly CompositeKeyTable<RadarTrackEvalEntry> _trackEvals =
+            new CompositeKeyTable<RadarTrackEvalEntry>(128, indexHighKey: true);
 
-        private static readonly Dictionary<long, double> _tmaSeedLastSec =
-            new Dictionary<long, double>(64);
+        private static readonly CompositeKeyTable<double> _tmaSeedLastSec =
+            new CompositeKeyTable<double>(64, indexHighKey: false);
 
         private static readonly Dictionary<long, RadarContactRecord> _selectedContacts =
             new Dictionary<long, RadarContactRecord>(64);
@@ -187,50 +187,34 @@ namespace SPEAR.Radar.State
                 _lastSelectedUnitUid = 0;
             }
 
-            if (_fcrCoast.Count > 0 && unit._obp?._targetingRadarSystems != null)
+            if (unit is WeaponBase || unit._obp == null || (_fcrCoast.Count == 0 && _trackEvals.Count == 0))
+                return;
+
+            var targetingRadars = unit._obp._targetingRadarSystems;
+            if (targetingRadars != null)
             {
-                var targetingRadars = unit._obp._targetingRadarSystems;
-                _pruneKeys.Clear();
                 for (int i = 0; i < targetingRadars.Count; i++)
                 {
                     SensorSystemRadar radar = targetingRadars[i];
                     if (radar == null)
                         continue;
                     int rId = radar.GetHashCode();
-                    foreach (var kv in _fcrCoast)
-                    {
-                        if ((int)(kv.Key >> 32) == rId)
-                            _pruneKeys.Add(kv.Key);
-                    }
+                    if (_fcrCoast.Count > 0)
+                        _fcrCoast.RemoveByHighKey(rId);
+                    if (_trackEvals.Count > 0)
+                        _trackEvals.RemoveByHighKey(rId);
                 }
-                for (int i = 0; i < _pruneKeys.Count; i++)
-                    _fcrCoast.Remove(_pruneKeys[i]);
             }
 
-            if (_trackEvals.Count > 0 && unit._obp != null)
+            var searchRadars = unit._obp._searchRadarSystems;
+            if (searchRadars != null && _trackEvals.Count > 0)
             {
-                _pruneKeys.Clear();
-                PruneTrackEvalRadars(unit._obp._targetingRadarSystems);
-                PruneTrackEvalRadars(unit._obp._searchRadarSystems);
-                for (int i = 0; i < _pruneKeys.Count; i++)
-                    _trackEvals.Remove(_pruneKeys[i]);
-            }
-        }
-
-        private static void PruneTrackEvalRadars(List<SensorSystemRadar> radars)
-        {
-            if (radars == null)
-                return;
-            for (int i = 0; i < radars.Count; i++)
-            {
-                SensorSystemRadar radar = radars[i];
-                if (radar == null)
-                    continue;
-                int rId = radar.GetHashCode();
-                foreach (var kv in _trackEvals)
+                for (int i = 0; i < searchRadars.Count; i++)
                 {
-                    if ((int)(kv.Key >> 32) == rId)
-                        _pruneKeys.Add(kv.Key);
+                    SensorSystemRadar radar = searchRadars[i];
+                    if (radar == null)
+                        continue;
+                    _trackEvals.RemoveByHighKey(radar.GetHashCode());
                 }
             }
         }
@@ -240,21 +224,18 @@ namespace SPEAR.Radar.State
             if (targetUid == 0)
                 return;
 
-            uint uid = (uint)targetUid;
             if (_fcrCoast.Count > 0)
-            {
-                _pruneKeys.Clear();
-                foreach (var kv in _fcrCoast)
-                {
-                    if ((uint)kv.Key == uid)
-                        _pruneKeys.Add(kv.Key);
-                }
-                for (int i = 0; i < _pruneKeys.Count; i++)
-                    _fcrCoast.Remove(_pruneKeys[i]);
-            }
+                _fcrCoast.RemoveByLowKey(targetUid);
+
+            if (_trackEvals.Count > 0)
+                _trackEvals.RemoveByLowKey(targetUid);
+
+            if (_tmaSeedLastSec.Count > 0)
+                _tmaSeedLastSec.RemoveByLowKey(targetUid);
 
             if (_selectedContacts.Count > 0)
             {
+                uint uid = (uint)targetUid;
                 _pruneKeys.Clear();
                 foreach (var kv in _selectedContacts)
                 {
@@ -263,30 +244,6 @@ namespace SPEAR.Radar.State
                 }
                 for (int i = 0; i < _pruneKeys.Count; i++)
                     _selectedContacts.Remove(_pruneKeys[i]);
-            }
-
-            if (_trackEvals.Count > 0)
-            {
-                _pruneKeys.Clear();
-                foreach (var kv in _trackEvals)
-                {
-                    if ((uint)kv.Key == uid)
-                        _pruneKeys.Add(kv.Key);
-                }
-                for (int i = 0; i < _pruneKeys.Count; i++)
-                    _trackEvals.Remove(_pruneKeys[i]);
-            }
-
-            if (_tmaSeedLastSec.Count > 0)
-            {
-                _pruneKeys.Clear();
-                foreach (var kv in _tmaSeedLastSec)
-                {
-                    if ((uint)kv.Key == uid)
-                        _pruneKeys.Add(kv.Key);
-                }
-                for (int i = 0; i < _pruneKeys.Count; i++)
-                    _tmaSeedLastSec.Remove(_pruneKeys[i]);
             }
         }
 
@@ -477,8 +434,9 @@ namespace SPEAR.Radar.State
             bool hardFailure,
             out bool isCoasting)
         {
-            long key = MakeKey(radar, target);
-            if (!_fcrCoast.TryGetValue(key, out FcrCoastEntry entry))
+            int rId = radar != null ? radar.GetHashCode() : 0;
+            int tId = target != null ? target.UniqueID : 0;
+            if (!_fcrCoast.TryGetValue(rId, tId, out FcrCoastEntry entry))
             {
                 entry = new FcrCoastEntry
                 {
@@ -498,7 +456,7 @@ namespace SPEAR.Radar.State
                 ref entry.CoastStartSec,
                 profile.FcrCoastSeconds);
             entry.LastSeenMissionSec = now;
-            _fcrCoast[key] = entry;
+            _fcrCoast.Set(rId, tId, in entry);
 
             if (entry.IsCoasting && !wasCoasting)
                 FcrCoastEvents++;
@@ -648,15 +606,18 @@ namespace SPEAR.Radar.State
             if (target == null || _fcrCoast.Count == 0)
                 return false;
 
-            uint uid = (uint)target.UniqueID;
+            if (!_fcrCoast.TryGetKeysForLowKey(target.UniqueID, out HashSet<long> keys) || keys == null)
+                return false;
+
             int tfHash = reportingSide != null ? reportingSide.GetHashCode() : 0;
             bool filterByTf = reportingSide != null;
             double now = GameTime.missionElapsedTime;
-            foreach (var kv in _fcrCoast)
+            foreach (long key in keys)
             {
-                if ((uint)kv.Key == uid && kv.Value.IsCoasting &&
-                    (!filterByTf || kv.Value.HostTaskforceHash == tfHash) &&
-                    (now - kv.Value.LastSeenMissionSec) <= 4.5)
+                if (_fcrCoast.TryGetValue(key, out FcrCoastEntry entry) &&
+                    entry.IsCoasting &&
+                    (!filterByTf || entry.HostTaskforceHash == tfHash) &&
+                    (now - entry.LastSeenMissionSec) <= 4.5)
                 {
                     return true;
                 }
@@ -676,8 +637,9 @@ namespace SPEAR.Radar.State
             if (radar == null || target == null)
                 return;
 
-            long key = MakeKey(radar, target);
-            if (!_trackEvals.TryGetValue(key, out RadarTrackEvalEntry entry))
+            int rId = radar.GetHashCode();
+            int tId = target.UniqueID;
+            if (!_trackEvals.TryGetValue(rId, tId, out RadarTrackEvalEntry entry))
                 entry = default;
 
             entry.R0Meters = r0Meters;
@@ -686,7 +648,7 @@ namespace SPEAR.Radar.State
             entry.BroadenedBeamWidthDeg = broadenedBeamWidthDeg;
             entry.IsJammed = isJammed;
             entry.EvalMissionSec = GameTime.missionElapsedTime;
-            _trackEvals[key] = entry;
+            _trackEvals.Set(rId, tId, in entry);
         }
 
         internal static bool TryGetTrackEval(
@@ -697,14 +659,14 @@ namespace SPEAR.Radar.State
             entry = default;
             if (radar == null || target == null)
                 return false;
-            return _trackEvals.TryGetValue(MakeKey(radar, target), out entry);
+            return _trackEvals.TryGetValue(radar.GetHashCode(), target.UniqueID, out entry);
         }
 
         internal static void ClearTrackEval(SensorSystemRadar radar, ObjectBase target)
         {
             if (radar == null || target == null)
                 return;
-            _trackEvals.Remove(MakeKey(radar, target));
+            _trackEvals.Remove(radar.GetHashCode(), target.UniqueID);
         }
 
         internal static void UpdateTrackEvalUncertainty(
@@ -715,8 +677,9 @@ namespace SPEAR.Radar.State
             if (radar == null || target == null)
                 return;
 
-            long key = MakeKey(radar, target);
-            if (!_trackEvals.TryGetValue(key, out RadarTrackEvalEntry entry))
+            int rId = radar.GetHashCode();
+            int tId = target.UniqueID;
+            if (!_trackEvals.TryGetValue(rId, tId, out RadarTrackEvalEntry entry))
             {
                 // Upsert so propagation-bypassed slaved illuminators (e.g. AN/SPG-62) still feed [DL CUE].
                 entry = default;
@@ -726,9 +689,9 @@ namespace SPEAR.Radar.State
             entry.SigmaThetaDeg = tr.SigmaThetaDeg;
             entry.SigmaRangeMeters = tr.SigmaRangeMeters;
             entry.Has3DAltitude = tr.Has3DAltitude;
-            _trackEvals[key] = entry;
+            _trackEvals.Set(rId, tId, in entry);
 
-            if (RadarDebugOverlay.IsOpen && _selectedContacts.TryGetValue(key, out RadarContactRecord rec))
+            if (RadarDebugOverlay.IsOpen && _selectedContacts.TryGetValue(CompositeKeyTable<RadarTrackEvalEntry>.Pack(rId, tId), out RadarContactRecord rec))
             {
                 rec.SigmaBrgDeg = tr.SigmaThetaDeg;
                 rec.SigmaRngM = tr.SigmaRangeMeters;
@@ -739,11 +702,10 @@ namespace SPEAR.Radar.State
         internal static bool TryMarkTmaSeeded(Taskforce tf, int targetUid)
         {
             int tfHash = tf != null ? tf.GetHashCode() : 0;
-            long key = ((long)tfHash << 32) | (uint)targetUid;
             double now = GameTime.missionElapsedTime;
-            if (_tmaSeedLastSec.TryGetValue(key, out double lastSec) && (now - lastSec) >= 0.0 && (now - lastSec) < 1.0)
+            if (_tmaSeedLastSec.TryGetValue(tfHash, targetUid, out double lastSec) && (now - lastSec) >= 0.0 && (now - lastSec) < 1.0)
                 return false;
-            _tmaSeedLastSec[key] = now;
+            _tmaSeedLastSec.Set(tfHash, targetUid, in now);
             return true;
         }
 

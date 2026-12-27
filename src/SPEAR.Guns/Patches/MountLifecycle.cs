@@ -75,4 +75,18 @@ namespace SPEAR.Guns
             state?.Ledger.Refill();
         }
     }
+
+    [HarmonyPatch(typeof(ObjectsManager), nameof(ObjectsManager.Awake))]
+    internal static class MissionResetPatch
+    {
+        private static void Postfix()
+        {
+            if (!GunsPlugin.Active)
+                return;
+            CiwsMountState.Clear();
+            DirectorCoordinator.Clear();
+            CiwsTrackCoordinator.Clear();
+            GunFeedCoordinator.Clear();
+        }
+    }
 }

@@ -1,5 +1,22 @@
 # SPEAR changelog
 
+## 0.34.1.0 — Saturation Hot-Path Performance & Cache Hygiene (`[stable]` Beta, `Closes #75`)
+
+- **Core & cross-pillar indexing** (`src/SPEAR.Core/CompositeKeyTable.cs`, `RadarChaffMath.cs`, `src/SPEAR.RCS/`):
+  - Added `CompositeKeyTable<TValue>` with single-lookup `Set` updates and `2048`-entry `HashSet<long>` pooling (`0 B` steady-state across `500`-key saturation churn).
+  - Added O(1) bounding-sphere early-out culling to `RadarChaffMath` and per-frame terrain/environment snapshot caching in `DynamicRcsManager`.
+- **EW & Datalink saturation optimizations** (`src/SPEAR.EW/`):
+  - Added pure-C# `SeekerJamNoiseCache` (`0.15 s` TTL) with `JammerStateVersion` invalidation across all EW state transitions, plus `0.15 s` defensive ECM & salvo-load caching, cached `ActiveJammerName`, `CachedMissileMeta.IsArm`, and `64`-slot `DefendingUnitSalvoState` high-water marks.
+  - Memoized `EwTableDatabase.ReceiverProfile` (`ReceiverCacheKeyComparer` + `RebuildReceiverIndices`) and added precomputed `ActiveReceiverInfo` bitmasks + `distSq` early-outs in `EwWarningManager`.
+  - Fixed `JammerRegistryAndCleanupPatch` victim-cache replay, `EwDatalinkRelayManager` Unity fake-null index corruption (`PairKey`/`HubUid` value fields), and `EwDatalinkManager` `_missileUplinkCache` (`IsMidcourse`, `ForceRescue`, and `RelayTopologyVersion` split).
+- **Seeker, CEC, Radar & Guns hot-path & correctness fixes** (`src/SPEAR.Seeker/`, `src/SPEAR.CEC/`, `src/SPEAR.Radar/`, `src/SPEAR.Guns/`):
+  - Added `0.20 s` per-`(missileUid, contactUid)` ARH propagation caching (`CompositeKeyTable`), `0.20 s` SARH chaff-attenuation caching with quantized RCS-bucket invalidation, uninitialized `0f` terrain-height guard in `ResolveMissileIsOverWater` / `LandAttackNavPatch`, and zero-overhead `SeekerStateManager` record creation.
+  - Restricted `HandoffPatch` dynamic cache invalidation to combat platforms (excluding `WakeBubble`/`AI_Marker`/`Biologic`), added `NotifyDamageStateChanged()` cache invalidation, and skipped stale SARH `_lorCache` hits.
+  - Restored `CiwsTrackCoordinator` Pass 3 ordering, `LastTrackEvalCpa` same-tick guard, dome rewind guard, and `[Guns]` `ObjectsManager.Awake` reset hygiene.
+- **Verification & attribution** ([PERFORMANCE_BENCHMARK.md](docs/internal/Shared/PERFORMANCE_BENCHMARK.md), [ISSUE_75_PERF_PLAN.md](docs/internal/Shared/ISSUE_75_PERF_PLAN.md)):
+  - Clean `SPEAR-Seeker-06` (`2×` TC, `BetterTacMap` OFF, `VerboseLogging` OFF) W3 speedup **`+19.4%`** vs `0.34.0.0` (`0.163× → 0.194×`, eliminating W3 timeout) and **`+9.2%` overall `tick/s`**.
+  - Temporary `#if SPEAR_PERF_PROBE` per-hook attribution across 26 slots proved total SPEAR exclusive CPU is **`5.72%` (W3)** and **`4.81%` (W4)** of wall time with **`< 0.1%`** Mono allocations (`94.3%–95.2%` in vanilla Sea Power).
+
 ## 0.34.0.0 — Guns & CIWS Phase 4: Naval Gunnery Observation Conditions & Ready-Load Feed (`[stable]` Beta, `Closes #71`)
 
 - **Honest naval gunnery observation & spotting** (`src/SPEAR.Guns/FireControl/GunObservationModel.cs`, `GunSplashLedger.cs`, `Runtime/DirectorCoordinator.cs`, `Patches/DirectorControlPatches.cs`, `Patches/CheckedBody.cs`):

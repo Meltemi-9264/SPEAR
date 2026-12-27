@@ -74,17 +74,7 @@ namespace SPEAR.Seeker.Patches
             float altMeters = pos.y * SpearUnits.MetersPerUnity;
 
             bool hasExistingRec = SeekerStateManager.TryGetWaveHazardRecord(__instance.UniqueID, out SeekerStateManager.WaveHazardRecord existingRec);
-            bool isOverWater;
-            bool sampledWater = false;
-            if (hasExistingRec && (now - existingRec.LastWaterCheckTime) < 0.25)
-            {
-                isOverWater = existingRec.LastIsOverWater;
-            }
-            else
-            {
-                isOverWater = TerrainUtils.GetHeightAt(__instance._geoPosition) <= 0.001f;
-                sampledWater = true;
-            }
+            bool isOverWater = SeekerStateManager.ResolveMissileIsOverWater(__instance, now);
 
             float horizDistMeters = -1f;
             ObjectBase target = __instance.CurrentTarget;
@@ -116,11 +106,8 @@ namespace SPEAR.Seeker.Patches
             if (rec == null)
                 return;
 
-            if (sampledWater)
-            {
-                rec.LastWaterCheckTime = now;
-                rec.LastIsOverWater = isOverWater;
-            }
+            rec.LastWaterCheckTime = now;
+            rec.LastIsOverWater = isOverWater;
 
             rec.LastEval = eval;
             rec.LastEvalTime = GameTime.missionElapsedTime;
@@ -191,24 +178,7 @@ namespace SPEAR.Seeker.Patches
             if (flightTimeSec < 4.0f)
                 return;
 
-            bool hasRec = SeekerStateManager.TryGetWaveHazardRecord(__instance.UniqueID, out SeekerStateManager.WaveHazardRecord cachedRec);
-            bool isOverWater;
-            bool sampledWater = false;
-            if (hasRec && (now - cachedRec.LastWaterCheckTime) < 0.25)
-            {
-                isOverWater = cachedRec.LastIsOverWater;
-            }
-            else
-            {
-                isOverWater = TerrainUtils.GetHeightAt(__instance._geoPosition) <= 0.001f;
-                sampledWater = true;
-            }
-            if (hasRec && sampledWater)
-            {
-                cachedRec.LastWaterCheckTime = now;
-                cachedRec.LastIsOverWater = isOverWater;
-            }
-            if (!isOverWater)
+            if (!SeekerStateManager.ResolveMissileIsOverWater(__instance, now))
                 return;
 
             ObjectBase target = __instance.CurrentTarget;
