@@ -163,6 +163,13 @@ namespace SPEAR.Seeker.Patches
 
             if (SeekerStateManager.IsIrSeekerMissile(missile) && !SeekerPlugin.YieldIrHooks)
             {
+                if (SeekerStateManager.IsTorpedoDeliveryShot(missile))
+                {
+                    if (waveTag != null && SetStateText != null && !string.IsNullOrEmpty(__instance.StateText))
+                        SetStateText(__instance, __instance.StateText + waveTag);
+                    return;
+                }
+
                 IrSeekerProfile irProfile = SeekerStateManager.ResolveIrProfile(missile._ap);
                 if (irProfile.IsExcludedNonThermal)
                 {
