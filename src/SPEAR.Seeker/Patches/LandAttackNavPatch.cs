@@ -45,7 +45,7 @@ namespace SPEAR.Seeker.Patches
                 return true;
             }
 
-            return TerrainUtils.GetHeightAt(missile.AimPointGeoPosition) > 0.001f;
+            return SeekerStateManager.ResolveAimpointOverLand(missile);
         }
 
         internal static void TickLandAttackNav(Missile missile)
@@ -61,15 +61,26 @@ namespace SPEAR.Seeker.Patches
             rec.LastEvalTime = now;
             rec.TargetName = missile.CurrentTarget != null ? (missile.CurrentTarget.DisplayNameShort ?? string.Empty) : "Ground";
 
-            // Throttled terrain elevation sample (0.5 s).
-            if (now - rec.LastTerrainSampleTime >= TerrainSampleIntervalSec)
+            // Throttled terrain elevation sample (0.5 s); prefer vanilla ObjectCalculationsJob result when valid.
+            if (now < rec.LastTerrainSampleTime || now - rec.LastTerrainSampleTime >= TerrainSampleIntervalSec)
             {
                 rec.LastTerrainSampleTime = now;
-                rec.LastTerrainHeightMeters = TerrainUtils.GetRealHeightInMetersAt(missile._geoPosition);
+                if (now >= missile._launchTime + 0.25
+                    && missile._hasControl
+                    && missile.NeedsTerrainHeightCalculation
+                    && float.IsFinite(missile.TerrainHeightInMeters)
+                    && MathF.Abs(missile.TerrainHeightInMeters) > 0.001f)
+                {
+                    rec.LastTerrainHeightMeters = missile.TerrainHeightInMeters;
+                }
+                else
+                {
+                    rec.LastTerrainHeightMeters = TerrainUtils.GetRealHeightInMetersAt(missile._geoPosition);
+                }
             }
 
             // Throttled L-band GNSS jamming query (1.0 s, zero-GC stackalloc).
-            if (profile.HasGnss && now - rec.LastJamCheckTime >= JamCheckIntervalSec)
+            if (profile.HasGnss && (now < rec.LastJamCheckTime || now - rec.LastJamCheckTime >= JamCheckIntervalSec))
             {
                 rec.LastJamCheckTime = now;
                 EvaluateHostileGnssJammers(missile, profile.GnssTier, out bool jammed, out float marginDb);
@@ -257,7 +268,25 @@ namespace SPEAR.Seeker.Patches
             pos.x += rec.State.DriftDirX * offsetU;
             pos.z += rec.State.DriftDirZ * offsetU;
 
-            float groundY = TerrainUtils.GetHeightAt(new GeoPosition(pos));
+            double now = GameTime.missionElapsedTime;
+            float dx = pos.x - rec.LastDriftSampleX;
+            float dz = pos.z - rec.LastDriftSampleZ;
+            float moveThresholdU = 50f * SpearUnits.UnityPerMeter;
+            float groundY;
+            if (now < rec.LastDriftGroundSampleTime
+                || (now - rec.LastDriftGroundSampleTime) >= 0.35
+                || (dx * dx + dz * dz) > (moveThresholdU * moveThresholdU))
+            {
+                groundY = TerrainUtils.GetHeightAt(new GeoPosition(pos));
+                rec.LastDriftGroundSampleTime = now;
+                rec.LastDriftSampleX = pos.x;
+                rec.LastDriftSampleZ = pos.z;
+                rec.CachedDriftGroundY = groundY;
+            }
+            else
+            {
+                groundY = rec.CachedDriftGroundY;
+            }
             pos.y = groundY > 0.001f ? groundY : 0f;
             __instance._currentKnownTargetPosition = pos;
             SeekerStateManager.LandNavDriftAppliedEvents++;

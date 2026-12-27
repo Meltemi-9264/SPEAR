@@ -140,9 +140,17 @@ namespace DynamicRcsMod.Patches
                 }
 
                 // Reconstruct vanilla horizontal aspect RCS so Pacific 2027's BandRcsPatch multiplier can be extracted accurately
-                float num = Vector3.Angle(ownTrajectory, targetObject.getTransform().forward);
-                float t = 1f - Mathf.Abs(num - 90f) / 90f;
-                float vanillaAspectRcs = Mathf.Lerp(minReflection, maxReflection, t);
+                float vanillaAspectRcs;
+                if (Mathf.Abs(maxReflection - minReflection) <= 1e-6f)
+                {
+                    vanillaAspectRcs = minReflection;
+                }
+                else
+                {
+                    float num = Vector3.Angle(ownTrajectory, targetObject.getTransform().forward);
+                    float t = 1f - Mathf.Abs(num - 90f) / 90f;
+                    vanillaAspectRcs = Mathf.Lerp(minReflection, maxReflection, t);
+                }
 
                 float finalRcs = DynamicRcsManager.EvaluateDynamicRcs(
                     targetObject,

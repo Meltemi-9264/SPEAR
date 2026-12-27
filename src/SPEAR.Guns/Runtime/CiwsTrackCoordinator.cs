@@ -40,6 +40,11 @@ namespace SPEAR.Guns
         internal double NextDomeEvalTime = -1000.0;
         internal bool CachedDomeDetect;
 
+        internal long LastTrackEvalTick = -1;
+        internal ObjectBase? LastTrackEvalTarget;
+        internal bool LastTrackEvalResult;
+        internal float LastTrackEvalCpa;
+
         internal void ClearCaches()
         {
             CachedRadarTarget = null;
@@ -54,6 +59,11 @@ namespace SPEAR.Guns
             CachedDomeTarget = null;
             NextDomeEvalTime = -1000.0;
             CachedDomeDetect = false;
+
+            LastTrackEvalTick = -1;
+            LastTrackEvalTarget = null;
+            LastTrackEvalResult = false;
+            LastTrackEvalCpa = 0f;
         }
 
         internal void Clear()
@@ -281,7 +291,7 @@ namespace SPEAR.Guns
                 return true;
 
             double now = GameTime.missionElapsedTime;
-            if (ReferenceEquals(rt.CachedVisualTarget, target) && now < rt.NextVisualEvalTime)
+            if (ReferenceEquals(rt.CachedVisualTarget, target) && now < rt.NextVisualEvalTime && (rt.NextVisualEvalTime - now) <= SensorCacheIntervalS + 0.5)
                 return rt.CachedVisualDetect;
 
             bool detected = false;
@@ -315,7 +325,8 @@ namespace SPEAR.Guns
             double now = GameTime.missionElapsedTime;
             if (ReferenceEquals(rt.CachedRadarTarget, target) &&
                 ReferenceEquals(rt.CachedRadarSensor, radar) &&
-                now < rt.NextRadarEvalTime)
+                now < rt.NextRadarEvalTime &&
+                (rt.NextRadarEvalTime - now) <= SensorCacheIntervalS + 0.5)
             {
                 return rt.CachedRadarDetect;
             }
@@ -364,7 +375,9 @@ namespace SPEAR.Guns
                 return false;
 
             double now = GameTime.missionElapsedTime;
-            if (ReferenceEquals(rt.CachedDomeTarget, target) && now < rt.NextDomeEvalTime)
+            if (ReferenceEquals(rt.CachedDomeTarget, target)
+                && now < rt.NextDomeEvalTime
+                && (rt.NextDomeEvalTime - now) <= SensorCacheIntervalS + 0.5)
                 return rt.CachedDomeDetect;
 
             bool losOk = true;
@@ -388,7 +401,7 @@ namespace SPEAR.Guns
                 cache = new ShipDomeScanCache();
                 _domeScans.Add(ship, cache);
             }
-            if (now < cache.NextScanTime)
+            if (now < cache.NextScanTime && (cache.NextScanTime - now) <= SensorCacheIntervalS + 0.5)
                 return cache;
 
             cache.NextScanTime = now + SensorCacheIntervalS;
@@ -680,10 +693,13 @@ namespace SPEAR.Guns
             ObjectBase? chosen = ciws._currentClosestTarget;
             float bestDistSq = float.MaxValue;
             float chosenCpa = 0f;
+            bool ranFreshScan = false;
+            bool heldOverride = false;
             double now = GameTime.missionElapsedTime;
 
             if (now - LastTargetsUpdateTime(ciws) > 0.009999999776482582)
             {
+                ranFreshScan = true;
                 LastTargetsUpdateTime(ciws) = now;
                 chosen = null;
 
@@ -695,155 +711,141 @@ namespace SPEAR.Guns
                     : ship._taskforce?.PlottingTable?.LocalVehicles;
 
                 var rt = GetOrCreate(ciws);
+                bool runDefensePasses = Globals._testIsUnitDefenseActive && ciws._missileInterceptChance > 0f;
+                bool runPass3 = !ship.isSubmerged() && (ship.IsPlayerObject || Globals._allowEnemyUnitsAttackPlayer);
 
-                if (Globals._testIsUnitDefenseActive && ciws._missileInterceptChance > 0f)
+                // Pass 1a + Pass 2 over authPlot in a single loop (strictly priority-safe).
+                if (authPlot != null && runDefensePasses)
                 {
-                    // Pass 1a: Authorized plot inbound missiles & guided bombs (observable CPA, ZERO seeker-intent reads).
-                    if (authPlot != null)
+                    bool allowAdvanced = ciws._advancedCiws;
+                    foreach (var kvp in authPlot)
                     {
-                        foreach (var kvp in authPlot)
+                        ObjectBase cand = kvp.Key;
+                        Vehicle veh = kvp.Value;
+                        if (!IsAuthorizedLivePlotCandidate(ship, cand, veh))
+                            continue;
+
+                        float distSq = (cand.transform.position - mountPos).sqrMagnitude;
+                        if (distSq > searchRangeSq || distSq >= bestDistSq)
+                            continue;
+
+                        // Pass 1a: inbound missiles & guided bombs
+                        if (cand.isWeapon() && (cand is Missile || cand is Bomb))
                         {
-                            ObjectBase cand = kvp.Key;
-                            if (!IsAuthorizedLivePlotCandidate(ship, cand, kvp.Value))
-                                continue;
-                            if (!cand.isWeapon() || (!(cand is Missile) && !(cand is Bomb)))
-                                continue;
                             var wb = (WeaponBase)cand;
-                            if (cand is Bomb && (wb._seeker == null || wb._seeker._guidanceType == AmmunitionParameters.GuidanceType.None))
-                                continue;
-                            if (IsFriendlyUnspoofedWeapon(ship, wb))
-                                continue;
-                            float distSq = (cand.transform.position - mountPos).sqrMagnitude;
-                            if (distSq > searchRangeSq)
-                                continue;
-                            if (!CanEngageAmmoDamage(ciws, wb))
-                                continue;
-                            bool held = ReferenceEquals(cand, ciws._currentClosestTarget);
-                            if (!EvaluateObservableMissile(ciws, ship, wb, held, out float cpa))
-                                continue;
-                            if (ciws.targetIsInFiringArc(wb.transform.position) && distSq < bestDistSq)
+                            if ((cand is not Bomb || (wb._seeker != null && wb._seeker._guidanceType != AmmunitionParameters.GuidanceType.None))
+                                && !IsFriendlyUnspoofedWeapon(ship, wb)
+                                && CanEngageAmmoDamage(ciws, wb))
                             {
-                                chosen = wb;
-                                bestDistSq = distSq;
-                                chosenCpa = cpa;
+                                bool held = ReferenceEquals(cand, ciws._currentClosestTarget);
+                                if (EvaluateObservableMissile(ciws, ship, wb, held, out float cpa)
+                                    && ciws.targetIsInFiringArc(wb.transform.position))
+                                {
+                                    chosen = wb;
+                                    bestDistSq = distSq;
+                                    chosenCpa = cpa;
+                                    continue;
+                                }
                             }
                         }
-                    }
 
-                    // Pass 1b: Integral Ku-band dome autonomous scan (strictly MK15/MK15_Blk1, never shared to plot).
-                    if (rt.SensingClass == CiwsMountSensingClass.IntegralDomeClosedLoop)
-                    {
-                        var cache = RefreshDomeScanCache(ship, now);
-                        for (int i = 0; i < cache.Weapons.Count; i++)
+                        // Pass 2: _advancedCiws extra targets (bombs/unguided rockets)
+                        if (allowAdvanced
+                            && InvokeIsAdvancedExtra(ciws, cand)
+                            && cand._taskforce != ship._taskforce
+                            && CanEngageAmmoDamage(ciws, cand)
+                            && ciws.targetIsInFiringArc(cand.transform.position))
                         {
-                            var cand = cache.Weapons[i];
-                            if (cand == null || cand.IsDestroyed || cand._externalDestructionNotified)
-                                continue;
-                            float distSq = (cand.transform.position - mountPos).sqrMagnitude;
-                            if (distSq > searchRangeSq || distSq >= bestDistSq)
-                                continue;
-                            if (!CanEngageAmmoDamage(ciws, cand))
-                                continue;
-                            bool held = ReferenceEquals(cand, ciws._currentClosestTarget);
-                            if (!EvaluateObservableMissile(ciws, ship, cand, held, out float cpa))
-                                continue;
-                            if (CanIntegralDomeDetect(ciws, cand, rt))
-                            {
-                                chosen = cand;
-                                bestDistSq = distSq;
-                                chosenCpa = cpa;
-                            }
-                        }
-                    }
-
-                    // Pass 2: _advancedCiws extra targets (bombs/unguided rockets) respecting UsesLocalPlotOnly + HasLiveTrack.
-                    if (ciws._advancedCiws && authPlot != null)
-                    {
-                        foreach (var kvp in authPlot)
-                        {
-                            ObjectBase cand = kvp.Key;
-                            if (!InvokeIsAdvancedExtra(ciws, cand) || !IsAuthorizedLivePlotCandidate(ship, cand, kvp.Value))
-                                continue;
-                            if (cand._taskforce == ship._taskforce)
-                                continue;
-                            float distSq = (cand.transform.position - mountPos).sqrMagnitude;
-                            if (distSq > searchRangeSq || distSq >= bestDistSq)
-                                continue;
-                            if (!CanEngageAmmoDamage(ciws, cand))
-                                continue;
-                            if (ciws.targetIsInFiringArc(cand.transform.position))
-                            {
-                                chosen = cand;
-                                bestDistSq = distSq;
-                                chosenCpa = 0f;
-                            }
+                            chosen = cand;
+                            bestDistSq = distSq;
+                            chosenCpa = 0f;
                         }
                     }
                 }
 
-                // Pass 3: Weapons-free / AutoEngageRules aircraft & surface targets (respecting UsesLocalPlotOnly + HasLiveTrack).
-                if (!ship.isSubmerged() && chosen == null &&
-                    (ship.IsPlayerObject || Globals._allowEnemyUnitsAttackPlayer))
+                // Pass 1b: Integral Ku-band dome autonomous scan (strictly MK15/MK15_Blk1, never shared to plot).
+                if (runDefensePasses && rt.SensingClass == CiwsMountSensingClass.IntegralDomeClosedLoop)
                 {
-                    if (authPlot != null)
+                    var cache = RefreshDomeScanCache(ship, now);
+                    for (int i = 0; i < cache.Weapons.Count; i++)
                     {
-                        foreach (var kvp in authPlot)
+                        var cand = cache.Weapons[i];
+                        if (cand == null || cand.IsDestroyed || cand._externalDestructionNotified)
+                            continue;
+                        float distSq = (cand.transform.position - mountPos).sqrMagnitude;
+                        if (distSq > searchRangeSq || distSq >= bestDistSq)
+                            continue;
+                        if (!CanEngageAmmoDamage(ciws, cand))
+                            continue;
+                        bool held = ReferenceEquals(cand, ciws._currentClosestTarget);
+                        if (!EvaluateObservableMissile(ciws, ship, cand, held, out float cpa))
+                            continue;
+                        if (CanIntegralDomeDetect(ciws, cand, rt))
                         {
-                            ObjectBase cand = kvp.Key;
-                            Vehicle veh = kvp.Value;
-                            if (!IsAuthorizedLivePlotCandidate(ship, cand, veh))
-                                continue;
-                            if (cand._taskforce == ship._taskforce || cand == ship || cand._isUndetectable)
-                                continue;
-                            float distSq = (cand.transform.position - mountPos).sqrMagnitude;
-                            if (distSq > (cand.IsAirUnit ? searchRangeSq : maxRangeSq) || distSq >= bestDistSq)
-                                continue;
-                            if (veh.CurrentRelationship() != RelationsState.Hostile)
-                                continue;
-                            if (!ship._threats.Contains(cand) &&
-                                !AutoEngageRules.CiwsAllowedAgainst(ship, cand, ciws._ammoForEngage?._ap?._ammunitionFileName))
-                                continue;
-                            if (!cand.IsAirUnit && ciws.CrewVisionBlocked(ciws._ammoForEngage?._ap, cand))
-                                continue;
-                            if (cand.IsAirUnit)
-                            {
-                                if (ciws._aircraftInterceptChance <= 0f)
-                                    continue;
-                                if (!CanEngageAmmoDamage(ciws, cand))
-                                    continue;
-                            }
-                            Vector3 arcPos = cand.IsAirUnit ? InvokeArcCheckPosition(ciws, cand) : cand.transform.position;
-                            if (ciws.targetIsInFiringArc(arcPos))
-                            {
-                                chosen = cand;
-                                bestDistSq = distSq;
-                                chosenCpa = 0f;
-                            }
+                            chosen = cand;
+                            bestDistSq = distSq;
+                            chosenCpa = cpa;
                         }
                     }
+                }
 
-                    // Integral Ku-band dome aircraft detection during ship EMCON.
-                    if (chosen == null && rt.SensingClass == CiwsMountSensingClass.IntegralDomeClosedLoop && ciws._aircraftInterceptChance > 0f)
+                // Pass 3: Weapons-free / AutoEngageRules aircraft & surface targets (fallback only after Pass 1a/2/1b).
+                if (runPass3 && chosen == null && authPlot != null)
+                {
+                    string? ammoFileName = ciws._ammoForEngage?._ap?._ammunitionFileName;
+                    foreach (var kvp in authPlot)
                     {
-                        var cache = RefreshDomeScanCache(ship, now);
-                        for (int i = 0; i < cache.Aircraft.Count; i++)
+                        ObjectBase cand = kvp.Key;
+                        Vehicle veh = kvp.Value;
+                        if (!IsAuthorizedLivePlotCandidate(ship, cand, veh))
+                            continue;
+                        if (cand._taskforce == ship._taskforce || cand == ship || cand._isUndetectable)
+                            continue;
+
+                        float distSq = (cand.transform.position - mountPos).sqrMagnitude;
+                        float limitSq = cand.IsAirUnit ? searchRangeSq : maxRangeSq;
+                        if (distSq > limitSq || distSq >= bestDistSq)
+                            continue;
+                        if (veh.CurrentRelationship() != RelationsState.Hostile)
+                            continue;
+                        if (!ship._threats.Contains(cand) && !AutoEngageRules.CiwsAllowedAgainst(ship, cand, ammoFileName))
+                            continue;
+                        if (!cand.IsAirUnit && ciws.CrewVisionBlocked(ciws._ammoForEngage?._ap, cand))
+                            continue;
+                        if (cand.IsAirUnit && (ciws._aircraftInterceptChance <= 0f || !CanEngageAmmoDamage(ciws, cand)))
+                            continue;
+
+                        Vector3 arcPos = cand.IsAirUnit ? InvokeArcCheckPosition(ciws, cand) : cand.transform.position;
+                        if (ciws.targetIsInFiringArc(arcPos))
                         {
-                            var cand = cache.Aircraft[i];
-                            if (cand == null || cand.IsDestroyed || cand._externalDestructionNotified)
-                                continue;
-                            float distSq = (cand.transform.position - mountPos).sqrMagnitude;
-                            if (distSq > searchRangeSq || distSq >= bestDistSq)
-                                continue;
-                            if (!AutoEngageRules.CiwsAllowedAgainst(ship, cand, ciws._ammoForEngage?._ap?._ammunitionFileName))
-                                continue;
-                            if (!CanEngageAmmoDamage(ciws, cand))
-                                continue;
-                            if (CanIntegralDomeDetect(ciws, cand, rt))
-                            {
-                                chosen = cand;
-                                bestDistSq = distSq;
-                                chosenCpa = 0f;
-                            }
+                            chosen = cand;
+                            bestDistSq = distSq;
+                            chosenCpa = 0f;
+                        }
+                    }
+                }
+
+                // Integral Ku-band dome aircraft detection during ship EMCON.
+                if (runPass3 && chosen == null && rt.SensingClass == CiwsMountSensingClass.IntegralDomeClosedLoop && ciws._aircraftInterceptChance > 0f)
+                {
+                    var cache = RefreshDomeScanCache(ship, now);
+                    for (int i = 0; i < cache.Aircraft.Count; i++)
+                    {
+                        var cand = cache.Aircraft[i];
+                        if (cand == null || cand.IsDestroyed || cand._externalDestructionNotified)
+                            continue;
+                        float distSq = (cand.transform.position - mountPos).sqrMagnitude;
+                        if (distSq > searchRangeSq || distSq >= bestDistSq)
+                            continue;
+                        if (!AutoEngageRules.CiwsAllowedAgainst(ship, cand, ciws._ammoForEngage?._ap?._ammunitionFileName))
+                            continue;
+                        if (!CanEngageAmmoDamage(ciws, cand))
+                            continue;
+                        if (CanIntegralDomeDetect(ciws, cand, rt))
+                        {
+                            chosen = cand;
+                            bestDistSq = distSq;
+                            chosenCpa = 0f;
                         }
                     }
                 }
@@ -853,6 +855,7 @@ namespace SPEAR.Guns
             {
                 chosen = ciws._currentClosestTarget;
                 bestDistSq = (mountPos - chosen!.transform.position).sqrMagnitude;
+                heldOverride = true;
             }
 
             if (chosen != null)
@@ -884,7 +887,15 @@ namespace SPEAR.Guns
                 if (!IsAutoEngaging(ciws))
                     IsAutoEngaging(ciws) = true;
 
-                EvaluateMountTrack(ciws, chosen, chosenCpa);
+                bool evalOk = EvaluateMountTrack(ciws, chosen, chosenCpa);
+                if (ranFreshScan && !heldOverride)
+                {
+                    var evalRt = GetOrCreate(ciws);
+                    evalRt.LastTrackEvalTick = GameTime.simulationTick;
+                    evalRt.LastTrackEvalTarget = chosen;
+                    evalRt.LastTrackEvalResult = evalOk;
+                    evalRt.LastTrackEvalCpa = chosenCpa;
+                }
             }
             else if (IsAutoEngaging(ciws))
             {
@@ -944,10 +955,19 @@ namespace SPEAR.Guns
                 return;
             }
 
+            var rt = GetOrCreate(ciws);
+            long simTick = GameTime.simulationTick;
+
             // Preserve explicit manual player/AI orders from CPA cancellation while refreshing track quality.
             if (!IsAutoEngaging(ciws) && !ciws._autoEngageTask)
             {
-                EvaluateMountTrack(ciws, current, 0f);
+                if (!rt.HasEvaluated || rt.LastTrackEvalTick != simTick || !ReferenceEquals(rt.LastTrackEvalTarget, current))
+                {
+                    rt.LastTrackEvalResult = EvaluateMountTrack(ciws, current, 0f);
+                    rt.LastTrackEvalTick = simTick;
+                    rt.LastTrackEvalTarget = current;
+                    rt.LastTrackEvalCpa = 0f;
+                }
                 return;
             }
 
@@ -971,7 +991,24 @@ namespace SPEAR.Guns
                 }
             }
 
-            if (!EvaluateMountTrack(ciws, current, cpa))
+            bool trackOk;
+            if (rt.HasEvaluated
+                && rt.LastTrackEvalTick == simTick
+                && ReferenceEquals(rt.LastTrackEvalTarget, current)
+                && Math.Abs(rt.LastTrackEvalCpa - cpa) < 0.05f)
+            {
+                trackOk = rt.LastTrackEvalResult;
+            }
+            else
+            {
+                trackOk = EvaluateMountTrack(ciws, current, cpa);
+                rt.LastTrackEvalTick = simTick;
+                rt.LastTrackEvalTarget = current;
+                rt.LastTrackEvalResult = trackOk;
+                rt.LastTrackEvalCpa = cpa;
+            }
+
+            if (!trackOk)
             {
                 InvokeStopEngage(ciws);
                 ClearMount(ciws);
@@ -980,7 +1017,6 @@ namespace SPEAR.Guns
 
             // When downgraded to Cued (e.g. Bass_Tilt OFF at night with escort cue remaining),
             // stop shooting immediately without calling StopEngage() so the mount keeps slewing cleanly.
-            var rt = GetOrCreate(ciws);
             if (rt.Ledger.State == CiwsTrackStateKind.Cued && ciws._isFiring)
                 ciws.StopFire();
         }

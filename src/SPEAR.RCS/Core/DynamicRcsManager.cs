@@ -820,6 +820,12 @@ namespace DynamicRcsMod.Core
             ObjectBase observerUnit,
             out bool isFriendly)
         {
+            if (!DynamicRcsMod.UI.DynamicRcsOverlay.IsOpen)
+            {
+                isFriendly = false;
+                return false;
+            }
+
             isFriendly = observerUnit != null &&
                          target != null &&
                          observerUnit._taskforce != null &&
@@ -961,6 +967,7 @@ namespace DynamicRcsMod.Core
                 // Stamp only on the closed -> open edge so post-close hold does not stack on top of open time
                 profile.LastBayOpenTime = now;
             }
+            profile.LastBayPhysicallyOpen = bayActiveNow;
 
             float minHold = Mathf.Max(0f, DynamicRcsConfig.BayDoorMinBloomSeconds?.Value ?? 5.0f);
             double elapsedSinceOpen = now - profile.LastBayOpenTime;
@@ -1115,8 +1122,12 @@ namespace DynamicRcsMod.Core
 
             // Solid rocket / dual-pulse / ramjet / hypersonic
             isBurning = true;
-            (float primaryTime, float _) = MissileSimulator.GetAccelerationTimes(ap, missile._airLaunched);
-            float boostEnd = primaryTime > 0f ? primaryTime : Mathf.Max(0.5f, ap._accelerationTime);
+            if (profile.MissilePrimaryBoostTime < 0f)
+            {
+                (float primaryTime, float _) = MissileSimulator.GetAccelerationTimes(ap, missile._airLaunched);
+                profile.MissilePrimaryBoostTime = primaryTime;
+            }
+            float boostEnd = profile.MissilePrimaryBoostTime > 0f ? profile.MissilePrimaryBoostTime : Mathf.Max(0.5f, ap._accelerationTime);
 
             if (elapsed <= boostEnd)
             {

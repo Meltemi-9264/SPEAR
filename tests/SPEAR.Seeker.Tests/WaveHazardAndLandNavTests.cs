@@ -18,6 +18,7 @@ internal static class WaveHazardAndLandNavTests
         CheckNaNAndHitchDtHardening();
         CheckExternalLandAttackNavParser();
         CheckFullCatalog990MunitionsAudit();
+        CheckOneWayChaffExclusionParity();
         CheckHazardAndLandNavZeroGc();
     }
 
@@ -592,6 +593,31 @@ internal static class WaveHazardAndLandNavTests
         }
         result.Add(line.Substring(start).Trim('"'));
         return result.ToArray();
+    }
+
+    private static void CheckOneWayChaffExclusionParity()
+    {
+        float uPerM = SpearUnits.UnityPerMeter;
+        Vec3 missileU = new Vec3(0f, 50f * uPerM, 0f);
+        Vec3 targetU = new Vec3(2000f * uPerM, 50f * uPerM, 0f);
+        PassiveChaffCloudSnapshot[] clouds =
+        {
+            new PassiveChaffCloudSnapshot(1, new Vec3(-400f * uPerM, 50f * uPerM, 0f), default, 4200f, 4200f, 150f, 45f, 2.0f, RfCountermeasureKind.PassiveShipChaff), // behind start
+            new PassiveChaffCloudSnapshot(2, new Vec3(1000f * uPerM, 50f * uPerM, 800f * uPerM), default, 4200f, 4200f, 150f, 45f, 2.0f, RfCountermeasureKind.PassiveShipChaff), // lateral miss
+            new PassiveChaffCloudSnapshot(3, new Vec3(1950f * uPerM, 50f * uPerM, 0f), default, 4200f, 4200f, 150f, 45f, 2.0f, RfCountermeasureKind.PassiveShipChaff), // inside target cell (excluded at 150m margin)
+            new PassiveChaffCloudSnapshot(4, new Vec3(900f * uPerM, 50f * uPerM, 0f), default, 4200f, 4200f, 150f, 45f, 2.0f, RfCountermeasureKind.PassiveShipChaff)  // mid-path hit
+        };
+
+        float midDb = RadarChaffMath.EvaluateOneWayPathAttenuationDb(clouds, 4, in missileU, in targetU, RfBand.X, excludeTargetCellMarginMeters: 150f);
+        float onlyMidDb = RadarChaffMath.EvaluateOneWayPathAttenuationDb(new[] { clouds[3] }, 1, in missileU, in targetU, RfBand.X, excludeTargetCellMarginMeters: 150f);
+        Expect(midDb > 0f && MathF.Abs(midDb - onlyMidDb) < 1e-4f,
+            $"Excluded target cell + behind-start + lateral clouds must match mid-path-only attenuation (all={midDb:F5}, mid={onlyMidDb:F5}).");
+
+        float withTargetCellDb = RadarChaffMath.EvaluateOneWayPathAttenuationDb(clouds, 4, in missileU, in targetU, RfBand.X, excludeTargetCellMarginMeters: 0f);
+        Expect(withTargetCellDb > midDb,
+            $"Without target-cell exclusion, target-cell cloud must add attenuation (with={withTargetCellDb:F4}, excl={midDb:F4}).");
+
+        Console.WriteLine($"[PASS] Seeker.OneWayChaffExclusion: mid={midDb:F3} dB, withTargetCell={withTargetCellDb:F3} dB");
     }
 
     private static void CheckHazardAndLandNavZeroGc()

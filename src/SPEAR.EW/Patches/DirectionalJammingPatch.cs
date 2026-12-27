@@ -644,7 +644,10 @@ namespace DynamicEwMod.Patches
                 for (int i = 0; i < allActive.Count; i++)
                 {
                     SensorSystemECM fj = allActive[i];
-                    if (fj == null || EwReceiverModel.InPause(fj) || !EwUnitStateManager.IsSensorEffectivelyOn(fj) || fj._ecm == null)
+                    if (fj == null || !fj.Jams.Value || EwReceiverModel.InPause(fj) || !EwUnitStateManager.IsSensorEffectivelyOn(fj) || fj._ecm == null)
+                        continue;
+
+                    if (fj._ecm._ep != null && fj._ecm._ep._type == ECMParameters.ECMType.Defensive)
                         continue;
 
                     ObjectBase fjHost = fj._baseObject;
@@ -655,8 +658,7 @@ namespace DynamicEwMod.Patches
                         !EwUnitStateManager.IsPrimaryC2Frequency(frequency)) continue;
                     if (!EwMultiPodAndSurgeManager.TryResolveEffectiveArrayFace(fj, fjHost, sourcePosition,
                         out var face, out var ep, out _, out _)) continue;
-                    bool isOffensiveEmitting = fj.Jams.Value &&
-                        (ep._type == ECMParameters.ECMType.Offensive || ep._type == ECMParameters.ECMType.Universal);
+                    bool isOffensiveEmitting = ep._type == ECMParameters.ECMType.Offensive || ep._type == ECMParameters.ECMType.Universal;
                     if (!isOffensiveEmitting || !ep._frequencies.Contains(frequency))
                         continue;
 

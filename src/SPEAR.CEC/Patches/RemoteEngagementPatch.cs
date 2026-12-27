@@ -331,7 +331,8 @@ namespace SPEAR.CEC.Patches
                 // Case 2: Pre-launch OTH / EMCON remote FCR coverage across the CEC network.
                 if (!HandoffPatch.IsCheckingRadioConnection)
                 {
-                    RefreshAndSyncConsortRadars(__instance, ap);
+                    if (!_inGetSensorRange)
+                        RefreshAndSyncConsortRadars(__instance, ap);
 
                     float distToTarget = CecCapability.HorizontalDistance(
                         __instance.transform.position,
@@ -353,6 +354,9 @@ namespace SPEAR.CEC.Patches
                 CecPlugin.Log.LogError($"[CEC] GetMaxRangeForFCR_Postfix exception: {ex}");
             }
         }
+
+        [ThreadStatic]
+        private static bool _inGetSensorRange;
 
         private static void RefreshAndSyncConsortRadars(ObjectBase instance, AmmunitionParameters ap)
         {
@@ -378,18 +382,20 @@ namespace SPEAR.CEC.Patches
         [HarmonyPatch(typeof(ObjectBase), nameof(ObjectBase.GetSensorRange))]
         [HarmonyPrefix]
         [HarmonyPriority(Priority.First)]
-        private static void GetSensorRange_Prefix(Ammunition ammo, out AmmunitionParameters __state)
+        private static void GetSensorRange_Prefix(Ammunition ammo, out (AmmunitionParameters Ammo, bool PrevInRange) __state)
         {
-            __state = ActiveSensorRangeAmmo;
+            __state = (ActiveSensorRangeAmmo, _inGetSensorRange);
             ActiveSensorRangeAmmo = ammo?._ap;
+            _inGetSensorRange = true;
         }
 
         [HarmonyPatch(typeof(ObjectBase), nameof(ObjectBase.GetSensorRange))]
         [HarmonyFinalizer]
         [HarmonyPriority(Priority.Last)]
-        private static Exception GetSensorRange_Finalizer(AmmunitionParameters __state, Exception __exception)
+        private static Exception GetSensorRange_Finalizer((AmmunitionParameters Ammo, bool PrevInRange) __state, Exception __exception)
         {
-            ActiveSensorRangeAmmo = __state;
+            ActiveSensorRangeAmmo = __state.Ammo;
+            _inGetSensorRange = __state.PrevInRange;
             return __exception;
         }
 

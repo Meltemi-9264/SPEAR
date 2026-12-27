@@ -453,14 +453,9 @@ namespace SPEAR.Seeker.Patches
             if (!seeker.isInRange(wreckPos))
                 return;
 
-            Vector3 p1 = missile.transform.position;
-            Vector3 p2 = wreck.transform.position;
-            float distU = (p2 - p1).magnitude;
-            p1.y += DirectLosHeightOffsetUnity;
-            p2.y += DirectLosHeightOffsetUnity;
             // Match vanilla UnitSensorCache.UnitsHaveDirectlLOS terrain raycast directly so third-party
             // mods that short-circuit IsDestroyed LoS checks cannot hide still-floating hulls.
-            if (distU > 1e-4f && Physics.Raycast(p1, p2 - p1, distU * 0.999f, TerrainLayerMask))
+            if (!SeekerStateManager.HasFloatingWreckDirectLos(missile, wreck))
                 return;
 
             seeker._potentialContacts.Add(wreck);
@@ -485,6 +480,7 @@ namespace SPEAR.Seeker.Patches
             public Vector3 PrevLookDir;
             public float PrevGimbalHalf;
             public bool PrevPoppingUp;
+            public bool PrevBallisticAbort;
         }
 
         [HarmonyPrefix]
@@ -496,6 +492,7 @@ namespace SPEAR.Seeker.Patches
             __state.PrevLookDir = SeekerStateManager.ActiveLookDirWorld;
             __state.PrevGimbalHalf = SeekerStateManager.ActiveEffectiveGimbalHalfDeg;
             __state.PrevPoppingUp = SeekerStateManager.ActiveIsPoppingUp;
+            __state.PrevBallisticAbort = SeekerStateManager.ActiveBallisticAbortActive;
 
             if (!SeekerPlugin.IsActive || __instance == null || SeekerKinematicsHelpers.RefSeekerAmmo == null)
                 return;
@@ -565,6 +562,7 @@ namespace SPEAR.Seeker.Patches
                     missile, desiredLook, effectiveGimbalHalf, isPop, resetToBoresightIfOutside: !hasTrackedOrCoastLook);
                 SeekerStateManager.ActiveEffectiveGimbalHalfDeg = effectiveGimbalHalf;
                 SeekerStateManager.ActiveIsPoppingUp = isPop;
+                SeekerStateManager.ActiveBallisticAbortActive = rec.BallisticAbortActive;
             }
         }
 
@@ -813,6 +811,7 @@ namespace SPEAR.Seeker.Patches
             SeekerStateManager.ActiveLookDirWorld = __state.PrevLookDir;
             SeekerStateManager.ActiveEffectiveGimbalHalfDeg = __state.PrevGimbalHalf;
             SeekerStateManager.ActiveIsPoppingUp = __state.PrevPoppingUp;
+            SeekerStateManager.ActiveBallisticAbortActive = __state.PrevBallisticAbort;
         }
 
         private static void ApplyBolOrSwarmSelection(
@@ -1098,8 +1097,7 @@ namespace SPEAR.Seeker.Patches
             if (to.sqrMagnitude < 1e-6f)
                 return true;
 
-            if (SeekerStateManager.TryGetRecord(missile.UniqueID, out SeekerTelemetryRecord fovRec)
-                && fovRec.BallisticAbortActive)
+            if (SeekerStateManager.ActiveBallisticAbortActive)
             {
                 return false;
             }
@@ -1325,9 +1323,15 @@ namespace SPEAR.Seeker.Patches
     [HarmonyPatch]
     internal static class TerminalSelfDestructCoastGuardPatch
     {
-        private static readonly FieldInfo FieldStateMissile = AccessTools.Field(
-            typeof(Missile).GetNestedType("State", BindingFlags.NonPublic | BindingFlags.Public),
-            "_missile");
+        private static readonly AccessTools.FieldRef<object, Missile> RefStateMissile = CreateStateMissileRef();
+
+        private static AccessTools.FieldRef<object, Missile> CreateStateMissileRef()
+        {
+            FieldInfo fi = AccessTools.Field(
+                typeof(Missile).GetNestedType("State", BindingFlags.NonPublic | BindingFlags.Public),
+                "_missile");
+            return fi != null ? AccessTools.FieldRefAccess<object, Missile>(fi) : null;
+        }
 
         private static MethodBase TargetMethod()
         {
@@ -1338,10 +1342,11 @@ namespace SPEAR.Seeker.Patches
         [HarmonyPrefix]
         private static bool Prefix(object __instance)
         {
-            if (!SeekerPlugin.IsActive || __instance == null || FieldStateMissile == null)
+            if (!SeekerPlugin.IsActive || __instance == null || RefStateMissile == null)
                 return true;
 
-            if (FieldStateMissile.GetValue(__instance) is not Missile missile)
+            Missile missile = RefStateMissile(__instance);
+            if (missile == null)
                 return true;
 
             // Never bypass vanilla's 10.0 s ConnectionLostForever guard.

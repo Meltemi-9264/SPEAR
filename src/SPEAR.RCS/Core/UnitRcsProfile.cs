@@ -82,6 +82,7 @@ namespace DynamicRcsMod.Core
         public float MissileBoostPlumeMult = 2.8f;
         public float MissileSustainerPlumeMult = 1.7f;
         public float MissileMaxBoostSeconds;
+        public float MissilePrimaryBoostTime = -1f;
         public bool LastMissileBurning;
         public bool LastMissileInBoost;
         public float LastMissilePlumeMult = 1.0f;

@@ -208,7 +208,7 @@ internal static partial class Program
         var errors = new List<string>();
         log.LogEvent += (_, e) => errors.Add(e.Data.ToString());
         Check(GunsPlugin.Initialize(log), string.Join("\n", errors));
-        Check(new Harmony(owner).GetPatchedMethods().Count() == 43, "all hooks present");
+        Check(new Harmony(owner).GetPatchedMethods().Count() == 44, "all hooks present");
         Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(WeaponSystemCIWS), "ResolveFireTick"))
             .Transpilers.Single().owner == owner, "single guarded native resolver");
         MountFixture();

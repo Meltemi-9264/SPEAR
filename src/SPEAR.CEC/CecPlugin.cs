@@ -54,6 +54,8 @@ namespace SPEAR.CEC
         private static void OnSceneUnloaded(Scene scene)
         {
             AegisTimeShareManager.Reset();
+            CecCapability.ResetMissionCaches();
+            Patches.HandoffPatch.Reset();
         }
 
         internal static void Shutdown()
@@ -63,6 +65,8 @@ namespace SPEAR.CEC
 
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             AegisTimeShareManager.Reset();
+            CecCapability.ResetMissionCaches();
+            Patches.HandoffPatch.Reset();
             CecModuleSimulation.Reset();
             EgBridge.Detach();
             _harmony.UnpatchSelf();

@@ -61,3 +61,35 @@ Controlled live A/B comparison on [SPEAR-Seeker-06-Modern-IADS-Saturation.ini](.
 - **Third-party mod note:** `toemel.bettertacmap` `0.2.0` threw `TypeLoadException` (`World` in `Seapower-Scripts`) inside `MapKnownUnits.Update()` (`ContactInfoLabelPatch.Prefix`) in **both** profiles on Sea Power `[stable]`—not caused by SPEAR, noted for awareness.
 - **Follow-up optimization plan:** See [ISSUE_75_PERF_PLAN.md](ISSUE_75_PERF_PLAN.md).
 
+---
+
+## Clean Apples-to-Apples Saturation A/B Benchmark (2026-12-27, Post-Fix Issue #75)
+
+Re-run of [SPEAR-Seeker-06-Modern-IADS-Saturation.ini](../../../tests/manual/SPEAR-Seeker-06-Modern-IADS-Saturation.ini) (`2×` requested TC, `allowPhysicsApprox = false`, `maxRealSeconds = 90`) after applying the Wave 1+2 optimizations and all 8 post-interrogate fixes on branch `perf/issue-75-saturation-hotpaths`.
+
+- **Build & confounds eliminated:**
+  - Single-payload `dist\SPEAR\SPEAR.Game.dll` (`SPEAR 0.34.0.0`, SHA-256 `DB52DE459D1C9A7CE5BC27BCDE4130F9E96D7E7EC2CE4BCCF2E6D0553F3602F8`), `0` patch errors across all pillars.
+  - **Fresh launch per profile** (Profile A `PID 22524`, Profile B `PID 19448`) — no dirty-PID mission reload reuse.
+  - **`BetterTacMap` (`3768036424`) temporarily disabled** in `usersettings.ini` and **`[EW.Debug] VerboseLogging = false` / `[Seeker.Diagnostics] VerboseLogging = false`** in `com.spear.seapower.cfg` for both profiles (all backups restored byte-for-byte afterward).
+  - Matching paused start state (`t = 7.32 s` / `252` ticks / `1` wpn vs `t = 7.57 s` / `229` ticks / `1` wpn) and identical 15-order Blue script (`50` ordered missiles + `EA-18G` offensive jam on `Nanchang (101)`).
+  - Identical probes recorded after every window (`get_game_status`, `get_perf_snapshot`, `get_suite_health`, and `get_seeker_report` on Profile A).
+
+### Window-by-Window Measurements (`2×` Requested TC, Clean Runs)
+
+| Window | Profile A: Optimized SPEAR ON (`PID 22524`) | Profile B: Vanilla SPEAR OFF (`PID 19448`) | Notes |
+| --- | --- | --- | --- |
+| **Paused Start** | `t=7.32 s` · `1` wpn · `25.0 FPS` · heap `2.13 GiB` / used `1.50 GiB` · GC `543` · `rf=1` | `t=7.57 s` · `1` wpn · `25.3 FPS` · heap `2.26 GiB` / used `1.93 GiB` · GC `417` | Near-identical starting state (`0.25 s` apart) |
+| **W1 (`+15 s`)** | `+15.02 s` in `20.28 s` (**`0.741×`**, `22.19 tick/s`) · `86` wpns · heap `2.13` / used `1.81 GiB` · GC `+12` · `drops=20` · `active=0` · `rf=57` | `+15.05 s` in `16.60 s` (**`0.907×`**, `27.17 tick/s`) · `89` wpns · heap `2.34` / used `2.18 GiB` · GC `+8` | Clean startup; lower heap/used with SPEAR ON |
+| **W2 (`+15 s`)** | `+15.02 s` in `34.34 s` (**`0.438×`**, `13.13 tick/s`) · `144` wpns · heap `2.13` / used `1.85 GiB` · GC `+8` · `drops=1,375` · `active=2` · `rf=110` | `+15.07 s` in `32.33 s` (**`0.466×`**, `13.98 tick/s`) · `130` wpns · heap `2.76` / used `2.39 GiB` · GC `+6` | **`+6.2%` real time** while tracking **`+14` more live weapons** |
+| **W3 (`+15 s`)** | `+14.01 s` in `90.05 s` (timeout, **`0.156×`**, `4.66 tick/s`) · `176` wpns · heap `3.10` / used `2.52 GiB` · GC `+33` · `drops=8,110` · `hoj=725` · `active=64` · `rf=139` | `+15.07 s` in `56.76 s` (**`0.265×`**, `7.96 tick/s`) · `142` wpns · heap `3.22` / used `2.75 GiB` · GC `+16` | Saturation peak: `+34` more live wpns (`+24%`) + `64` terminal EW/HOJ missiles |
+| **W4 (`+15 s`)** | `+11.12 s` in `90.39 s` (timeout, **`0.123×`**, `3.70 tick/s`) · `170` wpns (`20` units) · heap `3.12` / used `2.84 GiB` · GC `+16` · `drops=10,530` · `hoj=1,686` · `active=54` · `rf=137` | `+15.07 s` in `58.65 s` (**`0.257×`**, `7.86 tick/s`) · `125` wpns (`20` units) · heap `3.57` / used `3.09 GiB` · GC `+11` | Vanilla drained (`142→125`); SPEAR stayed saturated at **`170`** (`+36%`) |
+| **Totals (W1–W4)** | **`+55.18 s`** in **`235.06 s`** (**`0.235×`**) · `+1,655` ticks (`7.04 tick/s`) · **`+69` GC** · `0` SPEAR/bridge/EW/patch errors | **`+60.25 s`** in **`164.34 s`** (**`0.367×`**) · `+1,816` ticks (`11.05 tick/s`) · **`+41` GC** · `0` errors | Screenshots: `041549_621.png` (A), `042515_344.png` (B) |
+
+### Clean Benchmark Interpretation
+
+- **Eliminating `BetterTacMap` removed the paused Mono leak and improved vanilla W3/W4 (`0.220×/0.236× → 0.265×/0.257×`)**, confirming vanilla Sea Power itself still hits a hard `~0.26×` sim-rate ceiling at `130–142` live weapons.
+- **Heap & memory footprint stayed below vanilla under higher weapon load:** At W4, Profile A used `2.84 GiB` (heap `3.12 GiB`) with `170` live weapons vs Profile B `3.09 GiB` (heap `3.57 GiB`) with `125` live weapons.
+- **W2 parity vs W3/W4 divergence:** At `130–144` live weapons before heavy terminal jamming kicks in (`activeTracked = 2`), Optimized SPEAR runs within **`~6%`** of vanilla (`0.438×` vs `0.466×`). In W3/W4, **two factors compound**: (1) EW jamming degrades intercepts so `170–176` weapons stay alive vs `125–142` in vanilla (`+24–36%` more vanilla physics/weapon ticks), and (2) terminal EW/HOJ saturation (`activeTracked = 64`, `hojFallbackTicks = 725 → 1,686`, `uplinkDrops = 8,110 → 10,530`) triggers a **`+33` GC spike** in W3 (vs vanilla `+16`).
+- **Caveat:** This run compared Optimized SPEAR cleanly against **Vanilla (SPEAR OFF)** rather than a clean `BetterTacMap`-off build of commit `602b776`. Because `SPEAR-Seeker-06` is 100% ARH (`0` SARH, `0` CMD, `0` relayed missile uplinks), validating the SARH/CMD and Aegis time-share hot paths also requires a dedicated SARH/SM-2/CEC scenario.
+
+

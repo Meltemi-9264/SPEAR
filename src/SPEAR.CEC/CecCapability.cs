@@ -47,10 +47,130 @@ namespace SPEAR.CEC
         private sealed class ConsortRefreshState
         {
             public double NextRefreshTime;
+            public int ConsortVersion;
+            public AmmunitionParameters LastSyncedAp;
+            public int LastSyncedVersion = -1;
+            public double LastSyncTime = -1000.0;
         }
 
         private static readonly ConditionalWeakTable<WeaponSystem, ConsortRefreshState> _consortRefreshStates =
             new ConditionalWeakTable<WeaponSystem, ConsortRefreshState>();
+
+        private readonly struct LorCacheKey : IEquatable<LorCacheKey>
+        {
+            public readonly int ShooterUid;
+            public readonly int TargetUid;
+            public readonly int AmmoHash;
+
+            public LorCacheKey(int shooterUid, int targetUid, int ammoHash)
+            {
+                ShooterUid = shooterUid;
+                TargetUid = targetUid;
+                AmmoHash = ammoHash;
+            }
+
+            public bool Equals(LorCacheKey other) =>
+                ShooterUid == other.ShooterUid && TargetUid == other.TargetUid && AmmoHash == other.AmmoHash;
+
+            public override bool Equals(object obj) => obj is LorCacheKey other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = ShooterUid;
+                    h = (h * 397) ^ TargetUid;
+                    h = (h * 397) ^ AmmoHash;
+                    return h;
+                }
+            }
+        }
+
+        private struct LorCacheEntry
+        {
+            public double Time;
+            public int Gen;
+            public bool Result;
+        }
+
+        private struct SightCacheEntry
+        {
+            public double Time;
+            public int RadarStateMask;
+            public bool CanSee;
+        }
+
+        private const double LorCacheTtlSec = 0.25;
+        private const double CooperatorSightCacheTtlSec = 0.30;
+        private const int MaxDynamicCacheEntries = 2048;
+
+        private static readonly Dictionary<LorCacheKey, LorCacheEntry> _lorCache =
+            new Dictionary<LorCacheKey, LorCacheEntry>(256);
+
+        private static readonly Dictionary<long, SightCacheEntry> _cooperatorSightCache =
+            new Dictionary<long, SightCacheEntry>(256);
+
+        private static readonly List<SensorSystem> _staleAmmoSensors = new List<SensorSystem>(8);
+        private static int _cecCacheGen;
+        private static double _cecCacheLastTime = double.NegativeInfinity;
+
+        internal static void ResetMissionCaches()
+        {
+            _lorCache.Clear();
+            _cooperatorSightCache.Clear();
+            _cecCacheGen++;
+            _cecCacheLastTime = double.NegativeInfinity;
+        }
+
+        internal static void InvalidateDynamicCaches()
+        {
+            _cooperatorSightCache.Clear();
+            _cecCacheGen++;
+        }
+
+        private static double CheckCacheClock()
+        {
+            double now = GameTime.missionElapsedTime;
+            if (!double.IsNegativeInfinity(_cecCacheLastTime) && now < _cecCacheLastTime - 0.1)
+            {
+                _lorCache.Clear();
+                _cooperatorSightCache.Clear();
+                _cecCacheGen++;
+            }
+            _cecCacheLastTime = now;
+            return now;
+        }
+
+        private static bool TryResolveQualifiedDatalink(
+            ObjectBase shooter,
+            ObjectBase consort,
+            float linkDist,
+            bool requireTier1OrSatcom)
+        {
+            if (CecConfig.RealisticDatalinkHorizon)
+            {
+                InteractionTier interaction = ResolveRoute(
+                    shooter, consort, out var s1, out var s2, out _, out var relay, linkDist);
+                bool tierOk = requireTier1OrSatcom
+                    ? (interaction == InteractionTier.Tier1_FullCec ||
+                       interaction == InteractionTier.SatcomGlobal ||
+                       interaction == InteractionTier.Tier1_IntraFlightOnly)
+                    : interaction != InteractionTier.Incompatible;
+                if (!tierOk)
+                    return false;
+                if (relay != null)
+                    CommitRoute(shooter, consort, relay, s1 | s2);
+                return true;
+            }
+
+            InteractionTier legacyTier = EvaluateInteraction(shooter, consort);
+            bool legacyOk = requireTier1OrSatcom
+                ? (legacyTier == InteractionTier.Tier1_FullCec ||
+                   legacyTier == InteractionTier.SatcomGlobal ||
+                   legacyTier == InteractionTier.Tier1_IntraFlightOnly)
+                : legacyTier != InteractionTier.Incompatible;
+            return legacyOk && linkDist >= 0f && linkDist <= LegacyReach(shooter, consort);
+        }
 
         // =========================================================================================
         // 1. PROFILE RESOLVERS & LOOKUPS ($O(1)$ fast path via CecExternalProfileLoader + CecDataTables)
@@ -989,22 +1109,43 @@ namespace SPEAR.CEC
             if (tf == null)
                 return false;
 
+            double now = CheckCacheClock();
             bool isSarh = IsSarhMissile(ap);
+            LorCacheKey lorKey = default;
+            // Do not cache SARH LOR because live illuminator channel availability changes per shot.
+            if (!isSarh)
+            {
+                lorKey = new LorCacheKey(shooter.UniqueID, target.UniqueID, RuntimeHelpers.GetHashCode(ap));
+                if (_lorCache.TryGetValue(lorKey, out LorCacheEntry cachedLor)
+                    && cachedLor.Gen == _cecCacheGen
+                    && now >= cachedLor.Time
+                    && (now - cachedLor.Time) < LorCacheTtlSec)
+                {
+                    return cachedLor.Result;
+                }
+            }
+
+            bool result = false;
 
             // 1. Tier 1 ARH / IR / ARM / Command blind Launch-on-Remote
             if (!isSarh && missileProfile.AllowLaunchOnRemote)
             {
-                return HasTrackingCooperatorForRemoteLaunch(shooter, target);
+                result = HasTrackingCooperatorForRemoteLaunch(shooter, target);
             }
-
             // 2. Tier 1/2 SARH: Forward Pass consort illuminator OR own-ship terminal illumination CEC LOR
-            if (isSarh)
+            else if (isSarh)
             {
-                return HasForwardPassIlluminatorCoverage(shooter, ap, target)
+                result = HasForwardPassIlluminatorCoverage(shooter, ap, target)
                     || HasOwnShipTerminalIlluminationForLor(shooter, ap, target);
             }
 
-            return false;
+            if (!isSarh)
+            {
+                if (_lorCache.Count >= MaxDynamicCacheEntries)
+                    _lorCache.Clear();
+                _lorCache[lorKey] = new LorCacheEntry { Time = now, Gen = _cecCacheGen, Result = result };
+            }
+            return result;
         }
 
         public static bool HasTrackingCooperatorForRemoteLaunch(ObjectBase shooter, ObjectBase target)
@@ -1048,14 +1189,8 @@ namespace SPEAR.CEC
             bool coopSatcom = (coopProfile.Datalinks & DatalinkStandard.SatcomUplink) != 0;
             if (coopProfile.CecTier != CecTier.Tier1 && !coopSatcom) return false;
 
-            InteractionTier interaction = EvaluateInteraction(shooter, cooperator);
-            if (interaction != InteractionTier.Tier1_FullCec &&
-                interaction != InteractionTier.SatcomGlobal &&
-                interaction != InteractionTier.Tier1_IntraFlightOnly)
-                return false;
-
             float linkDist = HorizontalDistance(shooter.transform.position, cooperator.transform.position);
-            if (!ArePlatformsInDatalinkReach(shooter, cooperator, linkDist)) return false;
+            if (!TryResolveQualifiedDatalink(shooter, cooperator, linkDist, requireTier1OrSatcom: true)) return false;
 
             return SharedTrackVisible(shooter, cooperator, target);
         }
@@ -1258,14 +1393,8 @@ namespace SPEAR.CEC
             if (consort == null || consort == shooter || consort.IsDestroyed) return false;
             if (IsPlatformInAirRadarEmcon(consort)) return false;
 
-            InteractionTier interaction = EvaluateInteraction(shooter, consort);
-            if (interaction != InteractionTier.Tier1_FullCec &&
-                interaction != InteractionTier.SatcomGlobal &&
-                interaction != InteractionTier.Tier1_IntraFlightOnly)
-                return false;
-
             float linkDist = HorizontalDistance(shooter.transform.position, consort.transform.position);
-            if (!ArePlatformsInDatalinkReach(shooter, consort, linkDist)) return false;
+            if (!TryResolveQualifiedDatalink(shooter, consort, linkDist, requireTier1OrSatcom: true)) return false;
 
             var systems = consort._obp?._sensorSystems;
             if (systems == null) return false;
@@ -1889,15 +2018,19 @@ namespace SPEAR.CEC
                 if (ap._associatedSensors != null)
                 {
                     var ammoInjected = _injectedAmmoSensors.GetOrCreateValue(ap);
-                    ammoInjected.RemoveWhere(s =>
+                    _staleAmmoSensors.Clear();
+                    foreach (var s in ammoInjected)
                     {
                         if (s is not SensorSystemRadar sr || sr._baseObject == null || sr._baseObject.IsDestroyed || sr.Inoperable.Value)
-                        {
-                            ap._associatedSensors.Remove(s);
-                            return true;
-                        }
-                        return false;
-                    });
+                            _staleAmmoSensors.Add(s);
+                    }
+                    for (int i = 0; i < _staleAmmoSensors.Count; i++)
+                    {
+                        var stale = _staleAmmoSensors[i];
+                        ap._associatedSensors.Remove(stale);
+                        ammoInjected.Remove(stale);
+                    }
+                    _staleAmmoSensors.Clear();
 
                     foreach (var s in injected)
                     {
@@ -2157,22 +2290,37 @@ namespace SPEAR.CEC
         public static void EnsureConsortRadarsFresh(WeaponSystem ws, AmmunitionParameters ap = null)
         {
             if (ws?._baseObject == null || ws._vwp == null) return;
+            double now = GameTime.missionElapsedTime;
+            var refreshState = _consortRefreshStates.GetOrCreateValue(ws);
+            if (now < refreshState.NextRefreshTime - 6.0 || now < refreshState.LastSyncTime)
+            {
+                refreshState.NextRefreshTime = 0.0;
+                refreshState.LastSyncTime = -1000.0;
+            }
             if (GetPlatformProfile(ws._baseObject).CecTier == CecTier.Tier1)
             {
-                double now = GameTime.missionElapsedTime;
-                var refreshState = _consortRefreshStates.GetOrCreateValue(ws);
                 bool missingRemote = !HasActiveRemoteAssociatedRadar(ws);
                 if (now >= refreshState.NextRefreshTime || (missingRemote && now >= refreshState.NextRefreshTime - 4.75))
                 {
                     EnsureNativeLandBatteryRadarsBound(ws);
                     RefreshConsortRadars(ws);
+                    refreshState.ConsortVersion++;
                     refreshState.NextRefreshTime = now + (HasActiveRemoteAssociatedRadar(ws) ? 5.0 : 0.25);
                 }
             }
 
             if (ap != null)
             {
-                SyncConsortIlluminatorsToAmmo(ws, ap);
+                if (!ReferenceEquals(refreshState.LastSyncedAp, ap)
+                    || refreshState.LastSyncedVersion != refreshState.ConsortVersion
+                    || now < refreshState.LastSyncTime
+                    || (now - refreshState.LastSyncTime) >= 1.0)
+                {
+                    SyncConsortIlluminatorsToAmmo(ws, ap);
+                    refreshState.LastSyncedAp = ap;
+                    refreshState.LastSyncedVersion = refreshState.ConsortVersion;
+                    refreshState.LastSyncTime = now;
+                }
             }
         }
 
@@ -2302,11 +2450,8 @@ namespace SPEAR.CEC
             bool CheckCoop(ObjectBase coop)
             {
                 if (coop == null || coop == shooter || coop.IsDestroyed) return false;
-                InteractionTier tier = EvaluateInteraction(shooter, coop);
-                if (tier == InteractionTier.Incompatible) return false;
-
                 float linkDist = HorizontalDistance(shooterPos, coop.transform.position);
-                if (!ArePlatformsInDatalinkReach(shooter, coop, linkDist)) return false;
+                if (!TryResolveQualifiedDatalink(shooter, coop, linkDist, requireTier1OrSatcom: false)) return false;
 
                 return SharedTrackVisible(shooter, coop, target);
             }
@@ -2354,6 +2499,25 @@ namespace SPEAR.CEC
                 return false;
 
             var systems = cooperator._obp._sensorSystems;
+            int radarStateMask = 0;
+            int sysCount = systems.Count < 32 ? systems.Count : 32;
+            for (int i = 0; i < sysCount; i++)
+            {
+                if (systems[i] is SensorSystemRadar rm && UsableGuidanceRadar(rm))
+                    radarStateMask |= 1 << i;
+            }
+
+            double now = CheckCacheClock();
+            long sightKey = ((long)cooperator.UniqueID << 32) | (uint)target.UniqueID;
+            if (_cooperatorSightCache.TryGetValue(sightKey, out SightCacheEntry cachedSight)
+                && cachedSight.RadarStateMask == radarStateMask
+                && now >= cachedSight.Time
+                && (now - cachedSight.Time) < CooperatorSightCacheTtlSec)
+            {
+                return cachedSight.CanSee;
+            }
+
+            bool canSee = false;
             float distToTarget = HorizontalDistance(cooperator.transform.position, target.transform.position);
             var unjammedOptions = new ObjectBase.SensorRangeOptions
             {
@@ -2377,18 +2541,34 @@ namespace SPEAR.CEC
                 if ((cooperator._spottedObjects != null && cooperator._spottedObjects.Contains(target))
                     || (r._detectedObjects != null && r._detectedObjects.Contains(target)))
                 {
-                    return true;
+                    canSee = true;
+                    break;
                 }
 
                 var rangeData = r.GetRange(target);
                 if (rangeData.Distance > 0f && distToTarget <= rangeData.Distance)
-                    return true;
+                {
+                    canSee = true;
+                    break;
+                }
 
                 var unjammedData = r.GetRange(target, unjammedOptions);
                 if (unjammedData.Distance > 0f && distToTarget <= unjammedData.Distance)
-                    return true;
+                {
+                    canSee = true;
+                    break;
+                }
             }
-            return false;
+
+            if (_cooperatorSightCache.Count >= MaxDynamicCacheEntries)
+                _cooperatorSightCache.Clear();
+            _cooperatorSightCache[sightKey] = new SightCacheEntry
+            {
+                Time = now,
+                RadarStateMask = radarStateMask,
+                CanSee = canSee
+            };
+            return canSee;
         }
 
         // =========================================================================================

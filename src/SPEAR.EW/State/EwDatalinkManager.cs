@@ -86,8 +86,28 @@ namespace DynamicEwMod.State
         private const float RadToDeg = 57.29578f;
         private const int MaxOverlayRecords = 12;
 
+        private struct MissileUplinkCacheEntry
+        {
+            internal double EvalTime;
+            internal int GuiderUid;
+            internal int ActiveJammerCount;
+            internal int RelayTopologyVersion;
+            internal bool IsMidcourse;
+            internal bool ForceRescue;
+            internal DatalinkJamTier Tier;
+            internal float JamLoad;
+            internal bool Oth;
+            internal bool Relayed;
+        }
+
+        private const double MissileUplinkCacheTtlSec = 0.25;
+        private const int MaxMissileUplinkCacheEntries = 1024;
+
         private static readonly Dictionary<long, PeerCacheEntry> _peerJamCache =
             new Dictionary<long, PeerCacheEntry>(1024);
+
+        private static readonly Dictionary<int, MissileUplinkCacheEntry> _missileUplinkCache =
+            new Dictionary<int, MissileUplinkCacheEntry>(128);
 
         private static readonly Dictionary<int, ActiveJammedUplinkRecord> _activeUplinksByMissileId =
             new Dictionary<int, ActiveJammedUplinkRecord>(32);
@@ -106,12 +126,11 @@ namespace DynamicEwMod.State
             if (!EwConfig.EnableMod || !EwConfig.EnableDatalinkJamming || missile == null || missile.IsDestroyed)
                 return false;
 
-            if (!EvaluateMissileUplinkJamLoad(missile, out DatalinkJamTier tier, out float jamLoad, out bool shouldDrop))
+            if (!EvaluateMissileUplinkJamLoad(missile, out DatalinkJamTier tier, out float jamLoad, out bool shouldDrop, out bool relayed))
                 return false;
 
             double now = GameTime.missionElapsedTime;
             var guider = missile._guidingRadarSystem?._baseObject ?? missile._launchPlatform;
-            bool relayed = EwDatalinkRelayManager.TryGetHop(guider, missile, out _);
             if (jamLoad >= 0.25f || relayed)
             {
                 string guiderName = missile._guidingRadarSystem?._baseObject?.DisplayNameShort
@@ -144,11 +163,10 @@ namespace DynamicEwMod.State
                 missile == null || missile.IsDestroyed)
                 return false;
 
-            if (!EvaluateMissileUplinkJamLoad(missile, out DatalinkJamTier tier, out float jamLoad, out bool shouldDrop, forceRelayAttempt: true))
+            if (!EvaluateMissileUplinkJamLoad(missile, out DatalinkJamTier tier, out float jamLoad, out bool shouldDrop, out bool relayed, forceRelayAttempt: true))
                 return false;
 
             var guider = missile._guidingRadarSystem?._baseObject ?? missile._launchPlatform;
-            bool relayed = EwDatalinkRelayManager.TryGetHop(guider, missile, out _);
             if (!relayed || shouldDrop)
                 return false;
 
@@ -176,10 +194,20 @@ namespace DynamicEwMod.State
             out float jamLoad,
             out bool shouldDrop,
             bool forceRelayAttempt = false)
+            => EvaluateMissileUplinkJamLoad(missile, out tier, out jamLoad, out shouldDrop, out _, forceRelayAttempt);
+
+        internal static bool EvaluateMissileUplinkJamLoad(
+            Missile missile,
+            out DatalinkJamTier tier,
+            out float jamLoad,
+            out bool shouldDrop,
+            out bool isRelayed,
+            bool forceRelayAttempt = false)
         {
             tier = DatalinkJamTier.Tier3_LegacyNarrowband;
             jamLoad = 0f;
             shouldDrop = false;
+            isRelayed = false;
             if (missile?._seeker is ActiveRadarSeeker ars && ars.isActive() && ars._strongestSensorEcho != null) return false;
 
             AmmunitionParameters ap = missile?._ap;
@@ -198,6 +226,30 @@ namespace DynamicEwMod.State
             ObjectBase guider = missile._guidingRadarSystem?._baseObject ?? missile._launchPlatform;
             if (guider == null || guider.IsDestroyed)
                 return false;
+
+            double now = GameTime.missionElapsedTime;
+            EwDatalinkRelayManager.Tick(now);
+            int mUid = missile.UniqueID;
+            int guiderUid = guider.UniqueID;
+            int jammerCount = EwJammerRegistry.ActiveJammers.Count;
+            int topoVer = EwDatalinkRelayManager.RelayTopologyVersion;
+            bool isMidcourse = EwConfig.EnableAntiJamRelay && EwDatalinkRelayManager.IsMidcourse(missile);
+
+            if (_missileUplinkCache.TryGetValue(mUid, out MissileUplinkCacheEntry cached)
+                && now >= cached.EvalTime
+                && (now - cached.EvalTime) < MissileUplinkCacheTtlSec
+                && cached.GuiderUid == guiderUid
+                && cached.ActiveJammerCount == jammerCount
+                && cached.RelayTopologyVersion == topoVer
+                && cached.IsMidcourse == isMidcourse
+                && cached.ForceRescue == forceRelayAttempt)
+            {
+                tier = cached.Tier;
+                jamLoad = cached.JamLoad;
+                isRelayed = cached.Relayed;
+                shouldDrop = cached.Oth || NetworkEwMath.ShouldDropLinkPacket(jamLoad, mUid, now);
+                return true;
+            }
 
             bool isPureRadioCommand = gType == AmmunitionParameters.GuidanceType.None && ap._midCourseCorrection.IsRadioCommand;
             DatalinkEwProfile linkProfile = ResolveMissileLinkProfile(missile, guider, isPureRadioCommand);
@@ -224,9 +276,8 @@ namespace DynamicEwMod.State
                 linkRangeKm,
                 linkBandMask);
 
-            EwDatalinkRelayManager.Tick(GameTime.missionElapsedTime);
             bool oth = false;
-            if (EwConfig.EnableAntiJamRelay && EwDatalinkRelayManager.IsMidcourse(missile))
+            if (isMidcourse)
             {
                 oth = !EwDatalinkRelayManager.InHorizon(guider, missile, txPos);
                 if ((oth || forceRelayAttempt || jamLoad >= .35f) && EwDatalinkRelayManager.TryFindMissileUplinkRelay(
@@ -234,11 +285,32 @@ namespace DynamicEwMod.State
                 {
                     jamLoad = effective;
                     oth = false;
+                    isRelayed = true;
                 }
-                else EwDatalinkRelayManager.Release(guider, missile);
+                else
+                {
+                    EwDatalinkRelayManager.Release(guider, missile);
+                }
             }
             if (oth) jamLoad = Math.Max(jamLoad, 1f);
-            shouldDrop = oth || NetworkEwMath.ShouldDropLinkPacket(jamLoad, missile.UniqueID, GameTime.missionElapsedTime);
+
+            if (_missileUplinkCache.Count >= MaxMissileUplinkCacheEntries)
+                _missileUplinkCache.Clear();
+            _missileUplinkCache[mUid] = new MissileUplinkCacheEntry
+            {
+                EvalTime = now,
+                GuiderUid = guiderUid,
+                ActiveJammerCount = jammerCount,
+                RelayTopologyVersion = EwDatalinkRelayManager.RelayTopologyVersion,
+                IsMidcourse = isMidcourse,
+                ForceRescue = forceRelayAttempt,
+                Tier = tier,
+                JamLoad = jamLoad,
+                Oth = oth,
+                Relayed = isRelayed
+            };
+
+            shouldDrop = oth || NetworkEwMath.ShouldDropLinkPacket(jamLoad, mUid, now);
             return true;
         }
 
@@ -285,6 +357,12 @@ namespace DynamicEwMod.State
                 EvaluatePeerStatus(b, a, linkDistUnity, true);
         }
 
+        internal static void OnUnitDestroyed(int unitId)
+        {
+            _missileUplinkCache.Remove(unitId);
+            _activeUplinksByMissileId.Remove(unitId);
+        }
+
         internal static void ResetPeerCache()
         {
             _peerJamCache.Clear();
@@ -294,6 +372,7 @@ namespace DynamicEwMod.State
         internal static void ResetMission()
         {
             _peerJamCache.Clear();
+            _missileUplinkCache.Clear();
             _activeUplinksByMissileId.Clear();
             _activePeerJams.Clear();
             TotalPeerLinksJammed = TotalMissileUplinkDrops = 0;

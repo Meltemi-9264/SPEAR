@@ -1539,6 +1539,40 @@ namespace SPEAR.Radar.Tests
                 RadarTargetDomain.SurfaceVessel, 1, 2, 75000f, 2000f, false, true, true, true, true, AntennaEval.Neutral(), in clutterOnlyChaff);
             Assert(!jamDomEval.IsChaffDegraded && jamDomEval.ChaffClutterRangeMult < 0.35f,
                 $"Jam-dominated contact must not set IsChaffDegraded when clutter-only chaff causes < 2% actual range loss (final={jamDomEval.FinalRangeMeters:F0}m)");
+
+            // (l) Issue #75 Batch 1 regression: behind-radar own-ship near-field chaff still saturates sidelobes.
+            PassiveChaffCloudSnapshot[] behindRadarNear = new[]
+            {
+                new PassiveChaffCloudSnapshot(40, new Vec3(-200f * uPerM, 30f * uPerM, 0f), default, 4800f, 4800f, 150f, 45f, 2.0f, RfCountermeasureKind.PassiveShipChaff)
+            };
+            RadarChaffEval behindSidelobe = RadarChaffMath.EvaluateMonostatic(in pulseX, behindRadarNear, 1, in sPosU, in shipVelZero, in farSurfaceU, in shipVelZero, 2.0f);
+            Assert(behindSidelobe.ClutterToNoiseRatio > 0.5f && behindSidelobe.ClutterRangeMultiplier < 0.95f && behindSidelobe.TwoWayPathAttenDb == 0f,
+                $"Behind-radar near-field chaff must preserve sidelobe saturation with 0 dB path attenuation (cn={behindSidelobe.ClutterToNoiseRatio:F3}, mult={behindSidelobe.ClutterRangeMultiplier:F3}, db={behindSidelobe.TwoWayPathAttenDb:F3})");
+
+            // (m) Issue #75 Batch 1 regression: grazing chord matches exact geometry.
+            Vec3 grazeCloudPos = new Vec3(1000f * uPerM, 140f * uPerM, 0f);
+            PassiveChaffCloudSnapshot[] grazeCloud = new[]
+            {
+                new PassiveChaffCloudSnapshot(41, grazeCloudPos, default, 4200f, 4200f, 100f, 40f, 2.0f, RfCountermeasureKind.PassiveShipChaff)
+            };
+            Vec3 grazeStart = new Vec3(0f, 100f * uPerM, 0f);
+            Vec3 grazeEnd = new Vec3(2000f * uPerM, 100f * uPerM, 0f);
+            float grazeDb = RadarChaffMath.EvaluateOneWayPathAttenuationDb(grazeCloud, 1, in grazeStart, in grazeEnd, RfBand.X);
+            float outsideDb = RadarChaffMath.EvaluateOneWayPathAttenuationDb(grazeCloud, 1, new Vec3(0f, 99f * uPerM, 0f), new Vec3(2000f * uPerM, 99f * uPerM, 0f), RfBand.X);
+            Assert(grazeDb == 0f && outsideDb == 0f, $"Tangent/outside horizontal ray must yield 0 dB (graze={grazeDb:F4}, out={outsideDb:F4})");
+            float slightInsideDb = RadarChaffMath.EvaluateOneWayPathAttenuationDb(grazeCloud, 1, new Vec3(0f, 101f * uPerM, 0f), new Vec3(2000f * uPerM, 101f * uPerM, 0f), RfBand.X);
+            Assert(slightInsideDb > 0f, $"Slightly inside ray must yield >0 dB attenuation, got {slightInsideDb:F4}");
+
+            // (n) Issue #75 Batch 1 regression: CompositeKeyTable multi-radar/multi-target death cleanup.
+            var table = new CompositeKeyTable<int>(16, indexHighKey: true);
+            for (int r = 1; r <= 4; r++)
+                for (int t = 100; t <= 105; t++)
+                    table.Set(r, t, r * 1000 + t);
+            Assert(table.Count == 24, "Expected 24 radar-target entries");
+            Assert(table.RemoveByLowKey(102) == 4 && table.Count == 20, "First target removal must drop all 4 radars");
+            Assert(table.RemoveByLowKey(102) == 0 && table.Count == 20, "Duplicate target removal must be O(1) no-op");
+            Assert(table.RemoveByHighKey(3) == 5 && table.Count == 15, "Radar removal must drop all remaining 5 targets for radar 3");
+            Assert(table.RemoveByHighKey(3) == 0 && table.Count == 15, "Duplicate radar removal must be O(1) no-op");
         }
 
         private static void TestNaNAndZeroGc()
