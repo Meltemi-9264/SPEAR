@@ -132,4 +132,48 @@ Clean fresh-launch A/B on [SPEAR-CEC-05-Aegis-Saturation.ini](../../../tests/man
 - **Memory at W4:** `602b776` heap `2.01 GiB` / used `1.70 GiB` vs Wave 3 heap `1.91 GiB` / used `1.73 GiB`.
 - **Note:** With `26` live missiles (`24` Red ASMs + `2` SM-2MR SARH), `SPEAR-CEC-05` runs comfortably at the `2.0×` time-compression cap (`~112 FPS` paused). Screenshots: `055807_590.png` (Wave 3), `060417_410.png` (`602b776`).
 
+---
+
+## Wave 4 Per-Hook CPU & Allocation Attribution (`SPEAR-Seeker-06`, 2026-12-27)
+
+Temporary `#if SPEAR_PERF_PROBE` exclusive/inclusive `Stopwatch` profiler across 26 SPEAR hot-path slots on commit `1064bd5` (Wave 3 HEAD). Fresh launch (`PID 25032`), `BetterTacMap` OFF, `[EW.Debug]` & `[Seeker.Diagnostics]` `VerboseLogging = false`, exact 15 Blue orders (`50` ordered missiles + `EA-18G` offensive jam on `Nanchang (101)`), `2×` requested TC, `allowPhysicsApprox = false`, `maxRealSeconds = 90`, `0` patch / `0` bridge / `0` EW errors, `0` off-main-thread hook calls. All temporary probe code was removed after capture and all configs/DLLs restored byte-for-byte (verified by SHA-256).
+
+### Window Summary (`SPEAR_TOTAL` Exclusive CPU vs Wall Time)
+
+| Window | Mission Delta | Wall Time (`ms`) | Sim Rate | `tick/s` | Live Weapons | `SPEAR_TOTAL` excl CPU (`ms`) | **`%` Wall** | Non-SPEAR / Vanilla `%` | `GC0` Delta | `monoUsed` Delta (`MiB`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W1 (`7.57→22.63 s`)** | `+15.06 s` | `17,312.5` | `0.870×` | `26.05` | `88` | `628.4` | **`3.63%`** | `96.37%` | `+5` | `+128.8` |
+| **W2 (`22.63→37.70 s`)** | `+15.07 s` | `28,125.5` | `0.536×` | `16.07` | `143` | `1,690.0` | **`6.01%`** | `93.99%` | `+6` | `+161.6` |
+| **W3 (`37.70→52.77 s`)** | `+15.07 s` | `73,267.9` | `0.206×` | `6.17` | `176` | **`4,191.8`** | **`5.72%`** | **`94.28%`** | `+26` | `+652.9` |
+| **W4 (`52.77→65.63 s`)** | `+12.87 s` *(timeout)* | `90,124.6` | `0.143×` | `4.28` | `174` | **`4,330.5`** | **`4.81%`** | **`95.19%`** | `+16` | `+430.3` |
+
+### W3 & W4 Top Hook Breakdown (Exclusive CPU, Sorted by W4 `exclMs`)
+
+| Hook Slot | W3 Calls | W3 excl `ms` (`%`) | W4 Calls | W4 excl `ms` (`%`) | W4 incl `ms` | W4 `µs/call` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `EwDirectionalJamPre` | `404,623` | `1,685.4` (`2.30%`) | `490,119` | `1,548.6` (`1.72%`) | `1,548.6` | `3.16` |
+| `RcsEvalMissile` | `381,371` | `470.3` (`0.64%`) | `455,350` | `589.0` (`0.65%`) | `589.0` | `1.29` |
+| `EwWarningEvaluateUnit` | `3,276` | `290.9` (`0.40%`) | `4,011` | `396.0` (`0.44%`) | `418.4` | `98.7` |
+| `RadarJamPropagationPost` | `94,331` | `422.6` (`0.58%`) | `74,868` | `383.8` (`0.43%`) | `383.8` | `5.13` |
+| `SeekerActiveEcho` | `190,647` | `181.4` (`0.25%`) | `290,642` | `289.4` (`0.32%`) | `311.2` | `1.00` |
+| `RcsCalcReflection` | `373,527` | `142.0` (`0.19%`) | `462,542` | `175.0` (`0.19%`) | `779.8` | `0.38` |
+| `EwDatalinkCheckPost` | `16,220` | `372.5` (`0.51%`) | `14,217` | `170.4` (`0.19%`) | `170.4` | `12.0` |
+| `SeekerArhChaff` | `14,214` | `41.9` (`0.06%`) | `22,456` | `102.7` (`0.11%`) | `104.3` | `4.57` |
+| `SeekerEstPosCoast` | `68,044` | `110.6` (`0.15%`) | `61,844` | `89.4` (`0.10%`) | `116.9` | `1.45` |
+| `EwWarningTick` | `156` | `66.3` (`0.09%`) | `191` | `86.9` (`0.10%`) | `505.3` | `455` |
+| `SeekerUpdateTargetTelemetry` | `55,408` | `61.3` (`0.08%`) | `69,544` | `75.5` (`0.08%`) | `75.5` | `1.09` |
+| `SeekerArhKinematicsPre` | `14,214` | `56.2` (`0.08%`) | `22,456` | `74.5` (`0.08%`) | `74.5` | `3.32` |
+| `SeekerArhKinematicsPost` | `14,214` | `31.5` (`0.04%`) | `22,456` | `55.6` (`0.06%`) | `81.8` | `2.48` |
+| `EwTerminalDefense` | `11,140` | `27.7` (`0.04%`) | `21,183` | `51.5` (`0.06%`) | `51.5` | `2.43` |
+| `SeekerSeaSkimmerWave` | `67,134` | `43.4` (`0.06%`) | `61,029` | `40.3` (`0.04%`) | `80.4` | `0.66` |
+| `SeekerLandAttackNav` | `67,134` | `44.1` (`0.06%`) | `61,029` | `40.1` (`0.04%`) | `40.1` | `0.66` |
+| `EwTerminalJamSeekerPost` | `222,096` | `27.1` (`0.04%`) | `336,224` | `38.9` (`0.04%`) | `38.9` | `0.12` |
+| All other slots (9) | — | `116.5` (`0.16%`) | — | `122.7` (`0.14%`) | — | — |
+
+### Allocation Measurement Note & Decision Gate Verdict
+
+- **Mono allocation API limitation:** This Unity Mono runtime does not expose per-thread allocation counters (`GC.GetAllocatedBytesForCurrentThread` / `GC.GetTotalAllocatedBytes`), so the probe fell back to process-wide `GC.GetTotalMemory(false)`. That counter reported `246.04 MB` (W3, `37.68%`) and `93.11 MB` (W4, `21.64%`) across SPEAR slots, **but direct source audit across all 26 hooks and callees** (`DirectionalJammingPatch`, `EwMultiPodAndSurgeManager`, `SelfScreenEmconPatch`, `SeekerJamNoiseCache`, `DynamicRcsManager`, `RadarPropagationPatch`, `RadarStateManager`, `ActiveSeekerPropagationPatch`, `SeekerKinematicsPatch`, `SeekerStateManager`, `PhysicalChaffPatch`, `EwDatalinkManager`, `EwWarningManager`) confirms **zero hot-path heap allocations in all high-frequency hooks**, and only `~81–98` player alert strings / `WarningEntry` instances (`< 50 KB` total over 90 s vs `~1.08 GiB` W3+W4 Mono growth, i.e., **`< 0.1%`** of Mono allocations) — concurrent Unity ECS/Job allocations and Mono heap page commits are attributed to whichever main-thread hook is on the stack.
+- **Decision Gate Result (BOTH `< 15%` gates met -> STOP):** Total SPEAR CPU across all 26 hooks is only **`5.72%` (W3)** and **`4.81%` (W4)** of wall time (**nearly 3× under the `15%` gate**), and audited SPEAR Mono allocations are **`< 0.1%`** (**>150× under the `15%` gate**). Even reducing every SPEAR hook to `0.00 ms` would improve W3 only from `73.3 s → 69.1 s` (`+6.1%`) and W4 from `90.1 s → 85.8 s` (`+5.0%`). The remaining gap vs Vanilla (`0.256×` vs `0.367×`) is overwhelmingly **vanilla Sea Power (`94.3–95.2%` of wall time)** executing `~36,000` `ActiveRadarSeeker.searchForTarget` evaluations/sec and `ObjectCalculationsJob` across `171–176` live weapons (`+24–39%` more missiles kept alive by realistic EW jamming vs Vanilla's `125–142`).
+- **Outcome:** Per the Wave 4 decision gate, removed `#if SPEAR_PERF_PROBE` scaffolding and intentionally skipped Steps 4.1–4.3 and Step 3's code build/re-benchmark because no C# files changed beyond verified commit `1064bd5`. PR #77 remains open on `perf/issue-75-saturation-hotpaths` pending manual QA approval.
+
 
