@@ -1,10 +1,16 @@
 # SPEAR contributor guide
 
-SPEAR is the primary repo for the *Sea Power* all-in-one (AIO) mod (`SPEAR.Game.dll`: RCS, IR, CEC, EW, plus Stage 2 Radar & Seeker). Start fixes/features here unless the user explicitly targets a standalone checkout.
+## Sea Power realism mod
+
+SPEAR is a community realism mod for the commercial game *Sea Power: Naval Combat in the Missile Age*. It extends the game's Unity simulation with C#, BepInEx and Harmony. This repository builds the all-in-one mod (`SPEAR.Game.dll`). Start here unless the user explicitly targets a standalone checkout.
+
+Connect each change to what players see in a mission, the simulated units, sensors, weapons, AI or UI involved, and the relevant game code. Preserve historical capabilities and limitations. Use public sources for realism claims and distinguish documented behavior from simulation assumptions and engine constraints.
+
+Assess each requirement in its gameplay context. If any part cannot be completed, identify the specific requirement and reason, finish independent work where possible, and report what remains. Separate offline evidence from pending in-game checks.
 
 ## Start Lean (Token & Context Discipline)
 
-1. Work from `G:\Project\SPEAR`. Check `git status --short`; preserve existing edits, untracked files, and dropped docs.
+1. Work from `G:\Project\SPEAR` or the isolated worktree assigned by the dispatcher. Check `git status --short`; preserve existing edits, untracked files, and dropped docs.
 2. **Do not** read `docs/internal/Shared/SPEAR_VISION_AND_ARCHITECTURE.md`, `CHANGELOG.md`, `docs/internal/Shared/CHANGELOG_ARCHIVE.md`, or `Standalone/` snapshots on startup—open them only when the task needs scope, history, or legacy comparison.
 3. Locate the affected pillar in the table below. Check only the specific source, data, doc, or test files relevant to the task—do **not** recursively read entire doc folders.
 4. **Search before reading large files.** Never read `CecDataTables.g.cs` (415 KB) whole; grep first and read targeted line ranges for large files (`EwUnitStatusTabPatch.cs`, `CecCapability.cs`, `CecExternalProfileLoader.cs`, `EwUnitStateManager.cs`, `EwRacetrackManager.cs`, `EwMultiPodAndSurgeManager.cs`, `DynamicRcsManager.cs`, `PHASE_3_TRACKING_AND_UI.md`).
@@ -46,7 +52,7 @@ Cross-pillar/AIO notes: [AIO_INTEGRATION.md](docs/internal/Shared/AIO_INTEGRATIO
 
 - Give each agent its own branch + `git worktree`. Never edit the same working tree concurrently.
 - Pillar lanes: `src/SPEAR.<Pillar>/`, `data/<pillar>_tables/`, `tests/SPEAR.<Pillar>.Tests/`, `docs/internal/<Pillar>/`. Shared files (`src/SPEAR.Core/`, `src/SPEAR.Game/`, `CHANGELOG.md`, `docs/internal/Shared/SPEAR_VISION_AND_ARCHITECTURE.md`, `AGENTS.md`, `scripts/`) belong to the integrator.
-- Write a brief (scope, exact files, non-goals) before delegating; use [codex-dispatch.ps1](scripts/codex-dispatch.ps1) and [codex-handoff](.agents/skills/codex-handoff/SKILL.md). Review `git diff` before merging.
+- Use [codex-handoff](.agents/skills/codex-handoff/SKILL.md) for gameplay briefs and numbered acceptance criteria. [codex-dispatch.ps1](scripts/codex-dispatch.ps1) includes the **Sea Power realism mod** section above in every prompt. Review the completion report, diff and tests against each requirement before integration.
 
 ## Branch & Pull Request Workflow
 

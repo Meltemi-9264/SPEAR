@@ -2,7 +2,7 @@
     [Parameter(Mandatory = $true)]
     [string]$TaskName,
 
-    [ValidateSet('RCS', 'IR', 'CEC', 'EW', 'Radar', 'Seeker', 'Guns', 'CIC', 'Custom')]
+    [ValidateSet('RCS', 'IR', 'CEC', 'EW', 'Radar', 'Seeker', 'Guns', 'CIC', 'Sonar', 'Custom')]
     [string]$Pillar = 'Custom',
 
     [string]$BriefFile,
@@ -128,11 +128,49 @@ if ($Pillar -eq 'Custom' -and $allowedPrefixes.Count -eq 0) {
     throw 'Specify a -Pillar or pass -ExtraAllowedPaths so lane ownership is explicit.'
 }
 
-if (-not $DryRun) {
+if (-not $DryRun -or $BriefFile) {
     if ([string]::IsNullOrWhiteSpace($BriefFile) -or -not (Test-Path -LiteralPath $BriefFile)) {
         throw "BriefFile is required and must exist. Got: '$BriefFile'"
     }
 }
+
+$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'AGENTS.md'))
+$context = [regex]::Match($guide, '(?ms)^## Sea Power realism mod\r?\n(.+?)(?=^## |\z)').Groups[1].Value.Trim()
+if (-not $context) { throw 'Missing "Sea Power realism mod" section in AGENTS.md.' }
+$schemaPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'codex-completion.schema.json')).Path
+$briefText = if ($BriefFile) { [IO.File]::ReadAllText((Resolve-Path -LiteralPath $BriefFile).Path) } else { '' }
+if ($BriefFile -and [string]::IsNullOrWhiteSpace($briefText)) { throw 'The task brief is empty.' }
+$requiredIds = @([regex]::Matches($briefText, '(?m)^[ \t]*- (R[0-9]+):') | ForEach-Object { $_.Groups[1].Value })
+if (($requiredIds | Sort-Object -Unique | Measure-Object).Count -ne $requiredIds.Count) {
+    throw 'Use a unique R-number for each requirement in the task brief.'
+}
+$laneBullets = ($allowedPrefixes | ForEach-Object { "- $_" }) -join "`n"
+$guardrails = @"
+# SPEAR - Sea Power realism mod
+
+$context
+
+Work only in the assigned worktree ($worktreeDir) on branch ``$branchName`` for $Pillar.
+
+## Strict Ownership Lane (Allowed Paths ONLY)
+$laneBullets
+
+## Dispatch rules
+1. Edit only the allowed paths above. Leave other pillars, shared files and unrelated changes untouched.
+2. Target Unity 2022.3 Mono / .NET Standard 2.1. Keep hot simulation loops on the main thread and allocation-free.
+3. Offline checks only. Never launch Sea Power, run live QA scripts or call seapower-qa.
+4. Run lightweight checks and record their results. The dispatcher runs scripts/test-offline.ps1 afterwards unless skipped. Do not work around sandbox restrictions or claim pending checks passed.
+5. Leave changes ready for integrator review. Do not push or merge.
+
+## Completion report
+Return the requested JSON. List every requirement once, using the brief's R-numbers. For older unnumbered briefs, assign R1, R2, etc. in order.
+For DONE cite the change and evidence. For OPEN explain the specific constraint and remaining work.
+Use COMPLETE only when all requirements are done, PARTIAL for unfinished work, BLOCKED if implementation could not proceed, or VERIFICATION_FAILED if implementation finished but checks failed.
+In verification, distinguish checks you ran from dispatcher tests and in-game checks still pending.
+
+## Antigravity task brief
+$briefText
+"@
 
 $codexVersion = (& $codexPath --version 2>&1) -join ' '
 $argList = @(
@@ -140,7 +178,8 @@ $argList = @(
     '-C', $worktreeDir,
     '-m', $Model,
     '-c', "model_reasoning_effort=`"$ReasoningEffort`"",
-    '-s', $Sandbox
+    '-s', $Sandbox,
+    '--output-schema', $schemaPath
 )
 
 if ($DryRun) {
@@ -150,9 +189,14 @@ if ($DryRun) {
     Write-Output "Branch       : $branchName (base=$BaseRef)"
     Write-Output "Worktree     : $worktreeDir"
     Write-Output "Allowed lane : $($allowedPrefixes -join ', ')"
-    Write-Output "Dry run complete. No worktree created and Codex was not invoked."
+    Write-Output $guardrails
+    Write-Output "Dry run complete. No worktree created and no task dispatched."
     exit 0
 }
+
+# Resolve HEAD in the dispatcher's checkout before changing to the worker's branch.
+$baseCommit = & git -C $repoRoot rev-parse --verify "$BaseRef^{commit}"
+if ($LASTEXITCODE -ne 0) { throw "Cannot resolve base ref $BaseRef" }
 
 # Prepare isolated worktree silently
 if (Test-Path -LiteralPath $worktreeDir) {
@@ -164,38 +208,17 @@ if (Test-Path -LiteralPath $worktreeDir) {
     if ($branchExists) {
         & git -C $repoRoot worktree add --quiet $worktreeDir $branchName 2>&1 | Out-Null
     } else {
-        & git -C $repoRoot worktree add --quiet -b $branchName $worktreeDir $BaseRef 2>&1 | Out-Null
+        & git -C $repoRoot worktree add --quiet -b $branchName $worktreeDir $baseCommit 2>&1 | Out-Null
     }
     if ($LASTEXITCODE -ne 0) { throw "Failed to create worktree $worktreeDir" }
 }
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $runDir = Join-Path $repoRoot "dist\codex-runs\$TaskName-$stamp"
 New-Item -ItemType Directory -Path $runDir -Force | Out-Null
 
-$briefText = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $BriefFile).Path)
-$laneBullets = ($allowedPrefixes | ForEach-Object { "- $_" }) -join "`n"
-$guardrails = @"
-# SPEAR Codex Task Dispatch Guardrails
-
-You are working in an isolated git worktree of SPEAR ($worktreeDir) on branch ``$branchName``.
-
-## Strict Ownership Lane (Allowed Paths ONLY)
-$laneBullets
-
-## Non-Negotiable Rules
-1. Edit ONLY files inside the Allowed Paths above. Do NOT modify ``src/SPEAR.Core/``, ``src/SPEAR.Game/``, ``CHANGELOG.md``, ``docs/internal/Shared/SPEAR_VISION_AND_ARCHITECTURE.md``, ``AGENTS.md``, or ``scripts/`` unless explicitly listed above.
-2. Target Unity 2022.3 Mono / .NET Standard 2.1. Keep hot simulation loops on the main thread and allocation-free (no LINQ, closures, or per-frame allocations).
-3. **Offline verification ONLY:** Do **NOT** launch Sea Power, do **NOT** run ``run_qa_matrix.py`` or ``run_qa.ps1``, and do **NOT** call any ``seapower-qa`` MCP tools.
-4. **Do NOT waste turns fighting Windows sandbox MSBuild restrictions:** The dispatcher automatically runs ``.\scripts\test-offline.ps1`` outside the sandbox immediately after you finish. Only run lightweight checks inside the sandbox if needed, and never create temporary NuGet configs in ``obj/``.
-5. Leave changes clean and ready for integrator diff review on branch ``$branchName``. Do **NOT** push or merge into ``main``.
-
----
-
-$briefText
-"@
-
 $promptPath = Join-Path $runDir 'prompt.md'
+$reportPath = Join-Path $runDir 'completion.json'
 $lastMsgPath = Join-Path $runDir 'codex-last-message.md'
 $stdoutPath = Join-Path $runDir 'codex-output.log'
 $diffPath = Join-Path $runDir 'diff.patch'
@@ -204,7 +227,7 @@ $summaryPath = Join-Path $runDir 'summary.json'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($promptPath, $guardrails, $utf8NoBom)
 
-$fullArgs = $argList + @('-o', $lastMsgPath, '-')
+$fullArgs = $argList + @('-o', $reportPath, '-')
 $escapedArgs = ($fullArgs | ForEach-Object { Format-WinArg $_ }) -join ' '
 
 # Keep stdout completely silent during Codex execution so verbose logs do not bloat caller context.
@@ -219,10 +242,35 @@ finally {
 
 $logContent = if (Test-Path -LiteralPath $stdoutPath) { [IO.File]::ReadAllText($stdoutPath) } else { '' }
 $quotaExceeded = $logContent -match "You['’]ve hit your usage limit|usage_limit_reached|rate_limit_exceeded|insufficient_quota"
-$statusLabel = if ($quotaExceeded) { 'quota_exceeded' } elseif ($codexExit -eq 0) { 'completed' } else { 'failed' }
+$report = $null
+$reportError = $null
+$missingIds = $requiredIds
+try {
+    if (-not (Test-Path -LiteralPath $reportPath)) { throw 'Missing completion report.' }
+    $candidate = [IO.File]::ReadAllText($reportPath) | ConvertFrom-Json
+    if ($candidate -isnot [pscustomobject] -or $candidate.status -isnot [string] -or
+        $candidate.status -cnotin @('COMPLETE', 'PARTIAL', 'BLOCKED', 'VERIFICATION_FAILED') -or
+        $candidate.requirements -isnot [array] -or $candidate.requirements.Count -eq 0 -or
+        $candidate.verification -isnot [string] -or [string]::IsNullOrWhiteSpace($candidate.verification)) {
+        throw 'Invalid report status, requirements or verification.'
+    }
+    $seen = @{}
+    foreach ($item in $candidate.requirements) {
+        if ($item.id -isnot [string] -or $item.id -cnotmatch '^R[0-9]+$' -or $seen.ContainsKey($item.id) -or
+            $item.result -isnot [string] -or $item.result -cnotin @('DONE', 'OPEN') -or $item.detail -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($item.detail)) {
+            throw 'Invalid or duplicate requirement in completion report.'
+        }
+        $seen[$item.id] = $item.result
+    }
+    $missingIds = @($requiredIds | Where-Object { -not $seen.ContainsKey($_) })
+    $report = $candidate
+} catch {
+    $reportError = $_.Exception.Message
+}
 
 # Collect changed and untracked files in worktree
-$statusLines = @(& git -C $worktreeDir status --porcelain)
+$statusLines = @(& git -C $worktreeDir status --porcelain --untracked-files=all)
 $changedFiles = New-Object System.Collections.Generic.List[string]
 $outOfLane = New-Object System.Collections.Generic.List[string]
 
@@ -238,7 +286,9 @@ foreach ($line in $statusLines) {
 }
 
 # Also check commits Codex may have made ahead of BaseRef
-$committedFiles = @(& git -C $worktreeDir diff --name-only "$BaseRef..HEAD")
+$auditBase = & git -C $worktreeDir merge-base $baseCommit HEAD
+if ($LASTEXITCODE -ne 0) { throw "No shared history with $BaseRef" }
+$committedFiles = @(& git -C $worktreeDir diff --name-only "$auditBase..HEAD")
 foreach ($cf in $committedFiles) {
     if ([string]::IsNullOrWhiteSpace($cf)) { continue }
     if (-not $changedFiles.Contains($cf)) { $changedFiles.Add($cf) }
@@ -247,8 +297,8 @@ foreach ($cf in $committedFiles) {
     }
 }
 
-# Save full diff against BaseRef
-$diffText = (& git -C $worktreeDir diff $BaseRef) -join "`n"
+# Include both commits and local changes since the worktree diverged.
+$diffText = (& git -C $worktreeDir diff $auditBase) -join "`n"
 [IO.File]::WriteAllText($diffPath, $diffText, $utf8NoBom)
 
 $offlinePassed = $null
@@ -264,8 +314,36 @@ if (-not $SkipOfflineTests -and -not $quotaExceeded) {
     $offlinePassed = ($testProc.ExitCode -eq 0)
 }
 
+# Keep the agent's assessment separate from the dispatcher's acceptance checks.
+$statusLabel = if ($quotaExceeded) { 'quota_exceeded' }
+    elseif ($codexExit -ne 0 -or $reportError) { 'BLOCKED' }
+    elseif ($report.status -ne 'COMPLETE') { $report.status }
+    elseif ($missingIds.Count -gt 0 -or $seen.ContainsValue('OPEN')) { 'PARTIAL' }
+    elseif ($offlinePassed -eq $false -or $outOfLane.Count -gt 0) { 'VERIFICATION_FAILED' }
+    else { 'COMPLETE' }
+
+$message = @(
+    "# Dispatch result: $statusLabel"
+    "CLI exit: $codexExit. Offline tests: $(if ($null -eq $offlinePassed) { 'not run' } elseif ($offlinePassed) { 'passed' } else { 'failed' })."
+    if ($reportError) { "Report error: $reportError" }
+    if ($outOfLane.Count) { "Out of lane: $($outOfLane -join ', ')" }
+    if ($report) {
+        "## Codex report: $($report.status)"
+        foreach ($item in $report.requirements) { "- $($item.id) [$($item.result)] $($item.detail)" }
+        foreach ($id in $missingIds) { "- $id [OPEN] Missing from report." }
+        "## Verification"
+        $report.verification
+    }
+)
+[IO.File]::WriteAllLines($lastMsgPath, [string[]]$message, $utf8NoBom)
+
 $summary = [ordered]@{
     status             = $statusLabel
+    reportedStatus     = $report.status
+    reportError        = $reportError
+    requirements       = $report.requirements
+    missingRequirements = $missingIds
+    verification       = $report.verification
     quotaExceeded      = $quotaExceeded
     taskName           = $TaskName
     pillar             = $Pillar
@@ -286,6 +364,7 @@ $summary = [ordered]@{
         prompt      = $promptPath
         outputLog   = $stdoutPath
         lastMessage = $lastMsgPath
+        completion  = $reportPath
         diff        = $diffPath
         offlineLog  = $offlineLogPath
     }
@@ -302,7 +381,7 @@ if ($outOfLane.Count -gt 0) {
 if ($quotaExceeded) {
     exit 42
 }
-if ($codexExit -ne 0 -or $outOfLane.Count -gt 0 -or ($offlinePassed -eq $false)) {
+if ($statusLabel -ne 'COMPLETE') {
     exit 1
 }
 exit 0
