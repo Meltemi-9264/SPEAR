@@ -1,5 +1,25 @@
 # SPEAR changelog
 
+## 0.44.0.0 — SPEAR.AI Wave 5A: ASW Movement/Baffle Bugfixes & Honest Torpedo Evasion/TMA (`PR #116`, Part of `#96`)
+
+- **Pure-C# ASW math** (`src/SPEAR.Core/AiAswMath.cs`, `tests/SPEAR.Core.Tests/Program.cs`):
+  - Added zero-GC helpers for symmetric rudder damping (`Math.Abs` fix + NaN/Inf guards + `0.25..1.0` deadband floor), closing-trend hysteresis, strictly observable surface & submarine torpedo evasion (own-bathythermograph layer depth → preset `5` if above layer, else preset `6` clamped `>= seabed + 100 ft`), and `IsLaunchLikelySeenFromTrack` (`< 50 nmi` air, `< 25 nmi` vessel) (`0 B` GC across 100k iterations).
+- **ASW runtime state & lifecycle** (`src/SPEAR.AI/AiAswRuntimeState.cs`, `src/SPEAR.AI/AiPlugin.cs`, `src/SPEAR.AI/Patches/PlayerSafetyAndEmconPatch.cs`):
+  - Added per-unit owned baffle-clear `SetCourse` tracking (never clobbering foreign/player `CourseCommand`), torpedo evasion observation history (`FirstObservedTime` for `ReactionTime.SoftKillReadyAfter`, range/bearing trend, non-closing timer, noisemaker cooldown/bias, per-torpedo `EntryAltUnity` latch, panic flag), and `StateMachine.OnStateChanged` hook cleanup wired into `OnSceneUnloaded`, `Shutdown`, and `ObjectBase.OnDestroy`.
+- **ASW movement & baffle-clearing bugfixes** (`src/SPEAR.AI/Patches/AswMovementAndBafflePatch.cs`):
+  - Fixed 8× slower port turns in `VesselStates.FormationSprint.setRudderBasedOnCourse`, `VesselStates.FormationDrift.setRudderBasedOnCourse`, and `VesselStates.FormationClearBafflesListening.onFixedUpdate`.
+  - Wired standalone `Vessel` sprint/drift through `ClearBafflesTurningBack -> ClearBafflesListening -> _state_selectMovementType` (fixing vanilla's discarded instance), explicitly guarded shared `ClearBafflesTurningBack` transitions with `FollowingFormation` / `!FollowingFormation` + aborts, initialized `_deltaHeading` on entry so hull-only units never skip the `180°` turn, null-guarded `ClearBafflesListening.onFixedUpdate`, and cleared owned `CourseCommand` on every exit (never clobbering foreign/player courses).
+  - Fixed `SubmarineStates.ClearBafflesTurningBack.onExit()` to preserve owned `CourseCommand` into `ClearBafflesListening` and clear it only on abort/non-listening exits or `ClearBafflesListening.onExit()`.
+- **Strictly observable torpedo evasion** (`src/SPEAR.AI/Patches/AswTorpedoEvasionPatch.cs`):
+  - Removed all ground-truth enemy-torpedo peeks (`_strongestSensorEcho`, `_contactsInRange`, `_onWire`, `_seekerFOV`, `_maxDepthUnity`, torpedo depth/layer, `UnityVelocityVector`) in `VesselStates.TorpedoEvasion` and `SubmarineStates.TorpedoEvasion`; uses `PlottingTable` tracks + audible underwater active-ping emission + bearing-only fallback for CIC-surfaced `ThreatingTorpedo`.
+  - Fixed the dead `_onWire` exit branch in `VesselStates.TorpedoEvasion`, gated noisemakers on `ReactionTime.SoftKillReadyAfter` + `30 s` cooldown + `_testIsUnitDefenseActive`, enforced own-layer preset `5`/`6` diving with live `100 ft` seabed clearance clamp, and fixed empty `SubmarineStates.TorpedoEvasion.onExit()` (`CurrentOrderText = ""`, `_panicMode = false`, runtime state cleanup).
+- **Honest TMA & submarine depth/spotted checks** (`src/SPEAR.AI/Patches/AswHonestTmaAndSafetyPatch.cs`):
+  - Stripped `_enemiesInvestigatingThisUnit` from `Submarine.SafeToGoShallow()`, `AI.NearestThreatDistanceNM()`, `AI.BelievesSpotted()`, and `AI.SafeToFireCruiseMissile()`.
+  - Switched `AI.NearestThreatDistanceNM()` to `PlottingTable` `KnownUnityPosition` and `AI.LaunchLikelySeen()` to detected/plotted hostile tracks only (`LocalVehicles`).
+  - Switched `VesselStates.BuildContactSolution`, `SubmarineStates.BuildContactSolution`, `VesselStates.ClassifySubmergedContact` (plus EMCON active-sonar gate and `TryGetValue`), and `VesselStates.IdentifySubmergedContact` (plus `onExit` `_objectToClassify` → `_objectToIdentify` typo fix) to `PlottingTable` estimates.
+- **QA & verification** (`tools/SPEAR.QA/AiProbe.cs`, `tools/SPEAR.QA/ProbeHelpers.cs`, `tools/SPEAR.QA/SpearQaProbeEntry.cs`, `tests/manual/SPEAR-AI-05A-AswBugsAndEvasion.{ini,md}`):
+  - Added `probe_asw_state`, `set_asw_test_state`, and `probe_asw_rudder_symmetry`. Verified live in-game (`9/9 PASS`: port/starboard rudder symmetry across all 3 formation states, standalone `Spruance` full baffle cycle + player course preservation, `L.A. Flt1` sub course preservation, `Kashin` surface evasion holding noisemaker until `< 3 nmi`, `Paltus` shallow-to-layer preset `5` dive + OODA/`30 s` noisemaker bias alternation + `onExit` cleanup, `Shchuka` honest `SafeToGoShallow`/`BelievesSpotted`/`LaunchLikelySeen`, EMCON-safe `ClassifySubmergedContact` + `IdentifySubmergedContact.onExit` fix, and clean reload with `0` leaked states/hooks and `0` patch errors).
+
 ## 0.43.0.0 — SPEAR.AI Wave 4B: Standoff SEAD, Escorts, Jammer Standoff, Strike Fixes, Offset AEW & AI Tankers (`PR #115`, `#95`)
 
 - **Pure-C# strike & support math** (`src/SPEAR.Core/AiSupportAndStrikeMath.cs`, `tests/SPEAR.Core.Tests/Program.cs`):
