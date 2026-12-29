@@ -5,7 +5,7 @@ Player guides live on the **[SPEAR GitHub Wiki](https://github.com/lynhan4530/SP
 ## Player Guides (GitHub Wiki)
 
 - [Getting Started](https://github.com/lynhan4530/SPEAR/wiki/Getting-Started) — Installation, mod load order, compatibility, and settings
-- [Pillars Overview](https://github.com/lynhan4530/SPEAR/wiki/Pillars-Overview) — Quick summary of all 7 active SPEAR modules
+- [Pillars Overview](https://github.com/lynhan4530/SPEAR/wiki/Pillars-Overview) — Quick summary of all 8 active SPEAR modules
 - [DynamicRCS](https://github.com/lynhan4530/SPEAR/wiki/DynamicRCS) — 3D aspect RCS, external stores, internal bays, plumes, and stealth warships
 - [DynamicIR](https://github.com/lynhan4530/SPEAR/wiki/DynamicIR) — Dual-band MWIR/LWIR thermal signatures, ship fires, weather, and IRST/FLIR
 - [CEC](https://github.com/lynhan4530/SPEAR/wiki/CEC) — 4-tier datalink sharing, realistic horizons, 1-hop relay, and battle-damage degradation
@@ -13,7 +13,8 @@ Player guides live on the **[SPEAR GitHub Wiki](https://github.com/lynhan4530/SP
 - [Radar](https://github.com/lynhan4530/SPEAR/wiki/Radar) — Look-down clutter, Doppler notch, multipath, weather, planar arrays, scan cadence, track uncertainty, 2D/3D altitude, and passive chaff clutter
 - [Seeker](https://github.com/lynhan4530/SPEAR/wiki/Seeker) — RF, Optical (TV/EO & Laser), and zero-dice IR/IIR missile seekers, blind 3D INS coast, physical chaff/flares, and active laser DIRCM
 - [CIC](https://github.com/lynhan4530/SPEAR/wiki/CIC) — Datalink OODA truth, observable threat perception, dedicated surface/subsurface orient lane, and save/load persistence
-- [Unit Reference](https://github.com/lynhan4530/SPEAR/wiki/Unit-Reference) — Native Encyclopedia, Sensor Reference, Weapon Reference, and live Sensor Info stat cards across all 7 active pillars
+- [AI](https://github.com/lynhan4530/SPEAR/wiki/AI) *(`[stable]`)* — Player-order safety, honest threat & CM gating, deconfliction, TEWA layered SAMs, AWS doctrine modes (`Ctrl+Shift+A`), `SLS`/`SSL`/`SSS`, FEZ/MEZ split, and Area-AAW Coordinator
+- [Unit Reference](https://github.com/lynhan4530/SPEAR/wiki/Unit-Reference) — Native Encyclopedia, Sensor Reference, Weapon Reference, and live Sensor Info stat cards across all 7 sensor/C2 pillars
 
 ## Internal & Agent Reference
 
