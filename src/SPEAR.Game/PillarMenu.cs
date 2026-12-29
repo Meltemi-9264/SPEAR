@@ -28,6 +28,7 @@ namespace SPEAR.Game
         private const int SettingsWindowId = OverlayWindowIds.SpearSettings;
         private const float SettingsWidth = 440f;
         private const float SettingsHeight = 436f;
+        private const float PillarToggleWidth = 132f;
 
         private readonly Dictionary<string, PillarStatus> _pillarStatuses = new Dictionary<string, PillarStatus>();
         private Harmony? _settingsHarmony;
@@ -207,7 +208,7 @@ namespace SPEAR.Game
         {
             string pillar = entry.Definition.Section;
             GUILayout.BeginHorizontal();
-            bool enabled = GUILayout.Toggle(entry.Value, GetPillarName(pillar), GUILayout.Width(105f));
+            bool enabled = GUILayout.Toggle(entry.Value, GetPillarName(pillar), GUILayout.Width(PillarToggleWidth));
             if (enabled != entry.Value)
                 entry.Value = enabled;
 
@@ -227,7 +228,7 @@ namespace SPEAR.Game
         {
             string pillar = entry.Definition.Section;
             GUILayout.BeginHorizontal();
-            bool enabled = GUILayout.Toggle(entry.Value, GetPillarName(pillar), GUILayout.Width(105f));
+            bool enabled = GUILayout.Toggle(entry.Value, GetPillarName(pillar), GUILayout.Width(PillarToggleWidth));
             if (enabled != entry.Value)
                 entry.Value = enabled;
 

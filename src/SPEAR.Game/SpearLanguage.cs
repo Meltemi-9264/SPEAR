@@ -11,7 +11,7 @@ namespace SPEAR.Game
     {
         private LanguageResourceHandler? _resources;
         private bool _pending;
-        private bool _ready;
+        private bool _initialRefreshQueued;
 
         private static string? InitialLanguage()
         {
@@ -35,11 +35,13 @@ namespace SPEAR.Game
                 _resources = Singleton<LanguageResourceHandler>.Instance;
                 _resources.LanguageChanged += OnLanguageChanged;
                 _pending = true;
-                _ready = false;
+                _initialRefreshQueued = false;
             }
-            if (!_ready && _resources != null && _resources.LanguageDictionary != null)
+            // The game assigns the dictionary wrapper during initLanguages. An empty
+            // locale store can still be initialized and use the English fallback.
+            if (!_initialRefreshQueued && _resources != null && _resources.LanguageDictionary != null)
             {
-                _ready = true;
+                _initialRefreshQueued = true;
                 _pending = true;
             }
 

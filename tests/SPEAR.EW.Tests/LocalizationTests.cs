@@ -12,10 +12,13 @@ namespace EwCalibrationTest
     {
         private static void CheckLocalization()
         {
-            UiLocale.SelectLanguage(null);
-            Assert(EwText.Translate("EW") == "EW", "EW fallback", "No resources yet");
             try
             {
+                UiLocale.SelectLanguage("cn");
+                Assert(UiLocale.SelectLanguage(null) && UiLocale.IsEnglish, "Null language", "Return to English");
+                UiLocale.SelectLanguage("cn");
+                Assert(UiLocale.SelectLanguage("") && UiLocale.IsEnglish, "Empty language", "Return to English");
+                Assert(!UiLocale.SelectLanguage(null) && EwText.Translate("EW") == "EW", "EW fallback", "No redundant refresh");
                 Assert(UiLocale.SelectLanguage("cn") && EwText.Translate("EW") == "电战", "EW native language", "cn");
                 Assert(!UiLocale.SelectLanguage("zh-CN"), "EW same language", "Avoid redundant rebuilds");
                 Assert(EwText.Translate("FUTURE_TOKEN") == "FUTURE_TOKEN" && EwText.Translate(null) == null, "EW unknown keys", "Preserve raw values");

@@ -32,8 +32,15 @@ namespace CecMod.Tests
                 var coordinator = new SPEAR.Ai.Doctrine.SpearDoctrineDropdownItem(null, "Area-AAW Coordinator", "",
                     new[] { "Auto (Best AAWC)", "Off", "Manual" }, "Manual", true, preserveUnknownSelection: true);
                 Assert(coordinator.DisplayOptions[2] == "Manual", "Keep vessel name");
+                var notifications = new List<string>();
+                mode.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
                 SPEAR.Core.UiLocale.SelectLanguage("en");
-                Assert(mode.DisplayIndex == 0 && mode.DisplayOptions[0] == "Auto-SM", "Switch language without resetting mode");
+                SPEAR.Ai.Doctrine.SpearDoctrineDropdownItem.RefreshLocalizedDisplay();
+                int optionsChanged = notifications.IndexOf(nameof(mode.DisplayOptions));
+                Assert(optionsChanged >= 0 && notifications.IndexOf(nameof(mode.DisplayIndex)) > optionsChanged,
+                    "Rebind selection after replacing localized options");
+                Assert(!notifications.Contains(nameof(mode.SelectedOption)) && mode.DisplayIndex == 0 &&
+                    mode.DisplayOptions[0] == "Auto-SM" && mode.ResolvedOption == "Auto-SM", "Switch language without resetting mode");
             }
             finally
             {

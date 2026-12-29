@@ -51,6 +51,8 @@ namespace SPEAR.Ai.Doctrine
                 item.OnPropertyChanged(nameof(Tooltip));
                 item.OnPropertyChanged(nameof(OverrideLabel));
                 item.OnPropertyChanged(nameof(DisplayOptions));
+                // Reapply the selection after Noesis replaces the localized item source.
+                item.OnPropertyChanged(nameof(DisplayIndex));
                 item.OnPropertyChanged(nameof(DisplayValue));
             }
         }
