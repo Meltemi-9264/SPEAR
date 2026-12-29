@@ -88,6 +88,20 @@ namespace SPEAR.QA
                 case "probe_asw_rudder_symmetry":
                     result = AiProbe.RunProbeAswRudderSymmetry(JsonConvert.DeserializeObject<UnitQueryPayload>(json, ProbeHelpers.JsonSettings) ?? new UnitQueryPayload());
                     break;
+                case "get_airops_report":
+                    {
+                        var asm = ProbeHelpers.FindSpearGameAssembly();
+                        var airOpsType = asm?.GetType("SPEAR.AirOps.AirOpsPlugin");
+                        var method = airOpsType?.GetMethod("GetQaSnapshotJson", ProbeHelpers.AnyFlags);
+                        resultJson = method?.Invoke(null, null) as string ?? "{\"active\":false,\"error\":\"AirOpsPlugin not found\"}";
+                        return true;
+                    }
+                case "get_airops_details":
+                    result = AirOpsProbe.RunDetails(JsonConvert.DeserializeObject<UnitQueryPayload>(json, ProbeHelpers.JsonSettings) ?? new UnitQueryPayload());
+                    break;
+                case "trigger_airops_eval":
+                    result = AirOpsProbe.RunEval(JsonConvert.DeserializeObject<AirOpsEvalPayload>(json, ProbeHelpers.JsonSettings) ?? new AirOpsEvalPayload());
+                    break;
                 case "set_asw_patrol_test_state":
                     result = AiProbe.RunSetAswPatrolTestState(JsonConvert.DeserializeObject<SetAswPatrolTestStatePayload>(json, ProbeHelpers.JsonSettings) ?? new SetAswPatrolTestStatePayload());
                     break;
