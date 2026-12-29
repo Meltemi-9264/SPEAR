@@ -1,4 +1,4 @@
-#nullable disable
+#nullable enable
 using DynamicEwMod.UI;
 using SeaPower;
 using SPEAR.Core;
@@ -8,11 +8,11 @@ namespace SPEAR.Game
     // Follow the game even when the EW module is disabled.
     public sealed partial class SpearPlugin
     {
-        private LanguageResourceHandler _resources;
+        private LanguageResourceHandler? _resources;
         private bool _pending;
         private bool _ready;
 
-        private static string InitialLanguage()
+        private static string? InitialLanguage()
         {
             // The resource handler starts in English before the game loads user settings.
             if (Singleton<LanguageResourceHandler>.InstanceExists())
@@ -25,7 +25,7 @@ namespace SPEAR.Game
                 : null;
         }
 
-        private void OnLanguageChanged(object sender, System.EventArgs args) => _pending = true;
+        private void OnLanguageChanged(object? sender, System.EventArgs args) => _pending = true;
 
         private void UpdateLanguage()
         {
@@ -37,7 +37,10 @@ namespace SPEAR.Game
                 _ready = false;
             }
             if (!_ready && _resources != null && _resources.LanguageDictionary != null)
-                _ready = _pending = true;
+            {
+                _ready = true;
+                _pending = true;
+            }
 
             // Only touch Noesis on the next safe frame, outside the native event callback.
             if (_pending && !NoesisTeardown.InProgress)

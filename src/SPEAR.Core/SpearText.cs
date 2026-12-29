@@ -9,5 +9,8 @@ namespace SPEAR.Core
             .With(UiLanguage.SimplifiedChinese, SimplifiedChinese());
 
         internal static string Get(string? text) => text == null ? string.Empty : Catalog.Get(text, text);
+
+        internal static string Translate(string key, string englishFallback) =>
+            Catalog.Get(key, englishFallback);
     }
 }

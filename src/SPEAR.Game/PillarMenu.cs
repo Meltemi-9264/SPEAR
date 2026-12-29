@@ -13,13 +13,23 @@ using UnityEngine;
 
 namespace SPEAR.Game
 {
+    internal enum PillarStatus
+    {
+        Starting,
+        BuiltInActive,
+        StandaloneActive,
+        Disabled,
+        InitializationFailed,
+        IncompatibleGameBuild
+    }
+
     public sealed partial class SpearPlugin
     {
         private const int SettingsWindowId = OverlayWindowIds.SpearSettings;
         private const float SettingsWidth = 440f;
         private const float SettingsHeight = 436f;
 
-        private readonly Dictionary<string, string> _pillarStatuses = new Dictionary<string, string>();
+        private readonly Dictionary<string, PillarStatus> _pillarStatuses = new Dictionary<string, PillarStatus>();
         private Harmony? _settingsHarmony;
         private bool _settingsOpen;
         private bool _settingsPositioned;
@@ -109,7 +119,8 @@ namespace SPEAR.Game
             }
 
             _settingsWindow = SpearOverlayUi.ClampToScreen(_settingsWindow, SettingsWidth, SettingsHeight, 360f, 260f);
-            _settingsWindow = GUI.Window(SettingsWindowId, _settingsWindow, DrawSettings, "SPEAR (Ctrl+Shift+F8)");
+            _settingsWindow = GUI.Window(SettingsWindowId, _settingsWindow, DrawSettings,
+                SpearText.Translate("settings.window.title", "SPEAR Settings (Ctrl+Shift+F8)"));
             _settingsWindow = SpearOverlayUi.ClampToScreen(_settingsWindow, SettingsWidth, SettingsHeight, 360f, 260f);
             SpearOverlayUi.ApplyBringToFront(SettingsWindowId, ref _settingsBringToFrontFrames);
             SpearOverlayUi.RegisterWindow(SettingsWindowId, _settingsWindow);
@@ -127,7 +138,9 @@ namespace SPEAR.Game
             GUILayout.BeginArea(new Rect(10f, 26f, _settingsWindow.width - 20f, _settingsWindow.height - 34f));
             try
             {
-                GUILayout.Label(SpearText.Get("Pillar settings for the next game launch"));
+                GUILayout.Label(SpearText.Translate(
+                    "settings.pillars.next_launch",
+                    "Pillar settings for the next game launch"));
                 GUILayout.Space(4f);
                 DrawPillar(_rcsEnabled, DynamicRcsOverlay.ToggleOpen);
                 DrawPillar(_irEnabled, DynamicIrOverlay.ToggleOpen);
@@ -141,11 +154,13 @@ namespace SPEAR.Game
                 DrawPillarToggleOnly(_airOpsEnabled);
                 GUILayout.Space(4f);
                 bool urEnabled = UnitReference.UnitReferencePlugin.IsEnabled;
-                bool urNext = GUILayout.Toggle(urEnabled, SpearText.Get("Unit Reference & Sensor Info cards"));
+                bool urNext = GUILayout.Toggle(urEnabled, SpearText.Translate(
+                    "settings.unit_reference_sensor_info",
+                    "Unit Reference & Sensor Info cards"));
                 if (urNext != urEnabled)
                     UnitReference.UnitReferencePlugin.SetEnabled(urNext);
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(SpearText.Get("Close")))
+                if (GUILayout.Button(SpearText.Translate("common.close", "Close")))
                 {
                     _settingsOpen = false;
                     SpearOverlayUi.UnregisterWindow(SettingsWindowId);
@@ -160,19 +175,46 @@ namespace SPEAR.Game
         }
 
         private bool IsPillarActive(ConfigEntry<bool> entry) =>
-            _pillarStatuses.TryGetValue(entry.Definition.Section, out var status) && status == "Built-in active";
+            _pillarStatuses.TryGetValue(entry.Definition.Section, out var status)
+            && status == PillarStatus.BuiltInActive;
+
+        private string GetPillarName(string pillar) => pillar switch
+        {
+            "RCS" => SpearText.Translate("pillar.name.rcs", "RCS"),
+            "IR" => SpearText.Translate("pillar.name.ir", "IR"),
+            "CEC" => SpearText.Translate("pillar.name.cec", "CEC"),
+            "EW" => SpearText.Translate("pillar.name.ew", "EW"),
+            "Radar" => SpearText.Translate("pillar.name.radar", "Radar"),
+            "Seeker" => SpearText.Translate("pillar.name.seeker", "Seeker"),
+            "Guns" => SpearText.Translate("pillar.name.guns", "Guns"),
+            "CIC" => SpearText.Translate("pillar.name.cic", "CIC"),
+            "AI" => SpearText.Translate("pillar.name.ai", "AI"),
+            "AirOps" => SpearText.Translate("pillar.name.airops", "AirOps"),
+            _ => SpearText.Get(pillar)
+        };
+
+        private string GetPillarStatus(PillarStatus status) => status switch
+        {
+            PillarStatus.BuiltInActive => SpearText.Translate("pillar.status.built_in_active", "Built-in active"),
+            PillarStatus.StandaloneActive => SpearText.Translate("pillar.status.standalone_active", "Standalone active"),
+            PillarStatus.Disabled => SpearText.Translate("pillar.status.disabled", "Disabled"),
+            PillarStatus.InitializationFailed => SpearText.Translate("pillar.status.initialization_failed", "Initialization failed"),
+            PillarStatus.IncompatibleGameBuild => SpearText.Translate("pillar.status.incompatible_game_build", "Incompatible game build"),
+            _ => SpearText.Translate("pillar.status.starting", "Starting")
+        };
 
         private void DrawPillar(ConfigEntry<bool> entry, Action toggleDiagnostics)
         {
             string pillar = entry.Definition.Section;
             GUILayout.BeginHorizontal();
-            bool enabled = GUILayout.Toggle(entry.Value, SpearText.Get(pillar), GUILayout.Width(110f));
+            bool enabled = GUILayout.Toggle(entry.Value, GetPillarName(pillar), GUILayout.Width(105f));
             if (enabled != entry.Value)
                 entry.Value = enabled;
 
-            GUILayout.Label(SpearText.Get(_pillarStatuses.TryGetValue(pillar, out var status) ? status : "Starting"),
-                GUILayout.Width(140f));
-            if (IsPillarActive(entry) && GUILayout.Button(SpearText.Get("Diagnostics"), GUILayout.Width(95f)))
+            GUILayout.Label(GetPillarStatus(_pillarStatuses.TryGetValue(pillar, out var status)
+                ? status : PillarStatus.Starting), GUILayout.ExpandWidth(true));
+            if (IsPillarActive(entry) && GUILayout.Button(
+                SpearText.Translate("common.diagnostics", "Diagnostics"), GUILayout.Width(80f)))
             {
                 toggleDiagnostics();
                 _settingsOpen = false;
@@ -185,12 +227,12 @@ namespace SPEAR.Game
         {
             string pillar = entry.Definition.Section;
             GUILayout.BeginHorizontal();
-            bool enabled = GUILayout.Toggle(entry.Value, SpearText.Get(pillar), GUILayout.Width(110f));
+            bool enabled = GUILayout.Toggle(entry.Value, GetPillarName(pillar), GUILayout.Width(105f));
             if (enabled != entry.Value)
                 entry.Value = enabled;
 
-            GUILayout.Label(SpearText.Get(_pillarStatuses.TryGetValue(pillar, out var status) ? status : "Starting"),
-                GUILayout.Width(140f));
+            GUILayout.Label(GetPillarStatus(_pillarStatuses.TryGetValue(pillar, out var status)
+                ? status : PillarStatus.Starting), GUILayout.ExpandWidth(true));
             GUILayout.EndHorizontal();
         }
     }

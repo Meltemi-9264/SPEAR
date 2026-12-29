@@ -27,7 +27,9 @@ namespace EwCalibrationTest
                 string warning = "EW jamming causes -17% consort radar EMI — spread ships >1.5 nm";
                 Assert(EwText.FormatEmiSummary(warning).StartsWith("EW的干扰使友舰雷达效能降低17%"), "EW warning", "Preserve name and loss");
                 Assert(EwText.FormatEmiSummary("future status") == "future status", "EW warning fallback", "Preserve new messages");
-                Assert(SPEAR.Core.SpearText.Get("Built-in active") == "内置模块已启用", "SPEAR settings", "Display the localized status");
+                Assert(SPEAR.Core.SpearText.Translate("pillar.status.built_in_active", "Built-in active") == "内置模块已启用", "SPEAR settings", "Stable status key with independent English fallback");
+                Assert(SPEAR.Core.SpearText.Translate("future.label", "New label") == "New label", "SPEAR settings fallback", "Do not expose an unknown display key");
+                Assert(SPEAR.Core.SpearText.Translate("pillar.name.ew", "EW") == "电子战", "SPEAR pillar label", "Use a stable display key");
                 Assert(SPEAR.Core.DiagText.NavigationStatus(" [INS DRIFT 127m]", 127.1f) == " [惯导漂移 127米]", "Navigation", "Preserve rounded error");
                 Assert(SPEAR.Core.DiagText.NavigationStatus(" [FUTURE 127m]", 127f) == " [FUTURE 127m]", "Navigation", "Unknown fallback");
                 Assert(SPEAR.Core.DiagText.Get("Laser pod masked by aircraft body") == "机体遮挡激光吊舱", "Laser", "Block reason");
