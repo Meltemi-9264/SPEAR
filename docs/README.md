@@ -14,7 +14,7 @@ Player guides live on the **[SPEAR GitHub Wiki](https://github.com/lynhan4530/SP
 - [Seeker](https://github.com/lynhan4530/SPEAR/wiki/Seeker) — RF, Optical (TV/EO & Laser), and zero-dice IR/IIR missile seekers, blind 3D INS coast, physical chaff/flares, and active laser DIRCM
 - [CIC](https://github.com/lynhan4530/SPEAR/wiki/CIC) — Datalink OODA truth, observable threat perception, dedicated surface/subsurface orient lane, and save/load persistence
 - [Guns & CIWS](https://github.com/lynhan4530/SPEAR/wiki/Guns) *(`[stable]`)* — CIWS accounting & speeds, shared 1-ch director leasing, observable CPA & Phalanx EMCON dome, naval gunnery observation & `MK45` lower hoist, swept fuze fixes, and late CIWS wrecks
-- [AI](https://github.com/lynhan4530/SPEAR/wiki/AI) *(`[stable]`)* — Player-order safety, honest threat & CM gating, deconfliction, TEWA layered SAMs, AWS doctrine modes (`Ctrl+Shift+A`), `SLS`/`SSL`/`SSS`, FEZ/MEZ split, and Area-AAW Coordinator
+- [AI](https://github.com/lynhan4530/SPEAR/wiki/AI) *(`[stable]`)* — Player-order safety, honest threat & CM gating, deconfliction, TEWA layered SAMs, AWS doctrine modes (`Ctrl+Shift+A`), `SLS`/`SSL`/`SSS`, FEZ/MEZ split, Area-AAW Coordinator, Doppler-notch evasion, signature discipline, EW standoff, ship chaff turns, and helo NOE evasion
 - [Unit Reference](https://github.com/lynhan4530/SPEAR/wiki/Unit-Reference) — Native Encyclopedia, Sensor Reference, Weapon Reference, and live Sensor Info stat cards across all 7 sensor/C2 pillars
 
 ## Internal & Agent Reference
