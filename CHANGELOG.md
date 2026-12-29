@@ -1,5 +1,27 @@
 # SPEAR changelog
 
+## 0.43.0.0 — SPEAR.AI Wave 4B: Standoff SEAD, Escorts, Jammer Standoff, Strike Fixes, Offset AEW & AI Tankers (`PR #115`, `#95`)
+
+- **Pure-C# strike & support math** (`src/SPEAR.Core/AiSupportAndStrikeMath.cs`, `tests/SPEAR.Core.Tests/Program.cs`):
+  - Added zero-GC helpers for honest active-emitter checks, standoff SEAD loiter/Winchester/Bingo/lead staging (including dual-role EW+ARM `ShouldRetreatFromSeadWinchester`), escort sizing (`0`/`2`/`4`) and forward/flank screen offsets, safe `JammerAttack` arc bearings (`Count == 1` fix), relative `GetClosestIntersectionDistance` math, 4-sigma `EvaluateTmaPositionUncertaintyNm`, offset AEW stationing, tanker aft orbits, auto-launch gating, and `22%` reserve-margin pre-bingo triggers (`0 B` GC across 100k iterations).
+- **Standoff SEAD, dual-role EW+ARM retention & fighter escorts** (`src/SPEAR.AI/Patches/SeadAndEscortPatch.cs`):
+  - Implemented `AirStrikeStates.SEAD` targeting only actively emitting hostile SAM/FCR radars from `PlottingTable.LocalVehicles` (or bearing-only RWR pullback), with per-aircraft ARM range evaluation, bounded `300 s` loiter, mixed Winchester+Bingo exit, save/load persistence, and supporting-SEAD spawning/staging bounded to `120 nmi` around `_targetGeoPos`.
+  - Added `Aircraft.WinchesterByLoadout` postfix and SEAD active-jamming fallback so dual-role EW+ARM aircraft (`EA-18G`/`EA-6B SEADAdvanced`) remain on standoff EW orbit after expending ARMs while pure ARM-only SEAD (`A-6E SEADLongRange`) Winchesters immediately.
+  - Wired threat- and availability-gated `_escortFighters` (`2` for `<6`, `4` for `>=6` attackers, bounded to `180 nmi`, zero-attacker guard), skipping `Spawn.SetupCAPLaunch` for strike escorts so they fly a delta-gated (`> 1.5 nmi`) forward/flank screen outside the bomber `Vic`, peel off on hostile air, and RTB with the package.
+- **Jammer standoff, fog-of-war parity & vanilla strike/geometry fixes** (`src/SPEAR.AI/Patches/JammerAndStrikeFixesPatch.cs`, `src/SPEAR.Game/SPEAR.Game.csproj`):
+  - Replaced `JammerAttack.UpdateAttack`'s hardcoded `20 nmi` orbit and `/ (Count - 1)` bug with Wave 3B `AiSignatureAndDefenseMath` WEZ/standoff math (coordinating with active `EwRacetrackManager` orbits).
+  - Replaced `ObjectsManager._listOfAllObjects` scans in `AssigningAircraft`, `BombingRun`, and `MissileAttack` with non-dormant `PlottingTable.LocalVehicles` tracks (preserving explicit `_initialTargets`).
+  - Removed both duplicate 6-arg `AI.AutoAttackByClick` calls in `BombingRun.BeginAttack`, fixed `MissileAttack.onUpdate`'s `MajorStdDev` 4-sigma formula (added `Unity.Burst` reference), and fixed double-subtraction of `ownPosition` in both `AI.GetClosestIntersectionDistance` and `Utils.GetClosestIntersectionDistance`.
+- **Offset AEW positioning & AI tanker lifecycle** (`src/SPEAR.AI/Patches/AewAndTankerSupportPatch.cs`):
+  - Patched `FlightDeck.SetThreatBearingStationPosition` (covering `AI.UpdateAirStations` and `Spawn.SetupAEWLaunch`) to station AEW aft/lateral (`155°` off threat bearing, clamped `18–40 nmi`, high cruise altitude, keeping Wave 3B dry-thrust clamp).
+  - Lifted `!IsPlayerObject` gate in `Aircraft.TryStartEmergencyRefuel()` (keeping `JokerFuel` alerts player-only), added proactive `22%` reserve-margin pre-bingo AI top-off (never hijacking player units, interrupting `AdvancedMissileEvasion`, or daisy-chaining active tankers), and auto-launched `1` AI tanker to aft orbit (`180°`, `15–35 nmi`) when active `AirStrike`/CAP aircraft exist.
+- **QA & verification** (`tools/SPEAR.QA/AiProbe.cs`, `tools/SPEAR.QA/SpearQaProbeEntry.cs`, `tests/manual/SPEAR-AI-04B-SeadEscortAewTanker.{ini,md}`):
+  - Added `set_aircraft_fuel`, `expend_aircraft_arms`, `probe_strike_fixes`, `pendingTankers`/`pendingTankerDetails`, extended `spawn_test_airstrike`, and transpiler match flags. Full offline suite PASS (`0 B` GC) + dedicated AI carrier live QA (`TEMP-AI-04B-CarrierThreat`: offset AEW `202.35°`/`18.0 nmi`, exact `pendingTankers=1`, supporting SEAD positive/negative, `EA-6B` EW retention vs `A-6E SEADLongRange` Winchester, pre-bingo refuel + daisy-chain/player guards, transpilers `true`/`2`, `utilsIntersectionDist=aiIntersectionDist=80.0`, `patchErrors=0`).
+
+## 0.42.0.0 — SPEAR.AI Wave 4A: Weather-Aware Strike, LOAL Envelopes, Laser Guard & Buddy-Lasing (`PR #114`, Part of `#95`)
+
+- Added pure zero-GC `AiWeatherStrikeMath` (`SPEAR.Core`), LOAL/LOBL classification (`OpticalSeekerClassifier`), `SPEAR.Seeker` pre-launch helpers (`CanUnitDesignateTarget`, `CanTvAmmoEngageTarget`), overcast/night loadout filtering & below-deck altitude clamping (`WeatherStrikePatch`), `LaserHoming` missile pod-range cap, LOAL bomb ballistic/glide release basket, non-overfly `12°` ventral-mask Laser Guard standoff + laser bugfixes, and AI buddy-lasing (`HighlightWithLaserTask`). Live QA verified (`SPEAR-AI-04A-WeatherLaserBuddy.md`).
+
 ## 0.41.0.0 — SPEAR.AI Wave 3B: Signature Discipline, EW Standoff, Ship Chaff Turn & Helo Evasion (`Part of #94`)
 
 - **Pure-C# signature & defense math** (`src/SPEAR.Core/AiSignatureAndDefenseMath.cs`, `tests/SPEAR.Core.Tests/Program.cs`):
