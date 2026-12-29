@@ -109,6 +109,13 @@ namespace SPEAR.Ai.Patches
         // 3. Speed-lock (AllowCombatSpeedControl) + full SpeedRequest snapshots
         //    on AdvancedMissileEvasion
         // -----------------------------------------------------------------
+        [HarmonyPatch(typeof(AdvancedMissileEvasion), "DetermineStrategy")]
+        [HarmonyTranspiler]
+        private static IEnumerable<CodeInstruction> AdvancedEvasionDetermineStrategyTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return ReplaceSetSpeedCommandMach(instructions);
+        }
+
         [HarmonyPatch(typeof(AdvancedMissileEvasion), nameof(AdvancedMissileEvasion.onEnter))]
         [HarmonyTranspiler]
         private static IEnumerable<CodeInstruction> AdvancedEvasionOnEnterTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -126,6 +133,7 @@ namespace SPEAR.Ai.Patches
         private static IEnumerable<CodeInstruction> ReplaceSetSpeedCommandMach(IEnumerable<CodeInstruction> instructions)
         {
             var codes = new List<CodeInstruction>(instructions);
+            int patched = 0;
             for (int i = 0; i < codes.Count; i++)
             {
                 if ((codes[i].opcode == OpCodes.Call || codes[i].opcode == OpCodes.Callvirt) &&
@@ -137,8 +145,11 @@ namespace SPEAR.Ai.Patches
                 {
                     codes[i].opcode = OpCodes.Call;
                     codes[i].operand = HelperGuardSetSpeedMach;
+                    patched++;
                 }
             }
+            if (patched > 0)
+                AiPlugin.Log?.LogInfo($"[AI] Guarded {patched} AdvancedMissileEvasion ConstantMach call(s).");
             return codes;
         }
 
@@ -167,15 +178,21 @@ namespace SPEAR.Ai.Patches
                 return;
 
             SpeedRequest original = host.Speed != null ? host.Speed.Request : default;
+            int originalTelegraph = host is Aircraft acBefore ? acBefore._telegraph : 0;
             if (!AiSafetyMath.ShouldAllowStateSpeedChange(host.IsPlayerObject, !host.AllowCombatSpeedControl))
             {
-                AiRuntimeState.CaptureEvasionSpeed(host.UniqueID, overrodeSpeed: false, in original, in original);
+                AiRuntimeState.CaptureEvasionSpeed(
+                    host.UniqueID, overrodeSpeed: false, in original, in original,
+                    originalTelegraph, originalTelegraph, overrodeTelegraph: false);
                 return;
             }
 
             SpeedRequest commanded = order.ToRequest();
             host.SetSpeedCommand(in commanded);
-            AiRuntimeState.CaptureEvasionSpeed(host.UniqueID, overrodeSpeed: true, in original, in commanded);
+            int commandedTelegraph = host is Aircraft acAfter ? acAfter._telegraph : originalTelegraph;
+            AiRuntimeState.CaptureEvasionSpeed(
+                host.UniqueID, overrodeSpeed: true, in original, in commanded,
+                originalTelegraph, commandedTelegraph, overrodeTelegraph: false);
         }
 
         private static void GuardRestoreSpeed(ObjectBase host, in ConstantSpeed fallbackOrder)
@@ -185,7 +202,8 @@ namespace SPEAR.Ai.Patches
 
             AiRuntimeState.ClearEvasion(host.UniqueID);
             SpeedRequest current = host.Speed != null ? host.Speed.Request : default;
-            if (AiRuntimeState.TryConsumeEvasionSpeedRestore(host.UniqueID, in current, out SpeedRequest original))
+            if (AiRuntimeState.TryConsumeEvasionSpeedRestore(
+                    host.UniqueID, in current, out SpeedRequest original, out bool restoreTelegraph, out int originalTelegraph))
             {
                 if (!AiSafetyMath.ShouldAllowStateSpeedChange(host.IsPlayerObject, !host.AllowCombatSpeedControl))
                     return;
@@ -194,6 +212,9 @@ namespace SPEAR.Ai.Patches
                     host.SetSpeedCommand(in original);
                 else
                     host.SetSpeedCommand(in fallbackOrder);
+
+                if (restoreTelegraph && host is Aircraft ac)
+                    ac._telegraph = originalTelegraph;
             }
         }
 
