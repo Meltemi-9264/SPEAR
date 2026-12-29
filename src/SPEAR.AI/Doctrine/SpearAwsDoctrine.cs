@@ -17,6 +17,9 @@ namespace SPEAR.Ai.Doctrine
     /// </summary>
     public sealed class SpearDoctrineDropdownItem : ITacticalDoctrineItem
     {
+        private static readonly List<WeakReference<SpearDoctrineDropdownItem>> LocalizedItems =
+            new List<WeakReference<SpearDoctrineDropdownItem>>();
+
         private readonly Func<bool> _getIsVisible;
         private readonly string _defaultOption;
         private readonly bool _preserveUnknownSelection;
@@ -33,6 +36,32 @@ namespace SPEAR.Ai.Doctrine
         public string Label => SpearText.Get(_label);
         public string Tooltip => SpearText.Get(_tooltip);
         public string OverrideLabel => SpearText.Get("Override");
+
+        internal static void RefreshLocalizedDisplay()
+        {
+            for (int i = LocalizedItems.Count - 1; i >= 0; i--)
+            {
+                if (!LocalizedItems[i].TryGetTarget(out SpearDoctrineDropdownItem item))
+                {
+                    LocalizedItems.RemoveAt(i);
+                    continue;
+                }
+
+                item.OnPropertyChanged(nameof(Label));
+                item.OnPropertyChanged(nameof(Tooltip));
+                item.OnPropertyChanged(nameof(OverrideLabel));
+                item.OnPropertyChanged(nameof(DisplayOptions));
+                item.OnPropertyChanged(nameof(DisplayValue));
+            }
+        }
+
+        private static void TrackForLocalizedRefresh(SpearDoctrineDropdownItem item)
+        {
+            for (int i = LocalizedItems.Count - 1; i >= 0; i--)
+                if (!LocalizedItems[i].TryGetTarget(out _))
+                    LocalizedItems.RemoveAt(i);
+            LocalizedItems.Add(new WeakReference<SpearDoctrineDropdownItem>(item));
+        }
 
         public IReadOnlyList<string> OptionLabels
         {
@@ -170,6 +199,7 @@ namespace SPEAR.Ai.Doctrine
             _onResolvedChanged = onResolvedChanged;
             _selectedOption = defaultOption;
             _isSet = isRoot;
+            TrackForLocalizedRefresh(this);
             ParentSetting = parentSetting;
             Refresh();
         }

@@ -1,6 +1,7 @@
 #nullable enable
 using DynamicEwMod.UI;
 using SeaPower;
+using SPEAR.Ai.Doctrine;
 using SPEAR.Core;
 
 namespace SPEAR.Game
@@ -47,7 +48,11 @@ namespace SPEAR.Game
             {
                 _pending = false;
                 bool changed = UiLocale.SelectLanguage(InitialLanguage());
-                if (changed && DynamicEwMod.EwPlugin.IsActive) EwDrawerShell.RefreshLanguage();
+                if (changed)
+                {
+                    SpearDoctrineDropdownItem.RefreshLocalizedDisplay();
+                    if (DynamicEwMod.EwPlugin.IsActive) EwDrawerShell.RefreshLanguage();
+                }
             }
         }
     }
