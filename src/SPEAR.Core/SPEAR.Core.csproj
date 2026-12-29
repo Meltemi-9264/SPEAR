@@ -5,4 +5,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>SPEAR.Core</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SPEAR.Core.Tests" />
+  </ItemGroup>
 </Project>

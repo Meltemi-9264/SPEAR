@@ -183,9 +183,9 @@ namespace SPEAR.Ai
                 now - lastAlert >= AiAwsMath.SemiAutoAlertCooldownSec)
             {
                 LastAlertTimes[key] = now;
-                string shipName = string.IsNullOrEmpty(ship.DisplayNameFull) ? "Ship" : ship.DisplayNameFull;
-                string targetName = string.IsNullOrEmpty(target.DisplayNameFull) ? "Air Contact" : target.DisplayNameFull;
-                string msg = $"{shipName}: Ready to engage {targetName} with {ammoDisplayName ?? "SAM"} (Semi-Auto — {_hotkey.DisplayText} to authorize)";
+                string shipName = string.IsNullOrEmpty(ship.DisplayNameFull) ? SpearText.Get("Ship") : ship.DisplayNameFull;
+                string targetName = string.IsNullOrEmpty(target.DisplayNameFull) ? SpearText.Get("Air Contact") : target.DisplayNameFull;
+                string msg = string.Format(SpearText.Get("{0}: Ready to engage {1} with {2} (Semi-Auto — {3} to authorize)"), shipName, targetName, ammoDisplayName ?? "SAM", _hotkey.DisplayText);
                 TryRaiseAlert(ship, msg);
             }
         }
@@ -261,11 +261,11 @@ namespace SPEAR.Ai
             if (granted > 0)
             {
                 string scopeLabel = targetFormation != null
-                    ? (string.IsNullOrEmpty(targetFormation.Name) ? "formation" : targetFormation.Name)
+                    ? (string.IsNullOrEmpty(targetFormation.Name) ? SpearText.Get("formation") : targetFormation.Name)
                     : (selected != null && (selected is Vessel || selected is LandUnit)
-                        ? (string.IsNullOrEmpty(selected.DisplayNameFull) ? "ship" : selected.DisplayNameFull)
-                        : "taskforce");
-                TryRaiseAlert(alertAnchor, $"TAO Authorized: {granted} pending Semi-Auto SAM engagement(s) cleared on {scopeLabel}.");
+                        ? (string.IsNullOrEmpty(selected.DisplayNameFull) ? SpearText.Get("ship") : selected.DisplayNameFull)
+                        : SpearText.Get("taskforce"));
+                TryRaiseAlert(alertAnchor, string.Format(SpearText.Get("TAO Authorized: {0} pending Semi-Auto SAM engagement(s) cleared on {1}."), granted, scopeLabel));
             }
 
             return granted;

@@ -955,8 +955,8 @@ namespace DynamicEwMod.State
             {
                 _lastToastWarnTime[uid] = missionTime;
                 string msg = realLossPct >= 1f
-                    ? $"Tight Formation EMI: {ship.DisplayNameShort} jamming degrading consort radar (-{realLossPct:0}%) — spread ships >1.5 nm"
-                    : $"Tight Formation EMI: {ship.DisplayNameShort} jamming within 1.5 nm of consorts — spread ships >1.5 nm";
+                    ? string.Format(SPEAR.Core.DiagText.Get("Tight Formation EMI: {0} jamming degrading consort radar (-{1:0}%) — spread ships >1.5 nm"), ship.DisplayNameShort, realLossPct)
+                    : string.Format(SPEAR.Core.DiagText.Get("Tight Formation EMI: {0} jamming within 1.5 nm of consorts — spread ships >1.5 nm"), ship.DisplayNameShort);
                 Globals._mainGameViewModel?.RaiseAlert(ship, msg);
             }
 

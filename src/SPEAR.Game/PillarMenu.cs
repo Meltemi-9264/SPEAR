@@ -77,6 +77,7 @@ namespace SPEAR.Game
             if (_instance != this)
                 return;
 
+            UpdateLanguage();
             if (Input.GetKeyDown(KeyCode.F8)
                 && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
                 && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
@@ -126,7 +127,7 @@ namespace SPEAR.Game
             GUILayout.BeginArea(new Rect(10f, 26f, _settingsWindow.width - 20f, _settingsWindow.height - 34f));
             try
             {
-                GUILayout.Label("Pillar settings for the next game launch");
+                GUILayout.Label(SpearText.Get("Pillar settings for the next game launch"));
                 GUILayout.Space(4f);
                 DrawPillar(_rcsEnabled, DynamicRcsOverlay.ToggleOpen);
                 DrawPillar(_irEnabled, DynamicIrOverlay.ToggleOpen);
@@ -140,11 +141,11 @@ namespace SPEAR.Game
                 DrawPillarToggleOnly(_airOpsEnabled);
                 GUILayout.Space(4f);
                 bool urEnabled = UnitReference.UnitReferencePlugin.IsEnabled;
-                bool urNext = GUILayout.Toggle(urEnabled, "Unit Reference & Sensor Info cards");
+                bool urNext = GUILayout.Toggle(urEnabled, SpearText.Get("Unit Reference & Sensor Info cards"));
                 if (urNext != urEnabled)
                     UnitReference.UnitReferencePlugin.SetEnabled(urNext);
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("Close"))
+                if (GUILayout.Button(SpearText.Get("Close")))
                 {
                     _settingsOpen = false;
                     SpearOverlayUi.UnregisterWindow(SettingsWindowId);
@@ -165,13 +166,13 @@ namespace SPEAR.Game
         {
             string pillar = entry.Definition.Section;
             GUILayout.BeginHorizontal();
-            bool enabled = GUILayout.Toggle(entry.Value, pillar, GUILayout.Width(110f));
+            bool enabled = GUILayout.Toggle(entry.Value, SpearText.Get(pillar), GUILayout.Width(110f));
             if (enabled != entry.Value)
                 entry.Value = enabled;
 
-            GUILayout.Label(_pillarStatuses.TryGetValue(pillar, out var status) ? status : "Starting",
+            GUILayout.Label(SpearText.Get(_pillarStatuses.TryGetValue(pillar, out var status) ? status : "Starting"),
                 GUILayout.Width(140f));
-            if (IsPillarActive(entry) && GUILayout.Button("Diagnostics", GUILayout.Width(95f)))
+            if (IsPillarActive(entry) && GUILayout.Button(SpearText.Get("Diagnostics"), GUILayout.Width(95f)))
             {
                 toggleDiagnostics();
                 _settingsOpen = false;
@@ -184,11 +185,11 @@ namespace SPEAR.Game
         {
             string pillar = entry.Definition.Section;
             GUILayout.BeginHorizontal();
-            bool enabled = GUILayout.Toggle(entry.Value, pillar, GUILayout.Width(110f));
+            bool enabled = GUILayout.Toggle(entry.Value, SpearText.Get(pillar), GUILayout.Width(110f));
             if (enabled != entry.Value)
                 entry.Value = enabled;
 
-            GUILayout.Label(_pillarStatuses.TryGetValue(pillar, out var status) ? status : "Starting",
+            GUILayout.Label(SpearText.Get(_pillarStatuses.TryGetValue(pillar, out var status) ? status : "Starting"),
                 GUILayout.Width(140f));
             GUILayout.EndHorizontal();
         }

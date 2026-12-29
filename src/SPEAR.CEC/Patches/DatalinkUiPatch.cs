@@ -5,6 +5,8 @@ using HarmonyLib;
 using SeaPower;
 using SeapowerUI.ViewModels;
 
+using DiagText = SPEAR.Core.DiagText;
+
 namespace SPEAR.CEC.Patches
 {
     /// <summary>
@@ -72,7 +74,7 @@ namespace SPEAR.CEC.Patches
                             string cleanName = FormatCleanUnitName(guiderPlatform);
                             if (!string.IsNullOrEmpty(cleanName) && !value.Contains(cleanName))
                             {
-                                string replacement = $"From {contactId} ({cleanName})";
+                                string replacement = string.Format(DiagText.Get("From {0} ({1})"), contactId, cleanName);
                                 value = value.Substring(0, fromIdx) + replacement + value.Substring(end);
                             }
                         }
@@ -91,8 +93,8 @@ namespace SPEAR.CEC.Patches
                         string gName = FormatCleanUnitName(termGuider);
                         string idPrefix = gId > 0 ? $"{gId} " : "";
                         string termLabel = (termGuider == m._launchPlatform)
-                            ? $"Terminal local ({idPrefix}{gName})"
-                            : $"Illum: {idPrefix}({gName})";
+                            ? string.Format(DiagText.Get("Terminal local ({0}{1})"), idPrefix, gName)
+                            : string.Format(DiagText.Get("Illum: {0}({1})"), idPrefix, gName);
                         value = value.Replace("Terminal local", termLabel);
                     }
                 }

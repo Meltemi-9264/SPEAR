@@ -33,6 +33,7 @@ namespace DynamicEwMod.UI
         private static bool _subscribed;
         private static bool _visualInitialized;
         private static bool _lastVisualOn;
+        private static SPEAR.Core.UiLanguage _lastVisualLanguage;
         private static bool _lastVisualEmiWarn;
         private static string _lastVisualEmiSummary;
         private static Visibility _lastVisibility = Visibility.Visible;
@@ -169,7 +170,7 @@ namespace DynamicEwMod.UI
                     BorderThickness = new Thickness(1f),
                     Focusable = false,
                     Content = _contentStack,
-                    ToolTip = "EW Map Overlay (Alt+E)\nShows radar coverage, Burn-Through wedges, enemy ESM exposure rings, and active jammer beams."
+                    ToolTip = EwText.Translate("EW Map Overlay (Alt+E)\nShows radar coverage, Burn-Through wedges, enemy ESM exposure rings, and active jammer beams.")
                 };
                 _button.Click += OnButtonClick;
 
@@ -209,7 +210,7 @@ namespace DynamicEwMod.UI
 
             label = new TextBlock
             {
-                Text = "EW",
+                Text = EwText.Translate("EW"),
                 FontSize = 11f,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -257,6 +258,7 @@ namespace DynamicEwMod.UI
 
             if (!force &&
                 _visualInitialized &&
+                _lastVisualLanguage == SPEAR.Core.UiLocale.Current &&
                 emiWarn == _lastVisualEmiWarn &&
                 on == _lastVisualOn &&
                 string.Equals(emiSummary, _lastVisualEmiSummary, StringComparison.Ordinal))
@@ -266,28 +268,29 @@ namespace DynamicEwMod.UI
 
             _visualInitialized = true;
             _lastVisualEmiWarn = emiWarn;
+            _lastVisualLanguage = SPEAR.Core.UiLocale.Current;
             _lastVisualOn = on;
             _lastVisualEmiSummary = emiSummary;
 
             if (emiWarn)
             {
                 _button.Width = 56f;
-                _label.Text = "EW !";
+                _label.Text = EwText.Translate("EW !");
                 _button.Background = BrushEmiWarnBg;
                 _button.BorderBrush = BrushEmiWarnBorder;
                 _label.Foreground = BrushEmiWarnText;
-                _button.ToolTip = "TIGHT FORMATION EMI WARNING!\n" +
-                    emiSummary +
-                    "\nClick to jump to the affected ship's Electronic Warfare tab.";
+                _button.ToolTip = EwText.Translate("TIGHT FORMATION EMI WARNING!\n") +
+                    EwText.FormatEmiSummary(emiSummary) +
+                    EwText.Translate("\nClick to jump to the affected ship's Electronic Warfare tab.");
                 return;
             }
 
             _button.Width = 48f;
-            _label.Text = "EW";
+            _label.Text = EwText.Translate("EW");
             _button.Background = on ? BrushOnBg : BrushOffBg;
             _button.BorderBrush = on ? BrushOnBorder : BrushOffBorder;
             _label.Foreground = on ? BrushOnText : BrushOffText;
-            _button.ToolTip = "EW Map Overlay (Alt+E)\nShows radar coverage, Burn-Through wedges, enemy ESM exposure rings, and active jammer beams.";
+            _button.ToolTip = EwText.Translate("EW Map Overlay (Alt+E)\nShows radar coverage, Burn-Through wedges, enemy ESM exposure rings, and active jammer beams.");
         }
     }
 }

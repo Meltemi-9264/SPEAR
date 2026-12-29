@@ -2,6 +2,7 @@
 using System;
 using DynamicEwMod.Data;
 using DynamicEwMod.State;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -24,12 +25,12 @@ namespace DynamicEwMod.UI
         {
             bool effectiveTrackless = hasTrackless || pitbulls > 0 || maws > 0;
             string extra = "";
-            if (pitbulls > 0) extra += $" · {pitbulls} PITBULL";
-            if (maws > 0) extra += $" · {maws} MAWS";
+            if (pitbulls > 0) extra += string.Format(Translate(" · {0} PITBULL"), pitbulls);
+            if (maws > 0) extra += string.Format(Translate(" · {0} MAWS"), maws);
             // Suppress misleading "Native warning" once EwWarningManager owns live trackless rows or a launch is tracked.
-            string warning = launches == 0 && !effectiveTrackless && hasNativeWarning ? " · Native warning" : "";
-            string label = tier == ReceiverTier.EarlyDigital ? "Early digital" : tier.ToString();
-            return $"{label} · Look-through {reception:0%} · {liveCount} live · {locks} LOCK · {launches} LAUNCH{extra}{warning}";
+            string warning = launches == 0 && !effectiveTrackless && hasNativeWarning ? Translate(" · Native warning") : "";
+            string label = tier == ReceiverTier.EarlyDigital ? Translate("Early digital") : Translate(tier.ToString());
+            return string.Format(Translate("{0} · Look-through {1:0%} · {2} live · {3} LOCK · {4} LAUNCH{5}{6}"), label, reception, liveCount, locks, launches, extra, warning);
         }
 
         internal static int StrengthBars(string strengthLabel)

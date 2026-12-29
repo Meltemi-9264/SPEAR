@@ -6,6 +6,7 @@ using DynamicEwMod.State;
 using SeaPower;
 using SPEAR.Core;
 using UnityEngine;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -95,13 +96,13 @@ namespace DynamicEwMod.UI
         private float _horizonLabelTexX;
         private float _horizonLabelTexY;
 
-        private string _badgeText = "No Unit Selected";
-        private string _cell1Lbl = "Status";
-        private string _cell1Val = "Standby";
-        private string _cell2Lbl = "Coverage";
-        private string _cell2Val = "None";
-        private string _cell3Lbl = "3D Geometry";
-        private string _cell3Val = "Nominal";
+        private string _badgeText = Translate("No Unit Selected");
+        private string _cell1Lbl = Translate("Status");
+        private string _cell1Val = Translate("Standby");
+        private string _cell2Lbl = Translate("Coverage");
+        private string _cell2Val = Translate("None");
+        private string _cell3Lbl = Translate("3D Geometry");
+        private string _cell3Val = Translate("Nominal");
         private Color32 _cell1Col = ColTextLight;
         private Color32 _cell2Col = ColCyan;
         private Color32 _cell3Col = ColGreen;
@@ -196,14 +197,14 @@ namespace DynamicEwMod.UI
                 _axisMaxNm = _autoRangeScale ? 40f : Mathf.Clamp(_manualRangeNm, 25f, 300f);
                 _isPlayerUnit = true;
                 _isAircraftMode = false;
-                _badgeText = "No Unit Selected";
-                _cell1Lbl = "Status";
-                _cell1Val = "Select a friendly ship or EW aircraft";
+                _badgeText = Translate("No Unit Selected");
+                _cell1Lbl = Translate("Status");
+                _cell1Val = Translate("Select a friendly ship or EW aircraft");
                 _cell1Col = ColTextMuted;
-                _cell2Lbl = "Coverage";
+                _cell2Lbl = Translate("Coverage");
                 _cell2Val = "—";
                 _cell2Col = ColTextMuted;
-                _cell3Lbl = "3D Geometry";
+                _cell3Lbl = Translate("3D Geometry");
                 _cell3Val = "—";
                 _cell3Col = ColTextMuted;
                 _tex.SetPixels32(_pixels);
@@ -261,7 +262,7 @@ namespace DynamicEwMod.UI
 
                 if (st.SecondaryJammer != null && !st.SecondaryJammer.IsDestroyed)
                 {
-                    AddBeamTargetPoint(st.SecondaryJammer, ownPos, ownGeo, "Pod", 1, ref maxTargetNm, ref maxAlt);
+                    AddBeamTargetPoint(st.SecondaryJammer, ownPos, ownGeo, Translate("Pod"), 1, ref maxTargetNm, ref maxAlt);
                 }
                 else if (st.ActiveVirtualBeamCount >= 2 && st.VirtualBeam2Target != null && !st.VirtualBeam2Target.IsDestroyed)
                 {
@@ -345,11 +346,11 @@ namespace DynamicEwMod.UI
             }
 
             FillCircle(ax, ay, 5, ColCyan);
-            AddLabel(ax - 10f, ay + 12f, ay, $"{unit.DisplayNameShort} ({ownAltFt / 1000f:0.#}k ft)", ColTextLight, alignRight: true, isOwnUnit: true);
+            AddLabel(ax - 10f, ay + 12f, ay, string.Format(Translate("{0} ({1:0.#}k ft)"), unit.DisplayNameShort, ownAltFt / 1000f), ColTextLight, alignRight: true, isOwnUnit: true);
 
             // Badge & 3-cell summary
-            string archLabel = isNgj ? "MultiBeam AESA" : (st != null ? st.PrimaryArchitecture.ToString() : "Standby");
-            _badgeText = $"{unit.DisplayNameShort} · {archLabel} ({ownAltFt:0} ft)";
+            string archLabel = isNgj ? Translate("MultiBeam AESA") : (st != null ? Translate(st.PrimaryArchitecture.ToString()) : Translate("Standby"));
+            _badgeText = string.Format(Translate("{0} · {1} ({2:0} ft)"), unit.DisplayNameShort, archLabel, ownAltFt);
 
             if (_pointCount > 0)
             {
@@ -357,25 +358,25 @@ namespace DynamicEwMod.UI
                 float depDeg = Mathf.Atan2(Mathf.Max(0f, altNm - p0.AltFeet / 6076.12f), Mathf.Max(0.2f, p0.RangeNm)) * RadToDeg;
                 float elev3D = AirborneAnd3DEwMath.ComputeJammer3DElevationFactor(p0.RangeNm, -(altNm - p0.AltFeet / 6076.12f), 0f, true, st != null ? st.PrimaryArchitecture : EcmArchitecture.Spot);
                 float rollDb = elev3D < 0.99f ? 10f * Mathf.Log10(Mathf.Max(0.01f, elev3D)) : 0f;
-                _cell1Lbl = $"Primary Look-Down ({p0.BearingDeg:000}°)";
+                _cell1Lbl = string.Format(Translate("Primary Look-Down ({0:000}°)"), p0.BearingDeg);
                 _cell1Val = rollDb < -0.2f
-                    ? $"-{depDeg:0}° ({rollDb:0.0} dB Belly Roll-Off)"
-                    : $"-{depDeg:0}° (Optimal 100% ERP)";
+                    ? string.Format(Translate("-{0:0}° ({1:0.0} dB Belly Roll-Off)"), depDeg, rollDb)
+                    : string.Format(Translate("-{0:0}° (Optimal 100% ERP)"), depDeg);
                 _cell1Col = rollDb < -6f ? ColRed : (rollDb < -0.2f ? ColAmber : ColGreen);
             }
             else
             {
-                _cell1Lbl = "Primary Jamming";
-                _cell1Val = "Standby (Issue Jam Order)";
+                _cell1Lbl = Translate("Primary Jamming");
+                _cell1Val = Translate("Standby (Issue Jam Order)");
                 _cell1Col = ColTextMuted;
             }
 
-            _cell2Lbl = "Escort Screen Bubble";
-            _cell2Val = coverNm > 0.1f ? $"{coverNm:0.0} nm Sphere (Self + Escorts)" : "Inactive (Standby)";
+            _cell2Lbl = Translate("Escort Screen Bubble");
+            _cell2Val = coverNm > 0.1f ? string.Format(Translate("{0:0.0} nm Sphere (Self + Escorts)"), coverNm) : Translate("Inactive (Standby)");
             _cell2Col = coverNm > 0.1f ? ColCyan : ColTextMuted;
 
-            _cell3Lbl = $"Belly Cone of Silence (-{coneCutoffDeg:0}°)";
-            _cell3Val = deadZoneNm > 0.1f ? $"{deadZoneNm:0.0} nm Ground Radius (0% EMI)" : "Low Altitude (<1k ft)";
+            _cell3Lbl = string.Format(Translate("Belly Cone of Silence (-{0:0}°)"), coneCutoffDeg);
+            _cell3Val = deadZoneNm > 0.1f ? string.Format(Translate("{0:0.0} nm Ground Radius (0% EMI)"), deadZoneNm) : Translate("Low Altitude (<1k ft)");
             _cell3Col = ColGreen;
         }
 
@@ -558,16 +559,16 @@ namespace DynamicEwMod.UI
                 }
                 FillCircle(clippedLeft ? PlotLeft + 3 : jx, jy, 4, ColRed);
                 int trueJamBrg = (int)Math.Round(EwUnitStateManager.UnityYawToDisplayTrueBearing(js.BearingDeg, unit.Position.Value)) % 360;
-                string lbl = $"#{i + 1}: {js.SourceName} ({trueJamBrg:000}° · {js.RangeNm:0} nm)";
+                string lbl = string.Format(Translate("#{0}: {1} ({2:000}° · {3:0} nm)"), i + 1, js.SourceName, trueJamBrg, js.RangeNm);
                 if (clippedLeft) lbl = "<- " + lbl;
                 AddLabel(clippedLeft ? PlotLeft + 4f : jx, jy + 14f, jy, lbl, ColRed, alignRight: false);
             }
 
             FillCircle(fx, fy, 5, ColCyan);
-            AddLabel(fx - 10f, fy + 14f, fy, unit.DisplayNameShort ?? "Unit", ColTextLight, alignRight: true, isOwnUnit: true);
+            AddLabel(fx - 10f, fy + 14f, fy, unit.DisplayNameShort ?? Translate("Unit"), ColTextLight, alignRight: true, isOwnUnit: true);
 
-            string radName = primary?.DisplayName.Value ?? "Radar";
-            string geomStr = prof.Is3DPencilBeam ? $"3D Pencil {prof.VerticalBeamWidthDeg:0.#}°" : $"2D Fan {prof.VerticalBeamWidthDeg:0}°";
+            string radName = primary?.DisplayName.Value ?? Translate("Radar");
+            string geomStr = prof.Is3DPencilBeam ? string.Format(Translate("3D Pencil {0:0.#}°"), prof.VerticalBeamWidthDeg) : string.Format(Translate("2D Fan {0:0}°"), prof.VerticalBeamWidthDeg);
             _badgeText = $"{unit.DisplayNameShort} · {radName} ({geomStr})";
 
             if (jCount > 0 && baseRangeNm > 1f)
@@ -576,33 +577,33 @@ namespace DynamicEwMod.UI
                 float mNm = Math.Max(2f, baseRangeNm * (1f - midLoss / 100f));
                 float sNm = Math.Max(2f, baseRangeNm * (1f - seaLoss / 100f));
 
-                _cell1Lbl = "High Air (30k ft)";
-                _cell1Val = $"{hNm:0} nm (-{highLoss:0}% Jammed)";
+                _cell1Lbl = Translate("High Air (30k ft)");
+                _cell1Val = string.Format(Translate("{0:0} nm (-{1:0}% Jammed)"), hNm, highLoss);
                 _cell1Col = highLoss >= 45f ? ColRed : (highLoss >= 15f ? ColAmber : ColGreen);
 
-                _cell2Lbl = "Mid Air (10k ft)";
-                _cell2Val = $"{mNm:0} nm (-{midLoss:0}%)";
+                _cell2Lbl = Translate("Mid Air (10k ft)");
+                _cell2Val = string.Format(Translate("{0:0} nm (-{1:0}%)"), mNm, midLoss);
                 _cell2Col = midLoss >= 45f ? ColRed : (midLoss >= 15f ? ColAmber : ColGreen);
 
-                _cell3Lbl = "Sea Level Look-Under";
+                _cell3Lbl = Translate("Sea Level Look-Under");
                 _cell3Val = seaLoss < 15f
-                    ? $"{sNm:0} nm (-{seaLoss:0}% · Clear)"
-                    : $"{sNm:0} nm (-{seaLoss:0}% · {(prof.Is3DPencilBeam ? "Degraded" : "2D Blinded")})";
+                    ? string.Format(Translate("{0:0} nm (-{1:0}% · Clear)"), sNm, seaLoss)
+                    : string.Format(Translate("{0:0} nm (-{1:0}% · {2})"), sNm, seaLoss, prof.Is3DPencilBeam ? Translate("Degraded") : Translate("2D Blinded"));
                 _cell3Col = seaLoss < 15f ? ColGreen : (seaLoss < 45f ? ColAmber : ColRed);
             }
             else
             {
-                _cell1Lbl = "Spectrum Status";
-                _cell1Val = primary != null ? "No Jamming/Interference" : "Radars OFF / EMCON";
+                _cell1Lbl = Translate("Spectrum Status");
+                _cell1Val = primary != null ? Translate("No Jamming/Interference") : Translate("Radars OFF / EMCON");
                 _cell1Col = primary != null ? ColGreen : ColAmber;
 
-                _cell2Lbl = "Beam Geometry";
+                _cell2Lbl = Translate("Beam Geometry");
                 _cell2Val = geomStr;
                 _cell2Col = ColCyan;
 
-                _cell3Lbl = "Radar Max / Sea Horizon";
+                _cell3Lbl = Translate("Radar Max / Sea Horizon");
                 _cell3Val = baseRangeNm > 1f
-                    ? $"{baseRangeNm:0} nm · Sea Hzn {ComputeSeaHorizonNm(ownRadarAltM):0.0} nm"
+                    ? string.Format(Translate("{0:0} nm · Sea Hzn {1:0.0} nm"), baseRangeNm, ComputeSeaHorizonNm(ownRadarAltM))
                     : "—";
                 _cell3Col = ColGreen;
             }
@@ -623,7 +624,7 @@ namespace DynamicEwMod.UI
             else if (ecm._geoPositionTargeted)
             {
                 tgtPos = ecm._associatedTargetPosition.ToUnity();
-                tgtName = "Corridor";
+                tgtName = Translate("Corridor");
             }
             else
             {
@@ -664,7 +665,7 @@ namespace DynamicEwMod.UI
                 AltFeet = altFt,
                 BearingDeg = displayBrg,
                 StyleKind = styleKind,
-                Text = $"{prefix}: {name} ({displayBrg:000}° · {rangeNm:0} nm)"
+                Text = string.Format(Translate("{0}: {1} ({2:000}° · {3:0} nm)"), prefix, name, displayBrg, rangeNm)
             };
         }
 

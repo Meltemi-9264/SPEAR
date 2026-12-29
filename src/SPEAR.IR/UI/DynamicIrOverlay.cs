@@ -7,6 +7,8 @@ using SeaPower;
 using SPEAR.Game;
 using UnityEngine;
 
+using DiagText = SPEAR.Core.DiagText;
+
 namespace DynamicIrMod.UI
 {
     /// <summary>
@@ -228,7 +230,7 @@ namespace DynamicIrMod.UI
             }
 
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 380f, 280f);
-            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, $"SP_DynamicIR v{DynamicIrPlugin.PluginVersion} [Ctrl+Shift+F11]");
+            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, string.Format(DiagText.Get("SP_DynamicIR v{0} [Ctrl+Shift+F11]"), DynamicIrPlugin.PluginVersion));
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 380f, 280f);
             SpearOverlayUi.ApplyBringToFront(WindowId, ref _bringToFrontFrames);
             SpearOverlayUi.RegisterWindow(WindowId, _windowRect);
@@ -252,25 +254,25 @@ namespace DynamicIrMod.UI
                 GUILayout.BeginHorizontal();
                 string statusBanner = ExtendedGuidanceDetector.IsLoaded
                     ? (Patches.EgIrSeekerBridge.IsActive
-                        ? "<color=#7CFF7C>ExtendedGuidance: DETECTED</color> <color=#B8C2CC>(Synergy + Seeker Sync ON, Flare yielded)</color>"
-                        : "<color=#FFD166>ExtendedGuidance: DETECTED</color> <color=#B8C2CC>(Synergy ON, Flare hook yielded)</color>")
-                    : "<color=#88D8FF>ExtendedGuidance: Not Loaded</color> <color=#B8C2CC>(Vanilla Synergy + Flare hook ON)</color>";
+                        ? DiagText.Get("<color=#7CFF7C>ExtendedGuidance: DETECTED</color> <color=#B8C2CC>(Synergy + Seeker Sync ON, Flare yielded)</color>")
+                        : DiagText.Get("<color=#FFD166>ExtendedGuidance: DETECTED</color> <color=#B8C2CC>(Synergy ON, Flare hook yielded)</color>"))
+                    : DiagText.Get("<color=#88D8FF>ExtendedGuidance: Not Loaded</color> <color=#B8C2CC>(Vanilla Synergy + Flare hook ON)</color>");
                 GUILayout.Label(statusBanner, _richLabel);
                 GUILayout.EndHorizontal();
 
                 if (DynamicIrPlugin.PatchErrors.Count > 0)
                 {
-                    GUILayout.Label($"<color=#FF6B6B>Patch Errors ({DynamicIrPlugin.PatchErrors.Count}): {DynamicIrPlugin.PatchErrors[0]}</color>", _richLabel);
+                    GUILayout.Label(string.Format(DiagText.Get("<color=#FF6B6B>Patch Errors ({0}): {1}</color>"), DynamicIrPlugin.PatchErrors.Count, DynamicIrPlugin.PatchErrors[0]), _richLabel);
                 }
 
                 GUILayout.Space(4f);
-                DynamicIrConfig.EnableDynamicIR = StyledToggle(DynamicIrConfig.EnableDynamicIR, "Master Enable Dynamic IR");
+                DynamicIrConfig.EnableDynamicIR = StyledToggle(DynamicIrConfig.EnableDynamicIR, DiagText.Get("Master Enable Dynamic IR"));
                 GUILayout.BeginHorizontal();
-                DynamicIrConfig.EnableIrstOverhaul = StyledToggle(DynamicIrConfig.EnableIrstOverhaul, "IRST/FLIR Overhaul");
-                DynamicIrConfig.EnableVesselsAndHelos = StyledToggle(DynamicIrConfig.EnableVesselsAndHelos, "Ships/Fires & Helos");
-                DynamicIrConfig.EnableEnvironmentalEffects = StyledToggle(DynamicIrConfig.EnableEnvironmentalEffects, "Env Clutter & Sun");
+                DynamicIrConfig.EnableIrstOverhaul = StyledToggle(DynamicIrConfig.EnableIrstOverhaul, DiagText.Get("IRST/FLIR Overhaul"));
+                DynamicIrConfig.EnableVesselsAndHelos = StyledToggle(DynamicIrConfig.EnableVesselsAndHelos, DiagText.Get("Ships/Fires & Helos"));
+                DynamicIrConfig.EnableEnvironmentalEffects = StyledToggle(DynamicIrConfig.EnableEnvironmentalEffects, DiagText.Get("Env Clutter & Sun"));
                 GUILayout.EndHorizontal();
-                GUILayout.Label("<color=#9EC5FF>IR/IIR missile seekers, flares, DIRCM & sun spoofing: see Ctrl+Shift+F7 (SPEAR Seeker)</color>", _richLabel);
+                GUILayout.Label(DiagText.Get("<color=#9EC5FF>IR/IIR missile seekers, flares, DIRCM & sun spoofing: see Ctrl+Shift+F7 (SPEAR Seeker)</color>"), _richLabel);
 
                 ObjectBase selected = Singleton<RenderPosition>.Instance != null
                     ? Singleton<RenderPosition>.Instance.getSelectedObject()
@@ -280,27 +282,27 @@ namespace DynamicIrMod.UI
                     : (Camera.main != null ? Camera.main.transform.position : Vector3.zero);
 
                 string clouds = Singleton<SeaPower.Environment>.Instance != null
-                    ? (Singleton<SeaPower.Environment>.Instance.CloudsCoverage ?? "clear")
-                    : "clear";
+                    ? (Singleton<SeaPower.Environment>.Instance.CloudsCoverage ?? DiagText.Get("clear"))
+                    : DiagText.Get("clear");
                 string envStatus;
                 DynamicSky sky = Singleton<DynamicSky>.Instance;
                 if (TargetThermalEngine.TryGetSunAngles(envSamplePos, out float sunAz, out float sunEl, out float sunInt, out float sunVis))
                 {
                     string visTag = sunVis > 0.50f
-                        ? "<color=#FFD166>[Clear]</color>"
-                        : (sunVis > 0.10f ? "<color=#FFB347>[Hazy]</color>" : "<color=#A8B2C1>[Cloud-Blocked]</color>");
-                    envStatus = $"<color=#FFD166>Env: Day</color> (Sun <color=#FFE066>{sunInt * 100f:F0}%</color>, Az {sunAz:F0}° El {sunEl:F0}° {visTag}) | Clouds: <color=#CFE2FF>{clouds}</color>";
+                        ? DiagText.Get("<color=#FFD166>[Clear]</color>")
+                        : (sunVis > 0.10f ? DiagText.Get("<color=#FFB347>[Hazy]</color>") : DiagText.Get("<color=#A8B2C1>[Cloud-Blocked]</color>"));
+                    envStatus = string.Format(DiagText.Get("<color=#FFD166>Env: Day</color> (Sun <color=#FFE066>{0:F0}%</color>, Az {1:F0}° El {2:F0}° {3}) | Clouds: <color=#CFE2FF>{4}</color>"), sunInt * 100f, sunAz, sunEl, visTag, clouds);
                 }
                 else if (TargetThermalEngine.IsSkyReady(sky))
                 {
                     float envSun = Mathf.Clamp01(sky.getSunlightIntensity());
                     envStatus = sky.IsDayTime()
-                        ? $"<color=#FFD166>Env: Day</color> (Sun {envSun * 100f:F0}%) | Clouds: <color=#CFE2FF>{clouds}</color>"
-                        : $"<color=#9EC5FF>Env: Night (+IR Contrast</color>, Sun {envSun * 100f:F0}%) | Clouds: <color=#CFE2FF>{clouds}</color>";
+                        ? string.Format(DiagText.Get("<color=#FFD166>Env: Day</color> (Sun {0:F0}%) | Clouds: <color=#CFE2FF>{1}</color>"), envSun * 100f, clouds)
+                        : string.Format(DiagText.Get("<color=#9EC5FF>Env: Night (+IR Contrast</color>, Sun {0:F0}%) | Clouds: <color=#CFE2FF>{1}</color>"), envSun * 100f, clouds);
                 }
                 else
                 {
-                    envStatus = $"<color=#A8B2C1>Env: Loading sky...</color> | Clouds: <color=#CFE2FF>{clouds}</color>";
+                    envStatus = string.Format(DiagText.Get("<color=#A8B2C1>Env: Loading sky...</color> | Clouds: <color=#CFE2FF>{0}</color>"), clouds);
                 }
                 GUILayout.Label(envStatus, _richLabel);
 
@@ -308,7 +310,7 @@ namespace DynamicIrMod.UI
 
                 if (selected == null)
                 {
-                    GUILayout.Label("Selected Unit: <None> — Click any aircraft, missile, ship, or helicopter.");
+                    GUILayout.Label(DiagText.Get("Selected Unit: <None> — Click any aircraft, missile, ship, or helicopter."));
                 }
                 else
                 {
@@ -337,15 +339,15 @@ namespace DynamicIrMod.UI
             float speedMps = TargetThermalEngine.ResolveSpeedMps(selected);
             float mach = speedMps / Mathf.Max(280f, Atmosphere.SpeedOfSound(Mathf.Min(altM, 32000f)));
 
-            GUILayout.Label($"<color=#66E0FF>=== Selected: {unitName} ({selected._type}) ===</color>", _headerLabel);
-            GUILayout.Label($"<color=#D0DAE5>INI: {iniName} | Alt: {altFt:F0} ft | Speed: {selected._velocityInKnots:F0} kn (M{mach:F2}) | IRSignature: {irSig:G4}</color>", _richLabel);
+            GUILayout.Label(string.Format(DiagText.Get("<color=#66E0FF>=== Selected: {0} ({1}) ===</color>"), unitName, selected._type), _headerLabel);
+            GUILayout.Label(string.Format(DiagText.Get("<color=#D0DAE5>INI: {0} | Alt: {1:F0} ft | Speed: {2:F0} kn (M{3:F2}) | IRSignature: {4:G4}</color>"), iniName, altFt, selected._velocityInKnots, mach, irSig), _richLabel);
 
             if (selected is Aircraft || selected is Helicopter)
             {
                 string dircmSuite = DircmEquipmentCatalog.GetSuiteName(selected.getObjectIniName());
                 GUILayout.Label(dircmSuite != null
-                    ? $"EO/IR DIRCM (equipment): <color=#7CFF7C>{dircmSuite}</color>"
-                    : "EO/IR DIRCM (equipment): <color=#A8B2C1>No catalog entry</color>", _richLabel);
+                    ? string.Format(DiagText.Get("EO/IR DIRCM (equipment): <color=#7CFF7C>{0}</color>"), dircmSuite)
+                    : DiagText.Get("EO/IR DIRCM (equipment): <color=#A8B2C1>No catalog entry</color>"), _richLabel);
             }
 
             if (ThermalProfileCatalog.IsCoveredTarget(selected))
@@ -361,32 +363,32 @@ namespace DynamicIrMod.UI
                     bool targetAb = TargetThermalEngine.IsAircraftAfterburner(ac, in profile);
                     string abStatus = targetAb
                         ? (acState.AbPlume >= 0.92f
-                            ? "<color=#FF6B4A><b>FULL</b></color>"
-                            : $"<color=#FF8C42>Spooling {acState.AbPlume * 100f:F0}%</color>")
+                            ? DiagText.Get("<color=#FF6B4A><b>FULL</b></color>")
+                            : string.Format(DiagText.Get("<color=#FF8C42>Spooling {0:F0}%</color>"), acState.AbPlume * 100f))
                         : (acState.NozzleHeat > 0.05f
-                            ? $"<color=#FFB347>Cooling {acState.NozzleHeat * 100f:F0}%</color>"
-                            : "<color=#A8B2C1>OFF</color>");
-                    propulsionLine = $"EngineOn={ac.engineOn} | Thrust={effPct:F0}% | AB={abStatus}";
+                            ? string.Format(DiagText.Get("<color=#FFB347>Cooling {0:F0}%</color>"), acState.NozzleHeat * 100f)
+                            : DiagText.Get("<color=#A8B2C1>OFF</color>"));
+                    propulsionLine = string.Format(DiagText.Get("EngineOn={0} | Thrust={1:F0}% | AB={2}"), ac.engineOn, effPct, abStatus);
                 }
                 else if (selected is Missile ms)
                 {
                     string burnText = ms.IsMotorBurning
-                        ? "<color=#FF6B4A><b>True</b></color>"
-                        : "<color=#A8B2C1>False</color>";
-                    propulsionLine = $"MotorBurning={burnText} | Stage={ms._flightStage}";
+                        ? DiagText.Get("<color=#FF6B4A><b>True</b></color>")
+                        : DiagText.Get("<color=#A8B2C1>False</color>");
+                    propulsionLine = string.Format(DiagText.Get("MotorBurning={0} | Stage={1}"), burnText, ms._flightStage);
                 }
                 else if (selected is Helicopter helo)
                 {
-                    propulsionLine = $"InFlight={helo._isInFlight} | Speed={helo._velocityInKnots:F0} kn";
+                    propulsionLine = string.Format(DiagText.Get("InFlight={0} | Speed={1:F0} kn"), helo._isInFlight, helo._velocityInKnots);
                 }
                 else
                 {
                     int tele = selected is Vessel vs ? vs._telegraph : 2;
                     shipFireUnits = TargetThermalEngine.ComputeShipFireUnits(selected, out int minorF, out int modF, out int sevF);
                     string fireText = shipFireUnits >= 0.25f
-                        ? $"<color=#FF5C5C><b>{minorF}m/{modF}M/{sevF}S (+{shipFireUnits:F2})</b></color>"
-                        : $"<color=#A8B2C1>{minorF}m/{modF}M/{sevF}S (+{shipFireUnits:F2})</color>";
-                    propulsionLine = $"Plant={profile.PlantClass} | Telegraph={tele} | Fires={fireText}";
+                        ? string.Format(DiagText.Get("<color=#FF5C5C><b>{0}m/{1}M/{2}S (+{3:F2})</b></color>"), minorF, modF, sevF, shipFireUnits)
+                        : string.Format(DiagText.Get("<color=#A8B2C1>{0}m/{1}M/{2}S (+{3:F2})</color>"), minorF, modF, sevF, shipFireUnits);
+                    propulsionLine = string.Format(DiagText.Get("Plant={0} | Telegraph={1} | Fires={2}"), profile.PlantClass, tele, fireText);
                 }
 
                 string tierColor = profile.StealthTier switch
@@ -395,21 +397,21 @@ namespace DynamicIrMod.UI
                     IrStealthTier.ReducedIr45Gen => "#9EC5FF",
                     _ => "#E2E8F0"
                 };
-                GUILayout.Label($"Tier: <color={tierColor}><b>{profile.StealthTier}</b></color> | {propulsionLine}", _richLabel);
+                GUILayout.Label(string.Format(DiagText.Get("Tier: <color={0}><b>{1}</b></color> | {2}"), tierColor, profile.StealthTier, propulsionLine), _richLabel);
 
                 _sb.Clear();
                 bool isShip = selected is Vessel || selected is Submarine;
                 _sb.AppendLine(isShip
-                    ? "<color=#88D8FF><b>Aspect  | MWIR  | LWIR  | Seeker | Modern IRST | OLS-27</b></color>"
-                    : "<color=#88D8FF><b>Aspect  | MWIR  | LWIR  | Seeker | Modern IRST | OLS-27   | AIM-9M</b></color>");
-                AppendAspectRow(_sb, isShip ? "Bow 0°  " : "Nose 0° ", selected, in profile, in acState, shipFireUnits, mach, altM, 1.0f, isShip);
-                AppendAspectRow(_sb, "Beam 90°", selected, in profile, in acState, shipFireUnits, mach, altM, 0.0f, isShip);
-                AppendAspectRow(_sb, isShip ? "Stern180" : "Tail 180", selected, in profile, in acState, shipFireUnits, mach, altM, -1.0f, isShip);
+                    ? DiagText.Get("<color=#88D8FF><b>Aspect  | MWIR  | LWIR  | Seeker | Modern IRST | OLS-27</b></color>")
+                    : DiagText.Get("<color=#88D8FF><b>Aspect  | MWIR  | LWIR  | Seeker | Modern IRST | OLS-27   | AIM-9M</b></color>"));
+                AppendAspectRow(_sb, isShip ? DiagText.Get("Bow 0°  ") : DiagText.Get("Nose 0° "), selected, in profile, in acState, shipFireUnits, mach, altM, 1.0f, isShip);
+                AppendAspectRow(_sb, DiagText.Get("Beam 90°"), selected, in profile, in acState, shipFireUnits, mach, altM, 0.0f, isShip);
+                AppendAspectRow(_sb, isShip ? DiagText.Get("Stern180") : DiagText.Get("Tail 180"), selected, in profile, in acState, shipFireUnits, mach, altM, -1.0f, isShip);
                 GUILayout.Label(_sb.ToString().TrimEnd(), _tableBox);
             }
             else
             {
-                GUILayout.Label("<color=#A8B2C1>Platform using Vanilla 1.0x (submerged or vessel/helo thermal disabled)</color>", _richLabel);
+                GUILayout.Label(DiagText.Get("<color=#A8B2C1>Platform using Vanilla 1.0x (submerged or vessel/helo thermal disabled)</color>"), _richLabel);
             }
 
             if (selected._obp != null && selected._obp._visualSensors != null)
@@ -423,14 +425,14 @@ namespace DynamicIrMod.UI
                         continue;
 
                     if (irCount == 0)
-                        GUILayout.Label("<color=#66E0FF>--- Mounted IRST / FLIR Sensors ---</color>", _headerLabel);
+                        GUILayout.Label(DiagText.Get("<color=#66E0FF>--- Mounted IRST / FLIR Sensors ---</color>"), _headerLabel);
                     irCount++;
 
                     IrSensorProfile sp = ThermalProfileCatalog.GetOrCreateSensorProfile(s);
                     float capNM = sp.LiftedMaxRangeUnity * ThermalPhysicsMath.UnityToNM;
                     int contacts = s._detectedObjects != null ? s._detectedObjects.Count : 0;
                     string trackTag = contacts > 0 ? $"<color=#7CFF7C><b>{contacts}</b></color>" : "0";
-                    GUILayout.Label($"• <color=#FFFFFF>{s._systemName}</color> <color=#88D8FF>[{sp.BandClass}]</color> Sens={sp.SensitivityFactor:F2} Cap={capNM:F0}nmi Tracks={trackTag}", _richLabel);
+                    GUILayout.Label(string.Format(DiagText.Get("• <color=#FFFFFF>{0}</color> <color=#88D8FF>[{1}]</color> Sens={2:F2} Cap={3:F0}nmi Tracks={4}"), s._systemName, sp.BandClass, sp.SensitivityFactor, capNM, trackTag), _richLabel);
                 }
             }
         }
@@ -483,23 +485,23 @@ namespace DynamicIrMod.UI
             float olsNM = ThermalPhysicsMath.ComputeIrstRangeNM(in _refOls27, in b, altM, altM);
             if (isShip)
             {
-                sb.AppendFormat("{0} | {1,5:F2} | {2,5:F2} | {3,5:F2}x | {4,6:F1} nmi  | {5,5:F1} nmi\n",
+                sb.AppendFormat(DiagText.Get("{0} | {1,5:F2} | {2,5:F2} | {3,5:F2}x | {4,6:F1} nmi  | {5,5:F1} nmi\n"),
                     label, b.MwirIntensity, b.LwirIntensity, b.SeekerScaling, modNM, olsNM);
             }
             else
             {
                 float aim9mNM = ThermalPhysicsMath.ComputeIrSeekerRangeNM(in _refAim9m, in b, 5.0f, 10.0f, altM, altM, 5000f);
-                sb.AppendFormat("{0} | {1,5:F2} | {2,5:F2} | {3,5:F2}x | {4,6:F1} nmi  | {5,5:F1} nmi | {6,4:F2} nm\n",
+                sb.AppendFormat(DiagText.Get("{0} | {1,5:F2} | {2,5:F2} | {3,5:F2}x | {4,6:F1} nmi  | {5,5:F1} nmi | {6,4:F2} nm\n"),
                     label, b.MwirIntensity, b.LwirIntensity, b.SeekerScaling, modNM, olsNM, aim9mNM);
             }
         }
 
         private void DrawTelemetrySection()
         {
-            GUILayout.Label($"<color=#66E0FF>=== Recent IRST Evaluations ({_telemetryCount}) ===</color>", _headerLabel);
+            GUILayout.Label(string.Format(DiagText.Get("<color=#66E0FF>=== Recent IRST Evaluations ({0}) ===</color>"), _telemetryCount), _headerLabel);
             if (_telemetryCount == 0)
             {
-                GUILayout.Label("<color=#A8B2C1>No active IRST target evaluations captured yet.</color>", _richLabel);
+                GUILayout.Label(DiagText.Get("<color=#A8B2C1>No active IRST target evaluations captured yet.</color>"), _richLabel);
                 return;
             }
 
@@ -511,11 +513,11 @@ namespace DynamicIrMod.UI
                 ref readonly TelemetryEntry e = ref _telemetry[idx];
                 string rangeColor = e.DistanceNM <= e.MaxRangeNM ? "#7CFF7C" : "#B8C2CC";
                 string hotTag = e.IsFire
-                    ? " <color=#FF4D4D><b>FIRE</b></color>"
-                    : (e.HotBurn ? " <color=#FF6B4A><b>HOT</b></color>" : "");
-                string envTag = (e.IsLookDown ? " <color=#7EC8E3>LD</color>" : "")
-                              + (e.IsSunGlare ? " <color=#FFD93D><b>SUN</b></color>" : "");
-                _sb.AppendFormat("{0} -> {1}: <color={2}>{3:F1}/{4:F1}nmi</color> | Asp {5:F0}° M{6:F2}{7}{8} | x{9:F2}\n",
+                    ? DiagText.Get(" <color=#FF4D4D><b>FIRE</b></color>")
+                    : (e.HotBurn ? DiagText.Get(" <color=#FF6B4A><b>HOT</b></color>") : "");
+                string envTag = (e.IsLookDown ? DiagText.Get(" <color=#7EC8E3>LD</color>") : "")
+                              + (e.IsSunGlare ? DiagText.Get(" <color=#FFD93D><b>SUN</b></color>") : "");
+                _sb.AppendFormat(DiagText.Get("{0} -> {1}: <color={2}>{3:F1}/{4:F1}nmi</color> | Asp {5:F0}° M{6:F2}{7}{8} | x{9:F2}\n"),
                     e.SensorName, e.TargetName, rangeColor, e.DistanceNM, e.MaxRangeNM, e.AspectDeg, e.Mach, hotTag, envTag, e.SeekerScale);
             }
             GUILayout.Label(_sb.ToString().TrimEnd(), _tableBox);

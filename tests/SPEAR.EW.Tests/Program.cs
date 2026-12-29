@@ -85,6 +85,7 @@ namespace EwCalibrationTest
 
         private static int Main()
         {
+            CheckLocalization();
             Console.WriteLine("=== SPEAR.EW Offline Calibration & Zero-GC Suite ===");
 
             EwTableDatabase.Initialize(Console.WriteLine, typeof(Program).Assembly);

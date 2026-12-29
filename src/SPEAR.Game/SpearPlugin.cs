@@ -32,7 +32,7 @@ namespace SPEAR.Game
     public sealed partial class SpearPlugin : BaseUnityPlugin
     {
         internal const string Id = "com.spear.seapower";
-        internal const string Version = "0.46.3.0";
+        internal const string Version = "0.47.0.0";
 
         private static SpearPlugin? _instance;
         private SensorCatalog? _catalog;
@@ -55,6 +55,7 @@ namespace SPEAR.Game
                 return;
 
             _instance = this;
+            UiLocale.SelectLanguage(InitialLanguage());
             _rcsEnabled = BindPillar("RCS");
             _irEnabled = BindPillar("IR");
             _cecEnabled = BindPillar("CEC");
@@ -238,6 +239,7 @@ namespace SPEAR.Game
             if (_instance != this)
                 return;
 
+            if (_resources != null) _resources.LanguageChanged -= OnLanguageChanged;
             if (_harmony != null && _seekerLoadMethod != null)
                 _harmony.Unpatch(_seekerLoadMethod, HarmonyPatchType.Postfix, Id);
 

@@ -117,14 +117,14 @@ namespace SPEAR.Core
         public static string ClassifyAircraftRcsTier(float cleanNoseSqm, bool isStealthAirframe)
         {
             if (isStealthAirframe || cleanNoseSqm <= 0.02f)
-                return cleanNoseSqm <= 0.005f ? "Very Low-Observable" : "Low-Observable";
+                return cleanNoseSqm <= 0.005f ? SpearText.Get("Very Low-Observable") : SpearText.Get("Low-Observable");
             if (cleanNoseSqm <= 0.5f)
-                return "Reduced RCS";
+                return SpearText.Get("Reduced RCS");
             if (cleanNoseSqm <= 3.0f)
-                return "Standard Fighter";
+                return SpearText.Get("Standard Fighter");
             if (cleanNoseSqm <= 12.0f)
-                return "Medium Airframe";
-            return "Large Airframe";
+                return SpearText.Get("Medium Airframe");
+            return SpearText.Get("Large Airframe");
         }
 
         public static string FormatAircraftRcsValue(
@@ -144,89 +144,89 @@ namespace SPEAR.Core
                 string loadoutSuffix = !string.IsNullOrEmpty(activeLoadoutName) &&
                     !string.Equals(activeLoadoutName, "None", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(activeLoadoutName, "Default", StringComparison.OrdinalIgnoreCase)
-                    ? " (clean/internal)"
-                    : " (clean)";
-                return $"{tier} · Nose ~{FormatRcsSqm(cleanNoseSqm)} / Beam ~{FormatRcsSqm(cleanBeamSqm)}{loadoutSuffix}";
+                    ? SpearText.Get(" (clean/internal)")
+                    : SpearText.Get(" (clean)");
+                return string.Format(SpearText.Get("{0} · Nose ~{1} / Beam ~{2}{3}"), tier, FormatRcsSqm(cleanNoseSqm), FormatRcsSqm(cleanBeamSqm), loadoutSuffix);
             }
 
             float loadedNose = cleanNoseSqm + Math.Max(0f, loadedStoreNoseDeltaSqm);
             float loadedBeam = cleanBeamSqm + Math.Max(0f, loadedStoreBeamDeltaSqm);
             string loadedTier = ClassifyAircraftRcsTier(loadedNose, isStealthAirframe && loadedNose <= 0.05f);
-            return $"{loadedTier} · Nose ~{FormatRcsSqm(loadedNose)} / Beam ~{FormatRcsSqm(loadedBeam)} (clean {FormatRcsSqm(cleanNoseSqm)}, +{externalStoreCount} stores)";
+            return string.Format(SpearText.Get("{0} · Nose ~{1} / Beam ~{2} (clean {3}, +{4} stores)"), loadedTier, FormatRcsSqm(loadedNose), FormatRcsSqm(loadedBeam), FormatRcsSqm(cleanNoseSqm), externalStoreCount);
         }
 
         public static string FormatVesselRcsValue(string tierLabel, float bowSqm, float broadsideSqm)
         {
-            string tier = string.IsNullOrWhiteSpace(tierLabel) ? "Conventional" : tierLabel.Trim();
+            string tier = string.IsNullOrWhiteSpace(tierLabel) ? SpearText.Get("Conventional") : tierLabel.Trim();
             if (bowSqm > 0f && broadsideSqm > 0f)
-                return $"{tier} · Bow ~{FormatRcsSqm(bowSqm)} / Beam ~{FormatRcsSqm(broadsideSqm)}";
+                return string.Format(SpearText.Get("{0} · Bow ~{1} / Beam ~{2}"), tier, FormatRcsSqm(bowSqm), FormatRcsSqm(broadsideSqm));
             if (broadsideSqm > 0f)
-                return $"{tier} · Beam ~{FormatRcsSqm(broadsideSqm)}";
+                return string.Format(SpearText.Get("{0} · Beam ~{1}"), tier, FormatRcsSqm(broadsideSqm));
             return tier;
         }
 
         public static string FormatBand(RfBand band) => band switch
         {
-            RfBand.Vhf => "VHF-Band",
-            RfBand.Uhf => "UHF-Band",
-            RfBand.L => "L-Band",
-            RfBand.S => "S-Band",
-            RfBand.C => "C-Band",
-            RfBand.X => "X-Band",
-            RfBand.Ku => "Ku-Band",
-            RfBand.K => "K-Band",
-            RfBand.Ka => "Ka-Band",
+            RfBand.Vhf => SpearText.Get("VHF-Band"),
+            RfBand.Uhf => SpearText.Get("UHF-Band"),
+            RfBand.L => SpearText.Get("L-Band"),
+            RfBand.S => SpearText.Get("S-Band"),
+            RfBand.C => SpearText.Get("C-Band"),
+            RfBand.X => SpearText.Get("X-Band"),
+            RfBand.Ku => SpearText.Get("Ku-Band"),
+            RfBand.K => SpearText.Get("K-Band"),
+            RfBand.Ka => SpearText.Get("Ka-Band"),
             _ => string.Empty
         };
 
         public static string FormatAntennaKind(RadarAntennaKind kind) => kind switch
         {
-            RadarAntennaKind.Aesa => "AESA",
-            RadarAntennaKind.Pesa => "PESA",
-            RadarAntennaKind.Mechanical3D => "Mechanical 3D",
-            _ => "Mechanical 2D"
+            RadarAntennaKind.Aesa => SpearText.Get("AESA"),
+            RadarAntennaKind.Pesa => SpearText.Get("PESA"),
+            RadarAntennaKind.Mechanical3D => SpearText.Get("Mechanical 3D"),
+            _ => SpearText.Get("Mechanical 2D")
         };
 
         public static string FormatSignalClass(RadarSignalClass signal) => signal switch
         {
-            RadarSignalClass.ModernDigitalPd => "Modern Digital PD",
-            RadarSignalClass.EarlyPulseDoppler => "Early Pulse-Doppler",
-            RadarSignalClass.Mti => "MTI",
-            _ => "Non-Coherent Pulse"
+            RadarSignalClass.ModernDigitalPd => SpearText.Get("Modern Digital PD"),
+            RadarSignalClass.EarlyPulseDoppler => SpearText.Get("Early Pulse-Doppler"),
+            RadarSignalClass.Mti => SpearText.Get("MTI"),
+            _ => SpearText.Get("Non-Coherent Pulse")
         };
 
         public static string FormatRadarTopology(RadarArrayTopology topology, float faceCantDeg = 0f)
         {
             string name = topology switch
             {
-                RadarArrayTopology.SingleFixedFace => "Single Fixed Face",
-                RadarArrayTopology.RepositionableFace => "Repositionable Face",
-                RadarArrayTopology.FourFaceFixed => "4-Face Fixed",
-                RadarArrayTopology.SixFaceFixed => "6-Face Fixed",
-                RadarArrayTopology.ThreeFaceFixed => "3-Face Fixed",
-                RadarArrayTopology.SideLookingEndfire => "Side-Looking + End-Fire",
-                RadarArrayTopology.SideLookingDual => "Side-Looking Dual",
-                RadarArrayTopology.RotatingPhasedArray => "Rotating Phased Array",
-                _ => "Rotating Dish"
+                RadarArrayTopology.SingleFixedFace => SpearText.Get("Single Fixed Face"),
+                RadarArrayTopology.RepositionableFace => SpearText.Get("Repositionable Face"),
+                RadarArrayTopology.FourFaceFixed => SpearText.Get("4-Face Fixed"),
+                RadarArrayTopology.SixFaceFixed => SpearText.Get("6-Face Fixed"),
+                RadarArrayTopology.ThreeFaceFixed => SpearText.Get("3-Face Fixed"),
+                RadarArrayTopology.SideLookingEndfire => SpearText.Get("Side-Looking + End-Fire"),
+                RadarArrayTopology.SideLookingDual => SpearText.Get("Side-Looking Dual"),
+                RadarArrayTopology.RotatingPhasedArray => SpearText.Get("Rotating Phased Array"),
+                _ => SpearText.Get("Rotating Dish")
             };
             if (faceCantDeg > 0.5f && topology != RadarArrayTopology.None)
-                return $"{name} (cant {faceCantDeg:F0}°)";
+                return string.Format(SpearText.Get("{0} (cant {1:F0}°)"), name, faceCantDeg);
             return name;
         }
 
         public static string FormatRadarTraits(in RadarProfile profile, bool isTargeting)
         {
             var sb = new StringBuilder(64);
-            sb.Append((isTargeting || profile.Is3D) ? "3D Altitude" : "2D Only (No Altitude)");
+            sb.Append((isTargeting || profile.Is3D) ? SpearText.Get("3D Altitude") : SpearText.Get("2D Only (No Altitude)"));
             if (profile.SignalClass == RadarSignalClass.EarlyPulseDoppler ||
                 profile.SignalClass == RadarSignalClass.ModernDigitalPd)
-                sb.Append(" · Look-Down");
+                sb.Append(SpearText.Get(" · Look-Down"));
             if (profile.IsMaritimePeriscopeOptimized)
-                sb.Append(" · Periscope");
+                sb.Append(SpearText.Get(" · Periscope"));
             if (profile.IsAwacs)
-                sb.Append(" · AWACS");
+                sb.Append(SpearText.Get(" · AWACS"));
             if (profile.IsSlavedIlluminator)
-                sb.Append(" · Illuminator");
+                sb.Append(SpearText.Get(" · Illuminator"));
             return sb.ToString();
         }
 
@@ -234,59 +234,59 @@ namespace SPEAR.Core
         {
             bool isAwacsCone = profile.IsAwacs && !profile.IsMaritimePeriscopeOptimized;
             return isAwacsCone
-                ? $"±{profile.MaxElevationDeg:F0}° (zenith & nadir cone)"
-                : $"{profile.MaxElevationDeg:F0}° (blind > {profile.MaxElevationDeg:F0}°)";
+                ? string.Format(SpearText.Get("±{0:F0}° (zenith & nadir cone)"), profile.MaxElevationDeg)
+                : string.Format(SpearText.Get("{0:F0}° (blind > {1:F0}°)"), profile.MaxElevationDeg, profile.MaxElevationDeg);
         }
 
         public static string FormatPostPitbullDatalink(PostPitbullDatalinkKind kind) => kind switch
         {
-            PostPitbullDatalinkKind.TwoWayNetwork => "2-Way Networked (CEC / Midcourse)",
-            PostPitbullDatalinkKind.OneWayLauncher => "1-Way Launcher Uplink",
-            _ => "Autonomous (No Post-Pitbull DL)"
+            PostPitbullDatalinkKind.TwoWayNetwork => SpearText.Get("2-Way Networked (CEC / Midcourse)"),
+            PostPitbullDatalinkKind.OneWayLauncher => SpearText.Get("1-Way Launcher Uplink"),
+            _ => SpearText.Get("Autonomous (No Post-Pitbull DL)")
         };
 
         public static string FormatRfGeneration(RfSeekerGeneration gen) => gen switch
         {
-            RfSeekerGeneration.AesaDigital => "AESA Digital",
-            RfSeekerGeneration.ModernMonopulsePd => "Modern Monopulse PD",
-            RfSeekerGeneration.EarlyMonopulsePd => "Early Monopulse PD",
-            RfSeekerGeneration.ConicalScan => "Conical Scan",
-            _ => "RF Seeker"
+            RfSeekerGeneration.AesaDigital => SpearText.Get("AESA Digital"),
+            RfSeekerGeneration.ModernMonopulsePd => SpearText.Get("Modern Monopulse PD"),
+            RfSeekerGeneration.EarlyMonopulsePd => SpearText.Get("Early Monopulse PD"),
+            RfSeekerGeneration.ConicalScan => SpearText.Get("Conical Scan"),
+            _ => SpearText.Get("RF Seeker")
         };
 
         public static string FormatIrGeneration(IrSeekerGeneration gen) => gen switch
         {
-            IrSeekerGeneration.ImagingIirAsuwLand => "Imaging IIR (ASuW/Land)",
-            IrSeekerGeneration.ThermalContrastAsuw => "Thermal Contrast (ASuW)",
-            IrSeekerGeneration.DualBandIir => "Dual-Band IIR",
-            IrSeekerGeneration.AllAspectCooledMwir => "All-Aspect Cooled MWIR",
-            IrSeekerGeneration.RearAspectCooled => "Rear-Aspect Cooled IR",
-            _ => "Rear-Aspect Uncooled IR"
+            IrSeekerGeneration.ImagingIirAsuwLand => SpearText.Get("Imaging IIR (ASuW/Land)"),
+            IrSeekerGeneration.ThermalContrastAsuw => SpearText.Get("Thermal Contrast (ASuW)"),
+            IrSeekerGeneration.DualBandIir => SpearText.Get("Dual-Band IIR"),
+            IrSeekerGeneration.AllAspectCooledMwir => SpearText.Get("All-Aspect Cooled MWIR"),
+            IrSeekerGeneration.RearAspectCooled => SpearText.Get("Rear-Aspect Cooled IR"),
+            _ => SpearText.Get("Rear-Aspect Uncooled IR")
         };
 
         public static string FormatIrCcmTier(IrFlareCcmTier tier) => tier switch
         {
-            IrFlareCcmTier.ImagingFpa => "Imaging FPA (High Flare Reject)",
-            IrFlareCcmTier.TwoColorRosette => "Two-Color / Rosette CCM",
-            IrFlareCcmTier.BasicSlope => "Basic Slope Reject",
-            _ => "No Flare Rejection"
+            IrFlareCcmTier.ImagingFpa => SpearText.Get("Imaging FPA (High Flare Reject)"),
+            IrFlareCcmTier.TwoColorRosette => SpearText.Get("Two-Color / Rosette CCM"),
+            IrFlareCcmTier.BasicSlope => SpearText.Get("Basic Slope Reject"),
+            _ => SpearText.Get("No Flare Rejection")
         };
 
         public static string FormatChaffResistanceLabel(float chaffRejectionScale)
         {
-            if (chaffRejectionScale >= 2.5f) return "High (Doppler / AESA)";
-            if (chaffRejectionScale >= 1.5f) return "Moderate (PD Discrimination)";
-            if (chaffRejectionScale >= 0.9f) return "Standard (Range / Velocity Gate)";
-            return "Low (Pulse / Wide Gate)";
+            if (chaffRejectionScale >= 2.5f) return SpearText.Get("High (Doppler / AESA)");
+            if (chaffRejectionScale >= 1.5f) return SpearText.Get("Moderate (PD Discrimination)");
+            if (chaffRejectionScale >= 0.9f) return SpearText.Get("Standard (Range / Velocity Gate)");
+            return SpearText.Get("Low (Pulse / Wide Gate)");
         }
 
         public static string FormatCicRole(CicDatalinkRole role, int effectiveTier) => role switch
         {
-            CicDatalinkRole.Cooperative => $"Cooperative (CEC · Tier {effectiveTier})",
-            CicDatalinkRole.AutomatedC2 => $"Automated C2 (Tier {effectiveTier})",
-            CicDatalinkRole.TrackRelay => $"Track Relay (Tier {effectiveTier})",
-            CicDatalinkRole.ReceiveOnly => $"Receive-Only (Tier {effectiveTier})",
-            _ => "Local CIC Only"
+            CicDatalinkRole.Cooperative => string.Format(SpearText.Get("Cooperative (CEC · Tier {0})"), effectiveTier),
+            CicDatalinkRole.AutomatedC2 => string.Format(SpearText.Get("Automated C2 (Tier {0})"), effectiveTier),
+            CicDatalinkRole.TrackRelay => string.Format(SpearText.Get("Track Relay (Tier {0})"), effectiveTier),
+            CicDatalinkRole.ReceiveOnly => string.Format(SpearText.Get("Receive-Only (Tier {0})"), effectiveTier),
+            _ => SpearText.Get("Local CIC Only")
         };
 
         public static string FormatWeaponDescriptionWithSpearBlock(string? baseDescription, IReadOnlyList<UnitReferenceFact> lines)
@@ -298,6 +298,7 @@ namespace SPEAR.Core
             if (string.IsNullOrWhiteSpace(sectionHeader) || lines == null || lines.Count == 0)
                 return raw;
 
+            sectionHeader = SpearText.Get(sectionHeader);
             string escapedHeader = EscapeXml(sectionHeader);
             // Idempotency guard in case a caller ever passes an already-annotated string.
             if (raw.IndexOf(sectionHeader, StringComparison.Ordinal) >= 0 ||
@@ -314,7 +315,7 @@ namespace SPEAR.Core
             sb.Append(escapedHeader);
             for (int i = 0; i < lines.Count; i++)
             {
-                string label = lines[i].Label;
+                string label = SpearText.Get(lines[i].Label);
                 string value = lines[i].Value;
                 if (string.IsNullOrWhiteSpace(label) || string.IsNullOrWhiteSpace(value))
                     continue;

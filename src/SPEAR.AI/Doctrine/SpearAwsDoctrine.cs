@@ -29,9 +29,10 @@ namespace SPEAR.Ai.Doctrine
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        public string Label { get; }
-        public string Tooltip { get; }
-        public string OverrideLabel => "Override";
+        private readonly string _label, _tooltip;
+        public string Label => SpearText.Get(_label);
+        public string Tooltip => SpearText.Get(_tooltip);
+        public string OverrideLabel => SpearText.Get("Override");
 
         public IReadOnlyList<string> OptionLabels
         {
@@ -108,6 +109,37 @@ namespace SPEAR.Ai.Doctrine
             }
         }
 
+        // The coordinator list includes player-provided names after its first two choices.
+        private string DisplayOption(int index) => _preserveUnknownSelection && index >= 2
+            ? _optionLabels[index] : SpearText.Get(_optionLabels[index]);
+
+        public IReadOnlyList<string> DisplayOptions
+        {
+            get
+            {
+                if (UiLocale.IsEnglish || _optionLabels == null) return _optionLabels;
+                var labels = new string[_optionLabels.Count];
+                for (int i = 0; i < labels.Length; i++) labels[i] = DisplayOption(i);
+                return labels;
+            }
+        }
+
+        // Bind by index so translated labels never enter doctrine settings or save files.
+        public int DisplayIndex
+        {
+            get
+            {
+                if (_optionLabels == null) return -1;
+                for (int i = 0; i < _optionLabels.Count; i++)
+                    if (_optionLabels[i] == SelectedOption) return i;
+                return -1;
+            }
+            set
+            {
+                if (_optionLabels != null && value >= 0 && value < _optionLabels.Count) SelectedOption = _optionLabels[value];
+            }
+        }
+
         public string DisplayValue => ResolvedOption;
 
         public bool IsVisible => _getIsVisible == null || _getIsVisible();
@@ -129,8 +161,8 @@ namespace SPEAR.Ai.Doctrine
             bool preserveUnknownSelection = false,
             Action<string> onResolvedChanged = null)
         {
-            Label = label;
-            Tooltip = tooltip;
+            _label = label;
+            _tooltip = tooltip;
             _optionLabels = optionLabels;
             _defaultOption = defaultOption;
             _getIsVisible = getIsVisible;
@@ -252,6 +284,10 @@ namespace SPEAR.Ai.Doctrine
         private void OnPropertyChanged([CallerMemberName] string propertyName = null)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            if (propertyName == nameof(OptionLabels))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayOptions)));
+            if (propertyName == nameof(OptionLabels) || propertyName == nameof(SelectedOption))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayIndex)));
         }
     }
 

@@ -991,6 +991,8 @@ namespace DynamicEwMod.UI
 
             EwTheme.EnsureInitialized();
 
+            if (sw.Tag != null)
+                sw.Tag.Foreground = sw.Active || sw.Hovered ? EwTheme.TextLight : EwTheme.TextMuted;
             if (sw.Active)
             {
                 sw.Button.Background = EwTheme.KeyActiveBg;

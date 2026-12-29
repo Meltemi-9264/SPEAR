@@ -21,6 +21,20 @@ CheckOverlayWindowGuardAllocations();
 CheckEwDbCompat();
 CheckUnitReferenceFormatting();
 CheckSpearBrandMark();
+UiLocale.SelectLanguage("cn");
+try
+{
+    var rows = new[] { new UnitReferenceFact("Seeker", "A&B <X>") };
+    string block = UnitReferenceFormat.FormatSectionBlock("J-15", UnitReferenceFormat.HeaderIr, rows);
+    Expect(block.Contains("红外成像寻的") && block.Contains("导引头") && block.Contains("A&amp;B &lt;X&gt;"), "Localized card or escaping failed.");
+    Expect(UnitReferenceFormat.FormatSectionBlock(block, UnitReferenceFormat.HeaderIr, rows) == block, "Localized card appended twice.");
+    Expect(UnitReferenceFormat.FormatBand(RfBand.X) == "X波段", "Localized band failed.");
+}
+finally
+{
+    UiLocale.SelectLanguage("en");
+}
+CheckUnitReferenceFormatting();
 CheckRcsBandMath();
 CheckSubmodelTankRcsHelper();
 CheckCompositeKeyTable();

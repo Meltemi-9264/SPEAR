@@ -30,6 +30,7 @@ namespace SPEAR.Game.UnitReference
         private sealed class CacheState
         {
             public int Generation;
+            public UiLanguage Language;
             public string Loadout = string.Empty;
         }
 
@@ -56,9 +57,10 @@ namespace SPEAR.Game.UnitReference
             string loadout = entry.ActiveWeaponSystemLoadout ?? string.Empty;
             int gen = UnitReferencePlugin.Generation;
             CacheState state = ObjectStates.GetValue(entry, _ => new CacheState { Generation = -1, Loadout = string.Empty });
-            if (state.Generation != gen || !string.Equals(state.Loadout, loadout, StringComparison.Ordinal))
+            if (state.Language != UiLocale.Current || state.Generation != gen || !string.Equals(state.Loadout, loadout, StringComparison.Ordinal))
             {
                 state.Generation = gen;
+                state.Language = UiLocale.Current;
                 state.Loadout = loadout;
                 ObjectDetailFactsField?.SetValue(entry, null);
             }
@@ -82,9 +84,10 @@ namespace SPEAR.Game.UnitReference
 
             int gen = UnitReferencePlugin.Generation;
             CacheState state = SensorStates.GetValue(entry, _ => new CacheState { Generation = -1 });
-            if (state.Generation != gen)
+            if (state.Language != UiLocale.Current || state.Generation != gen)
             {
                 state.Generation = gen;
+                state.Language = UiLocale.Current;
                 SensorDetailFactsField?.SetValue(entry, null);
             }
         }
@@ -105,8 +108,8 @@ namespace SPEAR.Game.UnitReference
                 string value = facts[i].Value;
                 bool isSpear = baseline != null && !ContainsMatchingVanillaFact(baseline, label, value);
                 result.Add(isSpear
-                    ? new SpearMuseumDetailFact(label, value)
-                    : new MuseumDetailFact { Label = label, Value = value });
+                    ? new SpearMuseumDetailFact(SpearText.Get(label), value)
+                    : new MuseumDetailFact { Label = SpearText.Get(label), Value = value });
             }
             return result;
         }
@@ -198,74 +201,74 @@ namespace SPEAR.Game.UnitReference
 
         internal static string FormatCecTier(CecTier tier) => tier switch
         {
-            CecTier.Tier1 => "Tier 1 (Full CEC)",
-            CecTier.Tier2 => "Tier 2 (Midcourse / Cue)",
-            CecTier.Tier3 => "Tier 3 (Track Relay)",
-            _ => "None (Standalone)"
+            CecTier.Tier1 => SpearText.Get("Tier 1 (Full CEC)"),
+            CecTier.Tier2 => SpearText.Get("Tier 2 (Midcourse / Cue)"),
+            CecTier.Tier3 => SpearText.Get("Tier 3 (Track Relay)"),
+            _ => SpearText.Get("None (Standalone)")
         };
 
         internal static string FormatSarhFamily(SarhIllumFamily family) => family switch
         {
-            SarhIllumFamily.UsNatoXBandCw => "US/NATO X-Band CW",
-            SarhIllumFamily.RuFortTvm => "Russian Fort-TVM",
-            SarhIllumFamily.RuShtilCw => "Russian Shtil CW",
-            SarhIllumFamily.PlanHhq9 => "PLAN HHQ-9",
-            SarhIllumFamily.PlanHhq16 => "PLAN HHQ-16",
-            SarhIllumFamily.RuZaslonPesa => "Zaslon PESA",
+            SarhIllumFamily.UsNatoXBandCw => SpearText.Get("US/NATO X-Band CW"),
+            SarhIllumFamily.RuFortTvm => SpearText.Get("Russian Fort-TVM"),
+            SarhIllumFamily.RuShtilCw => SpearText.Get("Russian Shtil CW"),
+            SarhIllumFamily.PlanHhq9 => SpearText.Get("PLAN HHQ-9"),
+            SarhIllumFamily.PlanHhq16 => SpearText.Get("PLAN HHQ-16"),
+            SarhIllumFamily.RuZaslonPesa => SpearText.Get("Zaslon PESA"),
             _ => string.Empty
         };
 
         internal static string FormatEccmTier(RadarEccmTier tier) => tier switch
         {
-            RadarEccmTier.LPI => "LPI / Low-Intercept",
-            RadarEccmTier.AESA => "AESA (Very High ECCM)",
-            RadarEccmTier.PESA => "PESA (High ECCM)",
-            RadarEccmTier.Monopulse => "Monopulse (Moderate ECCM)",
-            _ => "Legacy Mechanical (Low ECCM)"
+            RadarEccmTier.LPI => SpearText.Get("LPI / Low-Intercept"),
+            RadarEccmTier.AESA => SpearText.Get("AESA (Very High ECCM)"),
+            RadarEccmTier.PESA => SpearText.Get("PESA (High ECCM)"),
+            RadarEccmTier.Monopulse => SpearText.Get("Monopulse (Moderate ECCM)"),
+            _ => SpearText.Get("Legacy Mechanical (Low ECCM)")
         };
 
         internal static string FormatSeekerEccmTier(SeekerEccmTier tier) => tier switch
         {
-            SeekerEccmTier.AESA_Imaging => "Very High (AESA / Imaging)",
-            SeekerEccmTier.ModernMonopulse => "High (Modern Monopulse)",
-            SeekerEccmTier.EarlyMonopulse => "Moderate (Early Monopulse)",
-            _ => "Low (Conical Scan)"
+            SeekerEccmTier.AESA_Imaging => SpearText.Get("Very High (AESA / Imaging)"),
+            SeekerEccmTier.ModernMonopulse => SpearText.Get("High (Modern Monopulse)"),
+            SeekerEccmTier.EarlyMonopulse => SpearText.Get("Moderate (Early Monopulse)"),
+            _ => SpearText.Get("Low (Conical Scan)")
         };
 
         internal static string FormatEcmArchitecture(EcmArchitecture arch) => arch switch
         {
-            EcmArchitecture.MultiBeamAESA => "Multi-Beam AESA",
-            EcmArchitecture.Deceptive => "Deceptive (DRFM/RGPO/VGPO)",
-            EcmArchitecture.Spot => "Spot Noise",
-            _ => "Barrage Noise"
+            EcmArchitecture.MultiBeamAESA => SpearText.Get("Multi-Beam AESA"),
+            EcmArchitecture.Deceptive => SpearText.Get("Deceptive (DRFM/RGPO/VGPO)"),
+            EcmArchitecture.Spot => SpearText.Get("Spot Noise"),
+            _ => SpearText.Get("Barrage Noise")
         };
 
         internal static string FormatReceiverTier(ReceiverTier tier) => tier switch
         {
-            ReceiverTier.Wideband => "Wideband Digital ELINT",
-            ReceiverTier.EarlyDigital => "Early Digital ESM",
-            _ => "Analog RWR / ESM"
+            ReceiverTier.Wideband => SpearText.Get("Wideband Digital ELINT"),
+            ReceiverTier.EarlyDigital => SpearText.Get("Early Digital ESM"),
+            _ => SpearText.Get("Analog RWR / ESM")
         };
 
         internal static string FormatIrStealthLabel(IrStealthTier tier) => tier switch
         {
-            IrStealthTier.FlyingWingDorsal => "Ultra-Low (Dorsal Shielded)",
-            IrStealthTier.Stealth5thGen => "Low (5th-Gen Suppressed)",
-            IrStealthTier.ReducedIr45Gen => "Reduced (4.5-Gen)",
-            IrStealthTier.TurbopropOrPiston => "Low Heat (Turboprop/Piston)",
-            IrStealthTier.HelicopterHirss => "Suppressed (HIRSS Exhaust)",
-            IrStealthTier.HelicopterStandard => "Standard Rotorcraft",
-            IrStealthTier.VesselStealthIr => "Reduced (IR-Suppressed Hull)",
-            IrStealthTier.VesselNuclear => "Low Exhaust (Nuclear/Electric)",
-            IrStealthTier.SubmarineSurfaced => "Surfaced Diesel/Sail",
-            _ => "Standard"
+            IrStealthTier.FlyingWingDorsal => SpearText.Get("Ultra-Low (Dorsal Shielded)"),
+            IrStealthTier.Stealth5thGen => SpearText.Get("Low (5th-Gen Suppressed)"),
+            IrStealthTier.ReducedIr45Gen => SpearText.Get("Reduced (4.5-Gen)"),
+            IrStealthTier.TurbopropOrPiston => SpearText.Get("Low Heat (Turboprop/Piston)"),
+            IrStealthTier.HelicopterHirss => SpearText.Get("Suppressed (HIRSS Exhaust)"),
+            IrStealthTier.HelicopterStandard => SpearText.Get("Standard Rotorcraft"),
+            IrStealthTier.VesselStealthIr => SpearText.Get("Reduced (IR-Suppressed Hull)"),
+            IrStealthTier.VesselNuclear => SpearText.Get("Low Exhaust (Nuclear/Electric)"),
+            IrStealthTier.SubmarineSurfaced => SpearText.Get("Surfaced Diesel/Sail"),
+            _ => SpearText.Get("Standard")
         };
 
         internal static string FormatIrBandClass(IrSensorBandClass band) => band switch
         {
-            IrSensorBandClass.ModernDualBand => "Modern Dual-Band (MWIR/LWIR)",
-            IrSensorBandClass.MidGenBalanced => "Mid-Gen Balanced (MWIR/LWIR)",
-            _ => "Early MWIR"
+            IrSensorBandClass.ModernDualBand => SpearText.Get("Modern Dual-Band (MWIR/LWIR)"),
+            IrSensorBandClass.MidGenBalanced => SpearText.Get("Mid-Gen Balanced (MWIR/LWIR)"),
+            _ => SpearText.Get("Early MWIR")
         };
 
         internal static bool IsOpticalWeapon(MuseumWeaponEntry w)
@@ -328,7 +331,7 @@ namespace SPEAR.Game.UnitReference
                 if (rp.IsSlavedIlluminator)
                 {
                     header = UnitReferenceFormat.HeaderRadarIlluminator;
-                    UnitReferenceFormat.UpsertFact(facts, "Mode", "Slaved Terminal CW Illuminator");
+                    UnitReferenceFormat.UpsertFact(facts, "Mode", SpearText.Get("Slaved Terminal CW Illuminator"));
                     string bandName = UnitReferenceFormat.FormatBand(rp.Band);
                     if (!string.IsNullOrEmpty(bandName))
                         UnitReferenceFormat.UpsertFact(facts, "Band", bandName);
@@ -348,14 +351,14 @@ namespace SPEAR.Game.UnitReference
 
                     if (isTargeting)
                     {
-                        UnitReferenceFormat.UpsertFact(facts, "Coast Memory", $"{rp.FcrCoastSeconds:F1} s");
+                        UnitReferenceFormat.UpsertFact(facts, "Coast Memory", string.Format(SpearText.Get("{0:F1} s"), rp.FcrCoastSeconds));
                     }
                     else
                     {
                         float period = rp.NominalSweepPeriodSec > 0.01f ? rp.NominalSweepPeriodSec : 4.0f;
                         bool twoSweep = rp.ConfirmMode == RadarConfirmMode.TwoSweep ||
                             (rp.ConfirmMode == RadarConfirmMode.Default && !isDir);
-                        UnitReferenceFormat.UpsertFact(facts, "Scan", $"{period:F1} s · {(twoSweep ? "2-sweep" : "1-sweep")} confirm");
+                        UnitReferenceFormat.UpsertFact(facts, "Scan", string.Format(SpearText.Get("{0:F1} s · {1}-sweep confirm"), period, twoSweep ? 2 : 1));
                     }
 
                     UnitReferenceFormat.UpsertFact(facts, "Elevation", UnitReferenceFormat.FormatRadarElevation(in rp));
@@ -385,8 +388,8 @@ namespace SPEAR.Game.UnitReference
                         string dl = FormatDatalinks(cr.Datalinks);
                         if (!string.IsNullOrEmpty(dl) || cr.IsAwacs || cr.IsMfr)
                         {
-                            string role = cr.IsAwacs ? "AWACS Sensor"
-                                : cr.IsMfr ? "Multi-Function Radar"
+                            string role = cr.IsAwacs ? SpearText.Get("AWACS Sensor")
+                                : cr.IsMfr ? SpearText.Get("Multi-Function Radar")
                                 : FormatCecTier(cr.CecTier);
                             UnitReferenceFormat.UpsertFact(facts, "CEC Role",
                                 string.IsNullOrEmpty(dl) ? role : $"{role} · {dl}");
@@ -410,17 +413,17 @@ namespace SPEAR.Game.UnitReference
             EcmEwProfile profile = EwTableDatabase.GetEcmProfile(id, isDefOnly);
 
             UnitReferenceFormat.UpsertFact(facts, "Role",
-                (meta != null && meta.IsOffensive) ? "Offensive / Escort / Standoff" : "Self-Screen / Defensive");
+                (meta != null && meta.IsOffensive) ? SpearText.Get("Offensive / Escort / Standoff") : SpearText.Get("Self-Screen / Defensive"));
             UnitReferenceFormat.UpsertFact(facts, "Architecture", FormatEcmArchitecture(profile.Architecture));
             UnitReferenceFormat.UpsertFact(facts, "Simultaneous Bands", profile.SimultaneousBands.ToString());
             if (meta != null && meta.IsOffensive)
             {
                 float cover = EcmEwProfile.ResolveEffectiveCoverRangeNm(meta.DefaultCoverRangeNm, in profile, true);
                 if (cover > 0f)
-                    UnitReferenceFormat.UpsertFact(facts, "Cover Radius", $"{cover:0.#} nm");
+                    UnitReferenceFormat.UpsertFact(facts, "Cover Radius", string.Format(SpearText.Get("{0:0.#} nm"), cover));
             }
             if (profile.IsC2AttackCapable)
-                UnitReferenceFormat.UpsertFact(facts, "Capabilities", "Radar EA · Comms/C2 Attack");
+                UnitReferenceFormat.UpsertFact(facts, "Capabilities", SpearText.Get("Radar EA · Comms/C2 Attack"));
         }
 
         internal static void BuildEsmCard(MuseumEsmEntry entry, List<UnitReferenceFact> facts)
@@ -431,7 +434,7 @@ namespace SPEAR.Game.UnitReference
             EwExternalProfileLoader.EnsureLoaded();
             ReceiverTier tier = EwTableDatabase.ReceiverProfile(entry.IniRef ?? string.Empty);
             UnitReferenceFormat.UpsertFact(facts, "Receiver Tier", FormatReceiverTier(tier));
-            UnitReferenceFormat.UpsertFact(facts, "Role", "Passive Intercept · Bearing DF / Triangulation");
+            UnitReferenceFormat.UpsertFact(facts, "Role", SpearText.Get("Passive Intercept · Bearing DF / Triangulation"));
         }
 
         internal static bool BuildVisualCard(MuseumVisualEntry entry, List<UnitReferenceFact> facts)
@@ -448,9 +451,9 @@ namespace SPEAR.Game.UnitReference
                 out IrSensorBandClass band, out _, out _, out _, out bool isMaws);
 
             UnitReferenceFormat.UpsertFact(facts, "Sensor Class",
-                isMaws ? "MAWS / Launch Warning IR" : FormatIrBandClass(band));
-            UnitReferenceFormat.UpsertFact(facts, "EW Immunity", "Passive · Immune to RF Jamming");
-            UnitReferenceFormat.UpsertFact(facts, "Weather", "Attenuated by clouds, rain & fog");
+                isMaws ? SpearText.Get("MAWS / Launch Warning IR") : FormatIrBandClass(band));
+            UnitReferenceFormat.UpsertFact(facts, "EW Immunity", SpearText.Get("Passive · Immune to RF Jamming"));
+            UnitReferenceFormat.UpsertFact(facts, "Weather", SpearText.Get("Attenuated by clouds, rain & fog"));
             return true;
         }
 
@@ -462,8 +465,8 @@ namespace SPEAR.Game.UnitReference
             bool realNight = SeekerStateManager.OpticalClassifier.ResolveLaserPodNightCapable(
                 entry.IniRef, entry.NightCapable);
             UnitReferenceFormat.UpsertFact(facts, "Pod Mode",
-                realNight ? "FLIR Night-Capable" : "Daylight TV / Laser Only");
-            UnitReferenceFormat.UpsertFact(facts, "Weather", "Blocked by overcast · Rain/smoke loss");
+                realNight ? SpearText.Get("FLIR Night-Capable") : SpearText.Get("Daylight TV / Laser Only"));
+            UnitReferenceFormat.UpsertFact(facts, "Weather", SpearText.Get("Blocked by overcast · Rain/smoke loss"));
             return realNight;
         }
 
@@ -473,8 +476,8 @@ namespace SPEAR.Game.UnitReference
                 return string.Empty;
 
             var parts = new List<string>(3);
-            if (mp.AllowLaunchOnRemote) parts.Add("Launch-on-Remote");
-            if (mp.AllowMidCourseHandoff) parts.Add("Midcourse Handoff");
+            if (mp.AllowLaunchOnRemote) parts.Add(SpearText.Get("Launch-on-Remote"));
+            if (mp.AllowMidCourseHandoff) parts.Add(SpearText.Get("Midcourse Handoff"));
             if (mp.RequiredSarhFamily != SarhIllumFamily.None)
                 parts.Add(FormatSarhFamily(mp.RequiredSarhFamily));
             return parts.Count > 0 ? string.Join(" · ", parts) : FormatCecTier(mp.CecTier);
@@ -613,8 +616,8 @@ namespace SPEAR.Game.UnitReference
                     float bow = broadside > 0f && (missingAreas || minRcs >= broadside * 0.45f)
                         ? Math.Min(minRcs, Math.Max(1e-4f, broadside * bowRatio))
                         : minRcs;
-                    string tierName = vTier == VesselStealthTier.Stealth ? "Low-Observable"
-                        : vTier == VesselStealthTier.ReducedLO ? "Reduced RCS" : "Conventional";
+                    string tierName = vTier == VesselStealthTier.Stealth ? SpearText.Get("Low-Observable")
+                        : vTier == VesselStealthTier.ReducedLO ? SpearText.Get("Reduced RCS") : SpearText.Get("Conventional");
                     UnitReferenceFormat.UpsertFact(facts, "RCS Class",
                         UnitReferenceFormat.FormatVesselRcsValue(tierName, bow, broadside));
                 }
@@ -631,7 +634,7 @@ namespace SPEAR.Game.UnitReference
                 string irLabel = UnitReferencePatchHelpers.FormatIrStealthLabel(irTier);
                 string dircm = DircmEquipmentCatalog.GetSuiteName(iniRef);
                 if (!string.IsNullOrEmpty(dircm))
-                    irLabel += " · DIRCM: " + dircm;
+                    irLabel += SpearText.Get(" · DIRCM: ") + dircm;
                 UnitReferenceFormat.UpsertFact(facts, "IR Signature", irLabel);
             }
 
@@ -647,7 +650,7 @@ namespace SPEAR.Game.UnitReference
                         ? UnitReferencePatchHelpers.FormatCecTier(cp.CecTier)
                         : $"{UnitReferencePatchHelpers.FormatCecTier(cp.CecTier)} · {dl}";
                     if (cp.IsGateway)
-                        text += " · Gateway";
+                        text += SpearText.Get(" · Gateway");
                     UnitReferenceFormat.UpsertFact(facts, "Datalink", text);
                 }
             }
@@ -659,14 +662,14 @@ namespace SPEAR.Game.UnitReference
                 if (EwTableDatabase.TryGetAirframeProfile(iniRef, out AirframeEwProfile af))
                 {
                     if (af.BusClass == AirframeEwBusClass.HeavyApuBus)
-                        ewParts.Add("Heavy EA Power Bus");
+                        ewParts.Add(SpearText.Get("Heavy EA Power Bus"));
                     else if (af.BusClass == AirframeEwBusClass.TacticalFighterBus)
-                        ewParts.Add("Tactical EA Bus");
+                        ewParts.Add(SpearText.Get("Tactical EA Bus"));
                     if ((af.Capabilities & EcmCapabilities.C2Attack) != 0)
-                        ewParts.Add("C2/Comms Attack");
+                        ewParts.Add(SpearText.Get("C2/Comms Attack"));
                 }
                 if (DynamicIrPlugin.IsActive && DircmEquipmentCatalog.GetSuiteName(iniRef) != null)
-                    ewParts.Add("MAWS/DIRCM Cue");
+                    ewParts.Add(SpearText.Get("MAWS/DIRCM Cue"));
                 else if (meta != null)
                 {
                     for (int i = 0; i < meta.SensorSystemNames.Count; i++)
@@ -677,7 +680,7 @@ namespace SPEAR.Game.UnitReference
                             s.IndexOf("EODAS", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             s.IndexOf("AAQ-37", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
-                            ewParts.Add("MAWS / Launch Warning");
+                            ewParts.Add(SpearText.Get("MAWS / Launch Warning"));
                             break;
                         }
                     }
@@ -845,7 +848,7 @@ namespace SPEAR.Game.UnitReference
             if (__instance.GuidanceType == AmmunitionParameters.GuidanceType.LaserHoming &&
                 OpticalSeekerClassifier.IsBeamRiderAmmoId(ap._ammunitionFileName))
             {
-                __result = "Laser Beam-Rider";
+                __result = SpearText.Get("Laser Beam-Rider");
             }
             else if (__instance.GuidanceType == AmmunitionParameters.GuidanceType.IRHoming)
             {
@@ -867,7 +870,7 @@ namespace SPEAR.Game.UnitReference
             if (__instance.GuidanceType == AmmunitionParameters.GuidanceType.IRHoming ||
                 UnitReferencePatchHelpers.IsOpticalWeapon(__instance))
             {
-                __result = "RF Jam Immune";
+                __result = SpearText.Get("RF Jam Immune");
                 return;
             }
 
@@ -916,7 +919,7 @@ namespace SPEAR.Game.UnitReference
                 return;
 
             if (__instance.Type == Ammunition.Type.Chaff)
-                __result = "Physical Bloom (RCS / Doppler)";
+                __result = SpearText.Get("Physical Bloom (RCS / Doppler)");
         }
     }
 
@@ -982,7 +985,7 @@ namespace SPEAR.Game.UnitReference
 
             if (weapon.Type == Ammunition.Type.Chaff && SeekerPlugin.IsActive)
             {
-                lines.Add(new UnitReferenceFact("Effect", "Physical Expanding Bloom (RCS / Doppler)"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Effect"), SpearText.Get("Physical Expanding Bloom (RCS / Doppler)")));
                 __result = UnitReferenceFormat.FormatSectionBlock(__result, UnitReferenceFormat.HeaderChaff, lines);
                 return;
             }
@@ -1019,69 +1022,69 @@ namespace SPEAR.Game.UnitReference
                     RfSeekerProfile rf = SeekerStateManager.ResolveProfile(ap);
                     string band = UnitReferenceFormat.FormatBand(rf.Band);
                     string gen = UnitReferenceFormat.FormatRfGeneration(rf.Generation);
-                    lines.Add(new UnitReferenceFact("Seeker", string.IsNullOrEmpty(band) ? gen : $"{gen} · {band}"));
-                    lines.Add(new UnitReferenceFact("Gimbal", $"±{rf.EffectiveGimbalHalfDeg:F0}°"));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Seeker"), string.IsNullOrEmpty(band) ? gen : $"{gen} · {band}"));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Gimbal"), $"±{rf.EffectiveGimbalHalfDeg:F0}°"));
                     if (rf.HasDoppler)
-                        lines.Add(new UnitReferenceFact("Doppler", "Look-Down / Velocity Notch"));
-                    lines.Add(new UnitReferenceFact("Post-Pitbull DL", UnitReferenceFormat.FormatPostPitbullDatalink(rf.PostPitbullDatalink)));
-                    lines.Add(new UnitReferenceFact("Chaff Reject", UnitReferenceFormat.FormatChaffResistanceLabel(rf.ChaffRejectionScale)));
+                        lines.Add(new UnitReferenceFact(SpearText.Get("Doppler"), SpearText.Get("Look-Down / Velocity Notch")));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Post-Pitbull DL"), UnitReferenceFormat.FormatPostPitbullDatalink(rf.PostPitbullDatalink)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Chaff Reject"), UnitReferenceFormat.FormatChaffResistanceLabel(rf.ChaffRejectionScale)));
                 }
                 if (EwPlugin.IsActive)
                 {
                     MissileEwProfile ew = EwTableDatabase.ResolveMissileProfile(ammoId, isAntiRadiation: false);
-                    lines.Add(new UnitReferenceFact("ECCM", UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("ECCM"), UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
                 }
                 if (mp != null)
                 {
                     string cecLine = UnitReferencePatchHelpers.FormatCecMissileLine(mp);
                     if (!string.IsNullOrEmpty(cecLine))
-                        lines.Add(new UnitReferenceFact("CEC / Link", cecLine));
+                        lines.Add(new UnitReferenceFact(SpearText.Get("CEC / Link"), cecLine));
                 }
             }
             else if (guidance == AmmunitionParameters.GuidanceType.SemiActiveRadarHoming)
             {
                 bool hasMidCourse = (ap?._midCourseCorrection != null && ap._midCourseCorrection.AllowsLauncherGuidance) ||
                     (mp != null && mp.AllowMidCourseHandoff);
-                lines.Add(new UnitReferenceFact("Guidance", hasMidCourse
-                    ? "Midcourse Datalink + Terminal Illum."
-                    : "Home-All-The-Way (Continuous Illum.)"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Guidance"), hasMidCourse
+                    ? SpearText.Get("Midcourse Datalink + Terminal Illum.")
+                    : SpearText.Get("Home-All-The-Way (Continuous Illum.)")));
                 if (SeekerPlugin.IsActive && ap != null)
                 {
                     RfSeekerProfile rf = SeekerStateManager.ResolveProfile(ap);
                     string band = UnitReferenceFormat.FormatBand(rf.Band);
                     string gen = UnitReferenceFormat.FormatRfGeneration(rf.Generation);
-                    lines.Add(new UnitReferenceFact("Seeker", string.IsNullOrEmpty(band) ? gen : $"{gen} · {band}"));
-                    lines.Add(new UnitReferenceFact("Gimbal", $"±{rf.EffectiveGimbalHalfDeg:F0}°"));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Seeker"), string.IsNullOrEmpty(band) ? gen : $"{gen} · {band}"));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Gimbal"), $"±{rf.EffectiveGimbalHalfDeg:F0}°"));
                     if (rf.HasDoppler)
-                        lines.Add(new UnitReferenceFact("Doppler", "Look-Down / Velocity Notch"));
-                    lines.Add(new UnitReferenceFact("Chaff Reject", UnitReferenceFormat.FormatChaffResistanceLabel(rf.ChaffRejectionScale)));
+                        lines.Add(new UnitReferenceFact(SpearText.Get("Doppler"), SpearText.Get("Look-Down / Velocity Notch")));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Chaff Reject"), UnitReferenceFormat.FormatChaffResistanceLabel(rf.ChaffRejectionScale)));
                 }
                 if (mp != null && mp.RequiredSarhFamily != SarhIllumFamily.None)
-                    lines.Add(new UnitReferenceFact("Illuminator", UnitReferencePatchHelpers.FormatSarhFamily(mp.RequiredSarhFamily)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Illuminator"), UnitReferencePatchHelpers.FormatSarhFamily(mp.RequiredSarhFamily)));
                 if (EwPlugin.IsActive)
                 {
                     MissileEwProfile ew = EwTableDatabase.ResolveMissileProfile(ammoId, isAntiRadiation: false);
-                    lines.Add(new UnitReferenceFact("ECCM", UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("ECCM"), UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
                 }
                 if (mp != null)
                 {
                     string cecLine = UnitReferencePatchHelpers.FormatCecMissileLine(mp);
                     if (!string.IsNullOrEmpty(cecLine))
-                        lines.Add(new UnitReferenceFact("CEC / Link", cecLine));
+                        lines.Add(new UnitReferenceFact(SpearText.Get("CEC / Link"), cecLine));
                 }
             }
             else if (isPureRadioCmd)
             {
-                lines.Add(new UnitReferenceFact("Guidance", "Launcher Radar Tracking + Radio Uplink"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Guidance"), SpearText.Get("Launcher Radar Tracking + Radio Uplink")));
                 if (EwPlugin.IsActive)
                 {
                     MissileEwProfile ew = EwTableDatabase.ResolveMissileProfile(ammoId, isAntiRadiation: false);
-                    lines.Add(new UnitReferenceFact("Link ECCM", UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Link ECCM"), UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
                 }
                 if (SeekerPlugin.IsActive && ap != null)
                 {
                     RfSeekerProfile rf = SeekerStateManager.ResolveProfile(ap);
-                    lines.Add(new UnitReferenceFact("Chaff Reject", UnitReferenceFormat.FormatChaffResistanceLabel(rf.ChaffRejectionScale)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Chaff Reject"), UnitReferenceFormat.FormatChaffResistanceLabel(rf.ChaffRejectionScale)));
                 }
             }
             else if (guidance == AmmunitionParameters.GuidanceType.AntiRadiationHoming)
@@ -1090,50 +1093,50 @@ namespace SPEAR.Game.UnitReference
                 {
                     RfSeekerProfile rf = SeekerStateManager.ResolveProfile(ap);
                     string band = UnitReferenceFormat.FormatBand(rf.Band);
-                    lines.Add(new UnitReferenceFact("Seeker", string.IsNullOrEmpty(band) ? "Passive RF Receiver" : $"Passive RF Receiver · {band}"));
-                    lines.Add(new UnitReferenceFact("Gimbal", $"±{rf.EffectiveGimbalHalfDeg:F0}°"));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Seeker"), string.IsNullOrEmpty(band) ? SpearText.Get("Passive RF Receiver") : string.Format(SpearText.Get("Passive RF Receiver · {0}"), band)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Gimbal"), $"±{rf.EffectiveGimbalHalfDeg:F0}°"));
                 }
                 if (EwPlugin.IsActive)
                 {
                     MissileEwProfile ew = EwTableDatabase.ResolveMissileProfile(ammoId, isAntiRadiation: true);
-                    lines.Add(new UnitReferenceFact("ECCM", UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("ECCM"), UnitReferencePatchHelpers.FormatSeekerEccmTier(ew.Tier)));
                 }
             }
             else if (guidance == AmmunitionParameters.GuidanceType.IRHoming && SeekerPlugin.IsActive && ap != null)
             {
                 SPEAR.Core.IrSeekerProfile ir = SeekerStateManager.ResolveIrProfile(ap);
-                lines.Add(new UnitReferenceFact("Seeker", UnitReferenceFormat.FormatIrGeneration(ir.Generation)));
-                lines.Add(new UnitReferenceFact("Flare CCM", UnitReferenceFormat.FormatIrCcmTier(ir.CcmTier)));
-                lines.Add(new UnitReferenceFact("Gimbal", $"±{ir.EffectiveGimbalHalfDeg:F0}°"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Seeker"), UnitReferenceFormat.FormatIrGeneration(ir.Generation)));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Flare CCM"), UnitReferenceFormat.FormatIrCcmTier(ir.CcmTier)));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Gimbal"), $"±{ir.EffectiveGimbalHalfDeg:F0}°"));
                 if (ir.HasPassiveRfMode)
-                    lines.Add(new UnitReferenceFact("Dual Mode", "Passive RF Cue + IR"));
-                lines.Add(new UnitReferenceFact("EW / Weather", "RF Jam Immune · Cloud/DIRCM sensitive"));
+                    lines.Add(new UnitReferenceFact(SpearText.Get("Dual Mode"), SpearText.Get("Passive RF Cue + IR")));
+                lines.Add(new UnitReferenceFact(SpearText.Get("EW / Weather"), SpearText.Get("RF Jam Immune · Cloud/DIRCM sensitive")));
             }
             else if (guidance == AmmunitionParameters.GuidanceType.TVHoming && SeekerPlugin.IsActive && ap != null)
             {
                 OpticalSeekerProfile tv = SeekerStateManager.ResolveTvProfile(ap);
-                lines.Add(new UnitReferenceFact("Seeker", OpticalSeekerProfile.ToShortBadge(in tv)));
-                lines.Add(new UnitReferenceFact("Gimbal", $"±{tv.EffectiveGimbalHalfDeg:F0}°"));
-                lines.Add(new UnitReferenceFact("Conditions", weapon.HasDayOnlySeeker
-                    ? "Daylight Only · Dusk/Glare/Cloud Sensitive"
-                    : "Night-Capable · Cloud/Glare Sensitive"));
-                lines.Add(new UnitReferenceFact("EW", "RF Jam Immune"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Seeker"), SpearText.Get(OpticalSeekerProfile.ToShortBadge(in tv))));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Gimbal"), $"±{tv.EffectiveGimbalHalfDeg:F0}°"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Conditions"), weapon.HasDayOnlySeeker
+                    ? SpearText.Get("Daylight Only · Dusk/Glare/Cloud Sensitive")
+                    : SpearText.Get("Night-Capable · Cloud/Glare Sensitive")));
+                lines.Add(new UnitReferenceFact(SpearText.Get("EW"), SpearText.Get("RF Jam Immune")));
             }
             else if (guidance == AmmunitionParameters.GuidanceType.LaserHoming && SeekerPlugin.IsActive && ap != null)
             {
                 OpticalSeekerProfile laser = SeekerStateManager.ResolveLaserProfile(ap);
-                lines.Add(new UnitReferenceFact("Seeker", isBeamRider
-                    ? "Beam-Rider (Rides Launcher Beam)"
-                    : OpticalSeekerProfile.ToShortBadge(in laser)));
-                lines.Add(new UnitReferenceFact("Weather", "Blocked by overcast · Rain/smoke loss"));
-                lines.Add(new UnitReferenceFact("EW", "RF Jam Immune"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Seeker"), isBeamRider
+                    ? SpearText.Get("Beam-Rider (Rides Launcher Beam)")
+                    : SpearText.Get(OpticalSeekerProfile.ToShortBadge(in laser))));
+                lines.Add(new UnitReferenceFact(SpearText.Get("Weather"), SpearText.Get("Blocked by overcast · Rain/smoke loss")));
+                lines.Add(new UnitReferenceFact(SpearText.Get("EW"), SpearText.Get("RF Jam Immune")));
             }
 
             if (DynamicRcsPlugin.IsActive && !string.IsNullOrEmpty(ammoId) &&
                 RcsTables.TryResolveMissileProfile(ammoId, out MissileProfileRule mr) &&
                 mr.PropulsionClass == MissilePropulsionClass.StealthTurbojetCruise)
             {
-                lines.Add(new UnitReferenceFact("RCS Signature", "Low-Observable Cruise Airframe"));
+                lines.Add(new UnitReferenceFact(SpearText.Get("RCS Signature"), SpearText.Get("Low-Observable Cruise Airframe")));
             }
 
             if (lines.Count > 0)
@@ -1171,9 +1174,9 @@ namespace SPEAR.Game.UnitReference
                 if (!string.IsNullOrEmpty(__instance.InfoText))
                     sb.AppendLine(__instance.InfoText);
                 sb.AppendLine("─────────────────────────");
-                sb.AppendLine("Class: " + (isMaws ? "MAWS / Launch Warning IR" : UnitReferencePatchHelpers.FormatIrBandClass(band)));
-                sb.AppendLine("EW: Passive · Immune to RF Jamming");
-                sb.Append("Weather: Attenuated by clouds, rain & fog");
+                sb.AppendLine(SpearText.Get("Class: ") + (isMaws ? SpearText.Get("MAWS / Launch Warning IR") : UnitReferencePatchHelpers.FormatIrBandClass(band)));
+                sb.AppendLine(SpearText.Get("EW: Passive · Immune to RF Jamming"));
+                sb.Append(SpearText.Get("Weather: Attenuated by clouds, rain & fog"));
                 UnitReferencePatchHelpers.SetSensorInfoText(__instance, sb.ToString());
             }
             else if (__instance.Kind == SensorInfoTabViewModel.TabKind.Esm &&
@@ -1186,8 +1189,8 @@ namespace SPEAR.Game.UnitReference
                 if (!string.IsNullOrEmpty(__instance.InfoText))
                     sb.AppendLine(__instance.InfoText);
                 sb.AppendLine("─────────────────────────");
-                sb.AppendLine("Receiver: " + UnitReferencePatchHelpers.FormatReceiverTier(tier));
-                sb.Append("Role: Passive ESM · Bearing DF / Triangulation");
+                sb.AppendLine(SpearText.Get("Receiver: ") + UnitReferencePatchHelpers.FormatReceiverTier(tier));
+                sb.Append(SpearText.Get("Role: Passive ESM · Bearing DF / Triangulation"));
                 UnitReferencePatchHelpers.SetSensorInfoText(__instance, sb.ToString());
             }
         }

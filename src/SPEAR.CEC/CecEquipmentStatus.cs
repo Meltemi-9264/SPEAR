@@ -1,3 +1,5 @@
+using DiagText = SPEAR.Core.DiagText;
+
 namespace SPEAR.CEC
 {
     // One observation per sensor slot. Do not deduplicate by profile or infer link health.
@@ -24,30 +26,30 @@ namespace SPEAR.CEC
 
         internal string Summary()
         {
-            if (Known == 0) return "Sensor state unknown";
-            string counts = $"{Known} sensor entries\n{On} on   |   {Off} off\n{Inoperable} inoperable   |   {Destroyed} destroyed";
-            return Unknown == 0 ? counts : counts + $"\n{Unknown} unknown";
+            if (Known == 0) return DiagText.Get("Sensor state unknown");
+            string counts = string.Format(DiagText.Get("{0} sensor entries\n{1} on   |   {2} off\n{3} inoperable   |   {4} destroyed"), Known, On, Off, Inoperable, Destroyed);
+            return Unknown == 0 ? counts : counts + string.Format(DiagText.Get("\n{0} unknown"), Unknown);
         }
 
         internal static string GameSummary(int? entries, int? tier)
         {
-            string count = entries?.ToString() ?? "Unknown";
-            string configured = !tier.HasValue ? "Unknown" : tier.Value < 0 ? "Fallback (no configured tier)" : tier.Value.ToString();
-            return $"<b>Game configuration</b>  |  Records: {count}  |  Game tier: {configured}";
+            string count = entries?.ToString() ?? DiagText.Get("Unknown");
+            string configured = !tier.HasValue ? DiagText.Get("Unknown") : tier.Value < 0 ? DiagText.Get("Fallback (no configured tier)") : tier.Value.ToString();
+            return string.Format(DiagText.Get("<b>Game configuration</b>  |  Records: {0}  |  Game tier: {1}"), count, configured);
         }
 
         internal static string ActivityLabel(int? count, int active)
         {
-            if (!count.HasValue) return "Unknown";
-            if (count.Value == 0) return "N/A";
-            return $"{active}/{count.Value} Active";
+            if (!count.HasValue) return DiagText.Get("Unknown");
+            if (count.Value == 0) return DiagText.Get("N/A");
+            return string.Format(DiagText.Get("{0}/{1} Active"), active, count.Value);
         }
 
         internal static string ReachLabel(float miles)
         {
-            if (float.IsPositiveInfinity(miles)) return "Unlimited (Fallback assumption)";
-            if (miles <= 0f) return "Unknown";
-            return $"{miles:F1} nmi (Fallback estimate)";
+            if (float.IsPositiveInfinity(miles)) return DiagText.Get("Unlimited (Fallback assumption)");
+            if (miles <= 0f) return DiagText.Get("Unknown");
+            return string.Format(DiagText.Get("{0:F1} nmi (Fallback estimate)"), miles);
         }
     }
 }
