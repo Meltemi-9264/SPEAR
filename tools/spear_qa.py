@@ -149,7 +149,7 @@ def check():
         files = {p.stem for p in QA.glob("*." + ext)}
         require(names == files, f"Unregistered or missing {ext} fixtures: {names ^ files}")
     host = (ROOT / "src/SPEAR.Game/SpearPlugin.cs").read_text(encoding="utf-8")
-    pillars = set(re.findall(r'BindPillar\("(\w+)"\)', host))
+    pillars = set(re.findall(r'BindPillar\("(\w+)"(?:\s*,[^)]+)?\)', host))
     profiles = matrix["profiles"]
     require(pillars and set(profiles["integrated"]["builtin"]) == pillars
             and set(profiles["baseline"]["standalone"]) == {"RCS", "IR", "CEC", "EW"}
