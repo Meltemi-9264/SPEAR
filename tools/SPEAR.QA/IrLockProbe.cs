@@ -25,6 +25,8 @@ namespace SPEAR.QA
             Type thermalEngineType = game.GetType("DynamicIrMod.Thermal.TargetThermalEngine", false);
             Type profileCatType = game.GetType("DynamicIrMod.Thermal.ThermalProfileCatalog", false);
             Type irPropPatchType = game.GetType("SPEAR.Seeker.Patches.IrSeekerPropagationPatch", false);
+            Type irUiPatchType = game.GetType("SPEAR.Seeker.Patches.IrLockRangeUiPatch", false);
+            Type irMathType = game.GetType("SPEAR.Core.IrSeekerPhysicsMath", false);
             Type seekerPluginType = game.GetType("SPEAR.Seeker.SeekerPlugin", false);
             Type uncagedType = game.GetType("SPEAR.Seeker.Patches.IrUncagedLaunchPatch", false);
 
@@ -32,8 +34,25 @@ namespace SPEAR.QA
             MethodInfo getUnitProf = profileCatType?.GetMethod("GetOrCreateUnitProfile", ProbeHelpers.AnyFlags);
             MethodInfo resolveThrust = FindStaticMethodByParamCount(thermalEngineType, "ResolveAircraftThrustPercent", 2);
             MethodInfo isAb = thermalEngineType?.GetMethod("IsAircraftAfterburner", ProbeHelpers.AnyFlags);
-            MethodInfo computeAirRange = irPropPatchType?.GetMethod("ComputeCalibratedAirSeekerRangeUnity", ProbeHelpers.AnyFlags);
+            MethodInfo computeAirRange = FindStaticMethodByParamCount(irPropPatchType, "ComputeCalibratedAirSeekerRangeUnity", 3);
+            MethodInfo computeAirRangeWithFlags = FindStaticMethodByParamCount(irPropPatchType, "ComputeCalibratedAirSeekerRangeUnity", 5);
+            MethodInfo formatIrLockSummary = irMathType?.GetMethod("FormatIrLockSummary", ProbeHelpers.AnyFlags);
             MethodInfo getWeaponSeekerLimit = typeof(ObjectBase).GetMethod("GetWeaponSeekerLimit", ProbeHelpers.AnyFlags);
+            Type attackingStateType = typeof(ObjectBase).Assembly.GetType("SeapowerUI.ViewModels.AttackingState", false);
+            MethodInfo updateDisplayedRange = attackingStateType?.GetMethod("UpdateDisplayedRange", ProbeHelpers.AnyFlags);
+            var uiPatchInfo = updateDisplayedRange != null ? HarmonyLib.Harmony.GetPatchInfo(updateDisplayedRange) : null;
+            bool irUiPatchInstalled = false;
+            if (uiPatchInfo != null && uiPatchInfo.Postfixes != null)
+            {
+                for (int i = 0; i < uiPatchInfo.Postfixes.Count; i++)
+                {
+                    if (uiPatchInfo.Postfixes[i].owner != null && uiPatchInfo.Postfixes[i].owner.Contains("spear.seapower.seeker"))
+                    {
+                        irUiPatchInstalled = true;
+                        break;
+                    }
+                }
+            }
             Type overlayType = game.GetType("DynamicIrMod.UI.DynamicIrOverlay", false);
             object refAim9mObj = overlayType != null ? ProbeHelpers.GetStaticMember(overlayType, "_refAim9m") : null;
             object overlayRefAim9m = refAim9mObj != null
@@ -154,6 +173,8 @@ namespace SPEAR.QA
                         float liveSpearLimitNm = -1f;
                         float liveSpearLockRangeNm = -1f;
                         float liveVanillaLimitNm = -1f;
+                        string uiPreviewText = "";
+                        bool uiPreviewInLock = false;
                         try
                         {
                             if (enableDynIrProp != null) enableDynIrProp.SetValue(null, true);
@@ -164,6 +185,14 @@ namespace SPEAR.QA
                                     new object[] { target, ammo, AmmunitionParameters.GuidanceType.IRHoming }) * UnityToNm;
                             }
                             liveSpearLockRangeNm = SensorUtils.IRSeekerLockRange(ap, target, shooterPos) * UnityToNm;
+                            if (computeAirRangeWithFlags != null && formatIrLockSummary != null)
+                            {
+                                object[] fArgs = { ap, shooterPos, target, null, 0f };
+                                float effU = (float)computeAirRangeWithFlags.Invoke(null, fArgs);
+                                object[] fmtArgs = { effU * UnityToNm, ap._seekerPassiveRange * UnityToNm, liveDistNm, fArgs[4], fArgs[3], false };
+                                uiPreviewText = formatIrLockSummary.Invoke(null, fmtArgs) as string ?? "";
+                                uiPreviewInLock = (bool)fmtArgs[5];
+                            }
 
                             if (enableDynIrProp != null) enableDynIrProp.SetValue(null, false);
                             liveVanillaLimitNm = SensorUtils.IRSeekerLockRange(ap, target, shooterPos) * UnityToNm;
@@ -251,6 +280,8 @@ namespace SPEAR.QA
                             liveSpearLimitNm,
                             liveSpearLockRangeNm,
                             liveVanillaLimitNm,
+                            uiPreviewText,
+                            uiPreviewInLock,
                             sweep
                         });
                     }
@@ -271,6 +302,9 @@ namespace SPEAR.QA
                 uncagedBypassCount = uncagedType != null ? ProbeHelpers.GetStaticInt(uncagedType, "BypassCount") : -1,
                 uncagedPassthroughCount = uncagedType != null ? ProbeHelpers.GetStaticInt(uncagedType, "PassthroughCount") : -1,
                 uncagedLastGate = uncagedType != null ? ProbeHelpers.GetStaticMember(uncagedType, "LastGateSummary")?.ToString() : "",
+                irUiPatchInstalled,
+                irUiHoverCount = irUiPatchType != null ? ProbeHelpers.GetStaticInt(irUiPatchType, "HoverUpdateCount") : -1,
+                irUiLastLine = irUiPatchType != null ? ProbeHelpers.GetStaticMember(irUiPatchType, "LastFormattedLine")?.ToString() : "",
                 overlayRefAim9m,
                 units = unitSummaries,
                 pairs
