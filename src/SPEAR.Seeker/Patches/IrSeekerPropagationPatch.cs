@@ -18,6 +18,8 @@ namespace SPEAR.Seeker.Patches
     /// 1) Pre-launch IR missile seeker limits (ObjectBase.GetWeaponSeekerLimit)
     /// 2) Untargeted LOBL IR missile preview range (ObjectBase.UnboundedSensorRange)
     /// 3) In-flight IR seeker range checks (IRSeeker.isInRange) using live seeker position
+    /// 4) Direct lock-range queries (SensorUtils.IRSeekerLockRange) called by AI, AirThreatEnvelope,
+    ///    and PreflareMonitor so all 6 vanilla callers share one calibrated source of truth.
     /// Strictly respects ExcludedNonThermal exclusions and yields when standalone DynamicIR is active.
     /// </summary>
     internal static class IrSeekerPropagationPatch
@@ -40,8 +42,30 @@ namespace SPEAR.Seeker.Patches
             Vector3 observerPos,
             ObjectBase targetObject)
         {
+            return ComputeCalibratedAirSeekerRangeUnity(ap, observerPos, targetObject, out _, out _);
+        }
+
+        internal static float ComputeCalibratedAirSeekerRangeUnity(
+            AmmunitionParameters ap,
+            Vector3 observerPos,
+            ObjectBase targetObject,
+            out IrLockReasonFlags reasonFlags,
+            out float aspectDeg)
+        {
+            reasonFlags = IrLockReasonFlags.None;
+            aspectDeg = 90f;
             if (ap == null || targetObject == null)
                 return 0f;
+
+            aspectDeg = Utils.GetShotAspect(observerPos, targetObject);
+            if (aspectDeg > 180f)
+                aspectDeg = 360f - aspectDeg;
+
+            if (ap._isRearAspectOnly && targetObject is Aircraft && ap._targetRearCone > 0f
+                && (180f - aspectDeg) >= ap._targetRearCone * 0.5f)
+            {
+                reasonFlags |= IrLockReasonFlags.OutsideRearCone;
+            }
 
             CoreIrSeekerProfile seeker = SeekerStateManager.ResolveIrProfile(ap);
             if (seeker.IsExcludedNonThermal)
@@ -54,10 +78,24 @@ namespace SPEAR.Seeker.Patches
                 && tgtMissile._ap != null
                 && tgtMissile._ap._guidanceType == AmmunitionParameters.GuidanceType.ActiveRadarHoming)
             {
+                reasonFlags |= IrLockReasonFlags.PassiveRfHome;
                 return ap._seekerPassiveRange;
             }
 
             ThermalBreakdown breakdown = TargetThermalEngine.EvaluateTarget(targetObject, observerPos);
+            if (breakdown.IsAfterburner)
+                reasonFlags |= IrLockReasonFlags.Afterburner;
+            else if (targetObject is Missile)
+                reasonFlags |= breakdown.IsMotorBurning ? IrLockReasonFlags.MotorBurning : IrLockReasonFlags.MotorCoast;
+            else if (targetObject is Helicopter)
+                reasonFlags |= IrLockReasonFlags.Helicopter;
+
+            if (breakdown.StealthTier == IrStealthTier.Stealth5thGen
+                || breakdown.StealthTier == IrStealthTier.FlyingWingDorsal)
+            {
+                reasonFlags |= IrLockReasonFlags.Stealth;
+            }
+
             float observerAltM = Mathf.Max(0f, observerPos.y * ThermalPhysicsMath.UnityToMeters);
             Vector3 targetPos = targetObject.getUnityPosition();
             float targetAltM = Mathf.Max(0f, targetPos.y * ThermalPhysicsMath.UnityToMeters);
@@ -86,9 +124,16 @@ namespace SPEAR.Seeker.Patches
                 observerAltM,
                 targetAltM,
                 slantDistM,
+                out bool isLookDown,
+                out bool isSunGlare,
+                out bool isHotCapped,
                 sunlight,
                 cosSunAngle,
                 sunObscured);
+
+            if (isLookDown) reasonFlags |= IrLockReasonFlags.LookDown;
+            if (isSunGlare) reasonFlags |= IrLockReasonFlags.SunGlare;
+            if (isHotCapped) reasonFlags |= IrLockReasonFlags.HotCap;
 
             float effectiveNM = rawNM;
             if (Singleton<SeaPower.Environment>.Instance != null)
@@ -101,13 +146,25 @@ namespace SPEAR.Seeker.Patches
                     out bool isSnowing,
                     out bool isFog);
 
+                CoreIrCloudRelation cloudRel = MapCloudRelation(cloudRelRaw);
+                if (cloudRel == CoreIrCloudRelation.OvercastInside || cloudRel == CoreIrCloudRelation.OvercastAcross)
+                    reasonFlags |= IrLockReasonFlags.Overcast;
+                else if (cloudRel == CoreIrCloudRelation.BrokenInside || cloudRel == CoreIrCloudRelation.BrokenAcross)
+                    reasonFlags |= IrLockReasonFlags.BrokenClouds;
+                else if (cloudRel == CoreIrCloudRelation.Scattered)
+                    reasonFlags |= IrLockReasonFlags.ScatteredClouds;
+
+                if (isRaining) reasonFlags |= IrLockReasonFlags.Rain;
+                if (isSnowing) reasonFlags |= IrLockReasonFlags.Snow;
+                if (isFog) reasonFlags |= IrLockReasonFlags.Fog;
+
                 bool isHotPlume = breakdown.IsAfterburner
                     || (targetObject is Missile && breakdown.IsMotorBurning);
 
                 effectiveNM = IrSeekerPhysicsMath.ApplyIrSeekerWeatherNM(
                     rawNM,
                     baseNM,
-                    MapCloudRelation(cloudRelRaw),
+                    cloudRel,
                     isRaining,
                     isSnowing,
                     isFog,
@@ -364,6 +421,60 @@ namespace SPEAR.Seeker.Patches
                 float scaling = SensorUtils.CalculateIRScalingFactor(targetObject, observerPos);
                 __result = dist < __instance._ap._seekerPassiveRange * scaling;
                 return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(SensorUtils), nameof(SensorUtils.IRSeekerLockRange))]
+        private static class SensorUtilsIrSeekerLockRangePatch
+        {
+            [HarmonyPriority(Priority.High)]
+            private static bool Prefix(
+                AmmunitionParameters ap,
+                ObjectBase target,
+                Vector3 fromPos,
+                ref float __result)
+            {
+                if (!SeekerPlugin.IsActive || SeekerPlugin.YieldIrHooks || !DynamicIrConfig.EnableDynamicIR)
+                    return true;
+
+                if (ap == null || target == null)
+                    return true;
+
+                bool isMissile = ap._type == Ammunition.Type.Missile;
+                bool isIrCapable = ap._guidanceType == AmmunitionParameters.GuidanceType.IRHoming
+                    || ap.GuidanceTypeForTarget(target) == AmmunitionParameters.GuidanceType.IRHoming;
+                bool isAirTarget = target.isAirTarget();
+                bool isCoveredTarget = ThermalProfileCatalog.IsCoveredTarget(target);
+                bool isSurfaceOrLand = target is Vessel
+                    || (target is Submarine sub && !sub.isSubmerged())
+                    || target is LandUnit;
+
+                CoreIrSeekerProfile profile = (isMissile && isIrCapable)
+                    ? SeekerStateManager.ResolveIrProfile(ap)
+                    : default;
+
+                IrSeekerLockRangeRoute route = IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+                    isMissile,
+                    isIrCapable,
+                    ap._seekerPassiveRange,
+                    ap._maxLaunchRangeInMiles,
+                    isAirTarget,
+                    isCoveredTarget,
+                    isSurfaceOrLand,
+                    profile.IsExcludedNonThermal);
+
+                switch (route)
+                {
+                    case IrSeekerLockRangeRoute.AirCalibrated:
+                        __result = ComputeCalibratedAirSeekerRangeUnity(ap, fromPos, target);
+                        return false;
+                    case IrSeekerLockRangeRoute.SurfaceCalibrated:
+                        __result = ComputeCalibratedSurfaceSeekerRangeUnity(
+                            ap, in profile, fromPos, target, out _, out _, out _);
+                        return false;
+                    default:
+                        return true;
+                }
             }
         }
     }

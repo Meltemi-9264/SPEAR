@@ -111,6 +111,12 @@ namespace SPEAR.QA
                 case "run_asw_assignment_check":
                     result = AiProbe.RunAswAssignmentCheck(JsonConvert.DeserializeObject<AswAssignmentCheckPayload>(json, ProbeHelpers.JsonSettings) ?? new AswAssignmentCheckPayload());
                     break;
+                case "probe_ir_lock_ranges":
+                    result = IrLockProbe.Run();
+                    break;
+                case "set_ir_qa_telegraph":
+                    result = IrLockProbe.SetTelegraph(JsonConvert.DeserializeObject<SetTelegraphPayload>(json, ProbeHelpers.JsonSettings) ?? new SetTelegraphPayload());
+                    break;
                 default:
                     return false;
             }

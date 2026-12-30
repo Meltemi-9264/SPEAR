@@ -43,6 +43,8 @@ CheckFloatingSurfaceWreckTrackingAndAtr();
 CheckSteepDiveHorizontalGeometryAndStealthCorvettes();
 CheckArhPropagationCacheTableZeroGc();
 CheckDopplerNotchFeasibilityCatalog();
+CheckIrSeekerLockRangeRouteParity();
+CheckIrLockReasonUiFormatting();
 WaveHazardAndLandNavTests.RunAll();
 
 Console.WriteLine("ALL SPEAR.SEEKER OFFLINE ASSERTIONS PASSED.");
@@ -2333,6 +2335,179 @@ static void CheckDopplerNotchFeasibilityCatalog()
     Expect(swept >= 500, $"Expected >= 500 RF seeker rows swept, got {swept}.");
 
     Console.WriteLine($"[PASS] DopplerNotchFeasibilityCatalog: {swept} rows swept; look-down PD, land/sea floor, look-up blocked, dive boundary & CW non-Doppler verified");
+}
+
+static void CheckIrSeekerLockRangeRouteParity()
+{
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 192f, maxLaunchRangeMiles: 35f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.AirCalibrated,
+        "Covered air IR missile <= 80 nm must route to AirCalibrated.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 192f, maxLaunchRangeMiles: 85f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "Air IR missile > 80 nm must pass through to vanilla.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 192f, maxLaunchRangeMiles: 35f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: true)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "ExcludedNonThermal missile must pass through to vanilla.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 300f, maxLaunchRangeMiles: 120f,
+        isAirTarget: false, isCoveredTarget: true, isSurfaceOrLandTarget: true, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.SurfaceCalibrated,
+        "Covered surface/ASuW IIR missile must route to SurfaceCalibrated.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 300f, maxLaunchRangeMiles: 120f,
+        isAirTarget: false, isCoveredTarget: false, isSurfaceOrLandTarget: true, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "Uncovered surface/land target (e.g. LandUnit or disabled vessels) must pass through.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: false, isIrCapable: true, seekerPassiveRange: 192f, maxLaunchRangeMiles: 35f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "Non-missile munition must pass through.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: false, seekerPassiveRange: 192f, maxLaunchRangeMiles: 35f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "Non-IR missile must pass through.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 0f, maxLaunchRangeMiles: 35f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "Zero passive range must pass through.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: float.NaN, maxLaunchRangeMiles: 35f,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "NaN passive range must pass through.");
+    Expect(IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+        isMissile: true, isIrCapable: true, seekerPassiveRange: 192f, maxLaunchRangeMiles: float.NaN,
+        isAirTarget: true, isCoveredTarget: true, isSurfaceOrLandTarget: false, isExcludedNonThermal: false)
+        == IrSeekerLockRangeRoute.Passthrough,
+        "NaN max launch range must pass through.");
+
+    // Sweep full 03_IR_IIR_Seekers.csv catalog for route parity
+    const string irResource = "SPEAR.Seeker.Data.03_IR_IIR_Seekers.csv";
+    using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(irResource)
+        ?? throw new InvalidOperationException("Missing " + irResource);
+    using var reader = new StreamReader(stream);
+    string csv = reader.ReadToEnd();
+    var classifier = new IrSeekerClassifier();
+    using (var loadReader = new StringReader(csv))
+        classifier.LoadCsv(loadReader);
+
+    using var rowReader = new StringReader(csv);
+    string[] header = rowReader.ReadLine()!.TrimStart('\uFEFF').Split(',');
+    int iFile = Array.IndexOf(header, "FileName");
+    int iType = Array.IndexOf(header, "Type");
+    int iAaw = Array.IndexOf(header, "IsAawIr");
+    int iAsuw = Array.IndexOf(header, "IsAsuwOrLandIir");
+    int iPassive = Array.IndexOf(header, "SeekerPassiveRangeNm");
+    int iMaxLaunch = Array.IndexOf(header, "MaxLaunchRangeNm");
+
+    int swept = 0, airCount = 0, surfCount = 0, exclCount = 0;
+    bool sawAa6d = false, sawAim9l = false;
+    string? line;
+    while ((line = rowReader.ReadLine()) != null)
+    {
+        if (string.IsNullOrWhiteSpace(line)) continue;
+        string[] c = line.Split(',');
+        if (c.Length <= iMaxLaunch) continue;
+        string file = c[iFile].Trim();
+        bool isMissile = string.Equals(c[iType].Trim(), "Missile", StringComparison.OrdinalIgnoreCase);
+        bool isAaw = bool.TryParse(c[iAaw].Trim(), out bool aawVal) && aawVal;
+        bool isAsuw = bool.TryParse(c[iAsuw].Trim(), out bool asuwVal) && asuwVal;
+        float.TryParse(c[iPassive].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float passiveNm);
+        float.TryParse(c[iMaxLaunch].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float maxNm);
+
+        var prof = classifier.Classify(file, file, isAaw, isAsuw);
+        var airRoute = IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+            isMissile, isAaw || isAsuw, passiveNm, maxNm, isAirTarget: isAaw, isCoveredTarget: true, isSurfaceOrLandTarget: false, prof.IsExcludedNonThermal);
+        var surfRoute = IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+            isMissile, isAaw || isAsuw, passiveNm, maxNm, isAirTarget: false, isCoveredTarget: true, isSurfaceOrLandTarget: isAsuw, prof.IsExcludedNonThermal);
+
+        if (prof.IsExcludedNonThermal)
+        {
+            Expect(airRoute == IrSeekerLockRangeRoute.Passthrough && surfRoute == IrSeekerLockRangeRoute.Passthrough,
+                $"Excluded IR catalog row '{file}' must pass through.");
+            exclCount++;
+        }
+        else if (isMissile && isAaw && passiveNm > 0f && maxNm <= 80f)
+        {
+            Expect(airRoute == IrSeekerLockRangeRoute.AirCalibrated,
+                $"Covered air IR row '{file}' must route to AirCalibrated.");
+            airCount++;
+            if (file.Equals("wp_aa-6d", StringComparison.OrdinalIgnoreCase)) sawAa6d = true;
+            if (file.Equals("usn_aim-9l", StringComparison.OrdinalIgnoreCase)) sawAim9l = true;
+        }
+        else if (isMissile && isAsuw && passiveNm > 0f)
+        {
+            Expect(surfRoute == IrSeekerLockRangeRoute.SurfaceCalibrated,
+                $"Covered surface IIR row '{file}' must route to SurfaceCalibrated.");
+            surfCount++;
+        }
+        swept++;
+    }
+    Expect(swept >= 200 && sawAa6d && sawAim9l, $"Expected >= 200 rows incl. wp_aa-6d & usn_aim-9l (swept={swept}, aa6d={sawAa6d}, aim9l={sawAim9l}).");
+    Console.WriteLine($"[PASS] IrSeekerLockRangeRouteParity: {swept} rows swept (air={airCount}, surf={surfCount}, excluded={exclCount})");
+}
+
+static void CheckIrLockReasonUiFormatting()
+{
+    string blocked = IrSeekerPhysicsMath.FormatIrLockSummary(
+        2.5f, 7.0f, 5.2f, 12f, IrLockReasonFlags.LookDown, out bool inLockBlocked);
+    Expect(!inLockBlocked && blocked == "IR Lock: 2.5/7.0 nm - NO LOCK (head-on, dry, look-down)",
+        $"Unexpected blocked IR lock text: '{blocked}'");
+
+    string lockedAb = IrSeekerPhysicsMath.FormatIrLockSummary(
+        8.32f, 4.5f, 4.0f, 165f, IrLockReasonFlags.Afterburner | IrLockReasonFlags.HotCap, out bool inLockAb);
+    Expect(inLockAb && lockedAb == "IR Lock: 8.3/4.5 nm (tail-on, AB, capped)",
+        $"Unexpected AB capped IR lock text: '{lockedAb}'");
+
+    string overcastBeam = IrSeekerPhysicsMath.FormatIrLockSummary(
+        1.13f, 4.5f, 3.0f, 90f, IrLockReasonFlags.Overcast | IrLockReasonFlags.Rain | IrLockReasonFlags.Stealth, out bool inLockOvc);
+    Expect(!inLockOvc && overcastBeam == "IR Lock: 1.1/4.5 nm - NO LOCK (beam, dry, stealth, overcast, rain)",
+        $"Unexpected overcast IR lock text: '{overcastBeam}'");
+
+    string rearBlocked = IrSeekerPhysicsMath.FormatIrLockSummary(
+        1.8f, 2.0f, 1.0f, 20f, IrLockReasonFlags.OutsideRearCone, out bool inLockRear);
+    Expect(!inLockRear && rearBlocked == "IR Lock: 1.8/2.0 nm - NO LOCK (rear-aspect only, head-on, dry)",
+        $"Unexpected rear-aspect IR lock text: '{rearBlocked}'");
+
+    string rfHome = IrSeekerPhysicsMath.FormatIrLockSummary(
+        5.0f, 5.0f, 4.2f, 0f, IrLockReasonFlags.PassiveRfHome, out bool inLockRf);
+    Expect(inLockRf && rfHome == "IR/RF Lock: 5.0/5.0 nm (RF home)",
+        $"Unexpected RF home text: '{rfHome}'");
+
+    string sunFog = IrSeekerPhysicsMath.FormatIrLockSummary(
+        0.9f, 4.5f, 2.0f, 0f, IrLockReasonFlags.MotorBurning | IrLockReasonFlags.SunGlare | IrLockReasonFlags.Fog, out bool inLockSun);
+    Expect(!inLockSun && sunFog == "IR Lock: 0.9/4.5 nm - NO LOCK (head-on, motor burn, sun glare, fog)",
+        $"Unexpected sun/fog text: '{sunFog}'");
+
+    // NaN/Inf/negative safety + zero XML-breaking chars
+    string nanText = IrSeekerPhysicsMath.FormatIrLockSummary(
+        float.NaN, float.PositiveInfinity, float.NaN, float.NaN, IrLockReasonFlags.None, out bool inLockNan);
+    Expect(!inLockNan && !nanText.Contains('<') && !nanText.Contains('>') && !nanText.Contains('&') && nanText.Contains("0.0/0.0 nm - NO LOCK"),
+        $"Unexpected NaN IR lock text: '{nanText}'");
+
+    // Verify ComputeIrSeekerRangeNM flags match geometry
+    float cappedRange = IrSeekerPhysicsMath.ComputeIrSeekerRangeNM(
+        0.72f, 0.28f, 0.50f, 1.85f, 3.4f, 1.2f, 4.5f, 10.0f, 6096f, 6096f, 5000f,
+        out bool ldCap, out bool sunCap, out bool hotCap);
+    Expect(Math.Abs(cappedRange - 8.325f) < 0.01f && !ldCap && !sunCap && hotCap,
+        $"Expected hot cap flag at {cappedRange:F3} nm (ld={ldCap}, sun={sunCap}, cap={hotCap}).");
+
+    IrSeekerPhysicsMath.ComputeIrSeekerRangeNM(
+        0.72f, 0.28f, 0.50f, 1.85f, 0.2f, 0.2f, 4.5f, 10.0f, 9144f, 305f, 18000f,
+        out bool ldYes, out bool sunNo, out bool capNo,
+        sunlightIntensity: 1.0f, cosSunAngle: 0.999f, sunObscuredByClouds: false);
+    Expect(ldYes && sunNo && !capNo, $"Expected look-down + sun glare flags (ld={ldYes}, sun={sunNo}, cap={capNo}).");
+
+    Console.WriteLine("[PASS] IrLockReasonUiFormatting: blocked/locked/AB/overcast/rear-cone/RF-home/sun/NaN/XML-safety verified");
 }
 
 static void Expect(bool condition, string message)

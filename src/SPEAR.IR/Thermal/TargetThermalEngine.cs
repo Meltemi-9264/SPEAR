@@ -211,13 +211,11 @@ namespace DynamicIrMod.Thermal
             };
 
             float maxLoad = profile.HasAfterburner ? 1.50f : 1.00f;
-            float liveLoad = 0f;
-            if (aircraft.Motioncontroller != null)
-            {
-                float altM = Mathf.Max(0f, aircraft.getUnityPosition().y * ThermalPhysicsMath.UnityToMeters);
-                float densityRatio = Mathf.Clamp(Atmosphere.Density(Mathf.Min(altM, 30000f)) / 1.225f, 0.12f, 1.0f);
-                liveLoad = aircraft.Motioncontroller.ThrustPercent / densityRatio;
-            }
+            // On [stable], FixedWingFlightPhysics sets ThrustForce = EngineSettingThrust(Throttle) with NO
+            // altitude lapse, so MotionController.ThrustPercent is already sea-level-normalized (0..1 dry, >1 wet).
+            float liveLoad = aircraft.Motioncontroller != null
+                ? ThermalPhysicsMath.NormalizeStableThrustPercent(aircraft.Motioncontroller.ThrustPercent)
+                : 0f;
 
             float effective = Mathf.Max(telegraphLoad, Mathf.Min(liveLoad, maxLoad));
             if (aircraft._telegraph < 4 && aircraft.Motioncontroller != null && aircraft.Motioncontroller.SpeedbrakeFraction > 0.3f)
@@ -236,7 +234,10 @@ namespace DynamicIrMod.Thermal
             if (aircraft._telegraph >= 4)
                 return true;
 
-            return aircraft.Motioncontroller != null && aircraft.Motioncontroller.ThrustPercent > 1.02f;
+            return aircraft.Motioncontroller != null
+                && ThermalPhysicsMath.IsStableAfterburnerLit(
+                    aircraft.Motioncontroller.ReheatFraction,
+                    aircraft.Motioncontroller.ThrustPercent);
         }
 
         public static float ComputeShipFireUnits(ObjectBase ship, out int minorCount, out int moderateCount, out int severeCount)

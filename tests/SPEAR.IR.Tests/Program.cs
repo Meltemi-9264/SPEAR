@@ -162,10 +162,10 @@ namespace ThermalCalibrationTest
             AssertTrue("Nuclear Dimmer in Early MWIR than Gas Turbine", nimitzOlsNM < slavaOlsNM);
             AssertTrue("Severe Fire Thermal Bloom > 38 nmi & > 3.5x", t055FireNM > 38f && t055FireB.SeekerScaling > 3.5f);
 
-            // 8. Phase 3: IR Missile Seeker Lock-On Calibration
+            // 8. Phase 3: IR Missile Seeker Lock-On Calibration (aligned with SPEAR.Core.IrSeekerClassifier)
             var aim9b = new IrSeekerProfile(IrSeekerGeneration.RearAspectEarlyMwir, 0.94f, 0.06f, 0.15f, 1.65f, false, 15.0f, 0.30f, 0.00f);
-            var aim9l = new IrSeekerProfile(IrSeekerGeneration.AllAspectCooledMwir, 0.80f, 0.20f, 0.55f, 1.85f, false, 6.0f, 0.50f, 0.45f);
-            var aim9m = new IrSeekerProfile(IrSeekerGeneration.AllAspectCooledMwir, 0.80f, 0.20f, 0.55f, 1.85f, false, 3.0f, 0.70f, 0.75f);
+            var aim9l = new IrSeekerProfile(IrSeekerGeneration.AllAspectCooledMwir, 0.72f, 0.28f, 0.50f, 1.85f, false, 6.0f, 0.50f, 0.45f);
+            var aim9m = new IrSeekerProfile(IrSeekerGeneration.AllAspectCooledMwir, 0.72f, 0.28f, 0.62f, 1.85f, false, 3.0f, 0.70f, 0.75f);
             var aim9x = new IrSeekerProfile(IrSeekerGeneration.ModernDualBandIir, 0.60f, 0.40f, 0.85f, 1.85f, false, 0.0f, 0.0f, 1.00f);
 
             // AIM-9M (5.0 / 10.0) at 30,000 ft (9144 m)
@@ -354,6 +354,71 @@ namespace ThermalCalibrationTest
             foreach (string unitId in unlistedDircmIds)
                 AssertTrue($"DIRCM leaves '{unitId}' unlisted", DircmEquipmentCatalog.GetSuiteName(unitId) == null);
             Console.WriteLine("DIRCM equipment lookup checked for exact IDs, aliases, and unlisted variants.");
+
+            // 13. Regression: [stable] sea-level-normalized ThrustPercent (no / densityRatio double-division) & ReheatFraction
+            AssertTrue("Stable cruise thrust 0.55 stays 0.55 (no altitude division)",
+                Math.Abs(ThermalPhysicsMath.NormalizeStableThrustPercent(0.55f) - 0.55f) < 0.0001f);
+            AssertTrue("Stable idle thrust 0.30 stays 0.30",
+                Math.Abs(ThermalPhysicsMath.NormalizeStableThrustPercent(0.30f) - 0.30f) < 0.0001f);
+            AssertTrue("Stable wet thrust 1.35 stays 1.35",
+                Math.Abs(ThermalPhysicsMath.NormalizeStableThrustPercent(1.35f) - 1.35f) < 0.0001f);
+            AssertTrue("Stable non-finite / negative thrust clamps to 0",
+                ThermalPhysicsMath.NormalizeStableThrustPercent(float.NaN) == 0f
+                && ThermalPhysicsMath.NormalizeStableThrustPercent(float.PositiveInfinity) == 0f
+                && ThermalPhysicsMath.NormalizeStableThrustPercent(-0.2f) == 0f);
+            AssertTrue("ReheatFraction <= 0.005 with dry thrust is OFF",
+                !ThermalPhysicsMath.IsStableAfterburnerLit(0f, 0.82f)
+                && !ThermalPhysicsMath.IsStableAfterburnerLit(0f, 1.00f)
+                && !ThermalPhysicsMath.IsStableAfterburnerLit(0.005f, 1.00f));
+            AssertTrue("ReheatFraction > 0.005 triggers AB even when ThrustPercent <= 1.02",
+                ThermalPhysicsMath.IsStableAfterburnerLit(0.006f, 1.003f)
+                && ThermalPhysicsMath.IsStableAfterburnerLit(0.05f, 1.015f));
+            AssertTrue("ThrustPercent > 1.02 fallback triggers AB when ReheatFraction is 0",
+                ThermalPhysicsMath.IsStableAfterburnerLit(0f, 1.03f));
+            AssertTrue("Non-finite AB inputs are safe (false)",
+                !ThermalPhysicsMath.IsStableAfterburnerLit(float.NaN, float.NaN)
+                && !ThermalPhysicsMath.IsStableAfterburnerLit(float.PositiveInfinity, float.PositiveInfinity)
+                && !ThermalPhysicsMath.IsStableAfterburnerLit(-1f, -1f));
+            Console.WriteLine("Stable thrust normalization & ReheatFraction AB detection assertions passed.");
+
+            // 14. Regression: Gen-3 IR overlay / classifier spectral weight parity
+            var classifier = new SPEAR.Core.IrSeekerClassifier();
+            var coreAim9m = classifier.Classify("usn_aim-9m", "AIM-9M", isAaw: true, isAsuwOrLand: false, hasExplicitAntiCmBonus: true, rawAntiCmBonus: 0.25f);
+            var coreAim9l = classifier.Classify("usn_aim-9l", "AIM-9L", isAaw: true, isAsuwOrLand: false, hasExplicitAntiCmBonus: true, rawAntiCmBonus: 0.10f);
+            var coreAa6d = classifier.Classify("wp_aa-6d", "AA-6D", isAaw: true, isAsuwOrLand: false, hasExplicitAntiCmBonus: true, rawAntiCmBonus: 0.15f);
+            var coreR73 = classifier.Classify("wp_r-73", "R-73", isAaw: true, isAsuwOrLand: false, hasExplicitAntiCmBonus: true, rawAntiCmBonus: 0.25f);
+
+            AssertTrue("Core Gen-3 AIM-9M weights match 0.72/0.28/0.62",
+                Math.Abs(coreAim9m.MwirWeight - aim9m.MwirWeight) < 0.0001f
+                && Math.Abs(coreAim9m.LwirWeight - aim9m.LwirWeight) < 0.0001f
+                && Math.Abs(coreAim9m.BackgroundRejection - aim9m.BackgroundRejection) < 0.0001f);
+            AssertTrue("Core Gen-3 R-73 weights match 0.72/0.28/0.62",
+                Math.Abs(coreR73.MwirWeight - aim9m.MwirWeight) < 0.0001f
+                && Math.Abs(coreR73.LwirWeight - aim9m.LwirWeight) < 0.0001f
+                && Math.Abs(coreR73.BackgroundRejection - aim9m.BackgroundRejection) < 0.0001f);
+            AssertTrue("Core Gen-3 AIM-9L weights match 0.72/0.28/0.50",
+                Math.Abs(coreAim9l.MwirWeight - aim9l.MwirWeight) < 0.0001f
+                && Math.Abs(coreAim9l.LwirWeight - aim9l.LwirWeight) < 0.0001f
+                && Math.Abs(coreAim9l.BackgroundRejection - aim9l.BackgroundRejection) < 0.0001f);
+            AssertTrue("Core Gen-3 AA-6D weights match 0.72/0.28/0.50",
+                Math.Abs(coreAa6d.MwirWeight - aim9l.MwirWeight) < 0.0001f
+                && Math.Abs(coreAa6d.LwirWeight - aim9l.LwirWeight) < 0.0001f
+                && Math.Abs(coreAa6d.BackgroundRejection - aim9l.BackgroundRejection) < 0.0001f);
+
+            ThermalBreakdown av8NoseB = ThermalPhysicsMath.EvaluateAircraft(
+                new TargetThermalProfile(IrStealthTier.Standard4thGen, 1f, 1f, 1f, 1f, 1f, false, 0.62f, 1f, false, 0.83f, false, 1f, true),
+                0.80f, 6096f, 0.82f, false, true, 1.0f, 0f);
+            float irAim9mNose = ThermalPhysicsMath.ComputeIrSeekerRangeNM(aim9m, av8NoseB, 5.0f, 10.0f, 6096f, 6096f, 5000f);
+            float coreAim9mNose = SPEAR.Core.IrSeekerPhysicsMath.ComputeIrSeekerRangeNM(
+                coreAim9m.MwirWeight, coreAim9m.LwirWeight, coreAim9m.BackgroundRejection, coreAim9m.HotCapMultiplier,
+                av8NoseB.MwirIntensity, av8NoseB.LwirIntensity, 5.0f, 10.0f, 6096f, 6096f, 5000f);
+            float irAa6dNose = ThermalPhysicsMath.ComputeIrSeekerRangeNM(aim9l, av8NoseB, 7.0f, 35.0f, 6096f, 6096f, 5000f);
+            float coreAa6dNose = SPEAR.Core.IrSeekerPhysicsMath.ComputeIrSeekerRangeNM(
+                coreAa6d.MwirWeight, coreAa6d.LwirWeight, coreAa6d.BackgroundRejection, coreAa6d.HotCapMultiplier,
+                av8NoseB.MwirIntensity, av8NoseB.LwirIntensity, 7.0f, 35.0f, 6096f, 6096f, 5000f);
+            AssertTrue("IR overlay and Core combat seeker ranges match identically",
+                Math.Abs(irAim9mNose - coreAim9mNose) < 0.0001f && Math.Abs(irAa6dNose - coreAa6dNose) < 0.0001f);
+            Console.WriteLine($"Gen-3 parity: AIM-9M AV-8C nose={irAim9mNose:F2} nm | AA-6D AV-8C nose={irAa6dNose:F2} nm (exact match with Core)");
 
             if (_failures > 0)
             {
