@@ -49,6 +49,20 @@ CheckAiSupportAndStrikeMath();
 CheckAiAswMath();
 AirOpsTests.RunAll();
 CheckAiAswAssignmentMath();
+CheckIrTooltipLocalization();
+
+static void CheckIrTooltipLocalization()
+{
+    UiLocale.SelectLanguage("cn");
+    string ir = IrSeekerPhysicsMath.FormatIrLockSummary(2.5f, 7f, 5.2f, 12f, IrLockReasonFlags.LookDown, out bool locked);
+    Expect(!locked && ir == "红外锁定距离：2.5/7.0海里 · 无法锁定 (迎头、未开加力、下视)", "Localized IR range or status failed.");
+    string rf = IrSeekerPhysicsMath.FormatIrLockSummary(5f, 5f, 4.2f, 0f, IrLockReasonFlags.PassiveRfHome, out locked);
+    Expect(locked && rf == "红外／射频锁定距离：5.0/5.0海里 (被动射频寻的)", "Localized RF range failed.");
+    Expect(SpearText.HasIrLockLine("<Run>" + ir + "</Run>") && SpearText.HasIrLockLine("IR Lock: 1.0/2.0 nm") &&
+        !SpearText.HasIrLockLine("IR Signature"), "Detect existing tooltip lines in both languages.");
+    UiLocale.SelectLanguage("en");
+    Expect(SpearText.HasIrLockLine(rf), "Detect an existing localized line after switching back to English.");
+}
 
 static void CheckExternalProfiles()
 {

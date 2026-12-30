@@ -64,19 +64,19 @@ namespace SPEAR.Core
 
             string effStr = eff.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
             string baseStr = bas.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-            string status = inLock ? string.Empty : " - NO LOCK";
-
-            if ((flags & IrLockReasonFlags.PassiveRfHome) != 0)
-                return $"IR/RF Lock: {effStr}/{baseStr} nm{status} (RF home)";
-
+            string status = inLock ? string.Empty : SpearText.Get(" - NO LOCK");
+            bool rfHome = (flags & IrLockReasonFlags.PassiveRfHome) != 0;
             var sb = new System.Text.StringBuilder(96);
-            sb.Append("IR Lock: ").Append(effStr).Append('/').Append(baseStr).Append(" nm").Append(status).Append(" (");
+            sb.Append(SpearText.Get(rfHome ? SpearText.IrRfLockPrefix : SpearText.IrLockPrefix))
+                .Append(effStr).Append('/').Append(baseStr).Append(SpearText.Get(" nm")).Append(status).Append(" (");
+            if (rfHome)
+                return sb.Append(SpearText.Get("RF home")).Append(')').ToString();
 
             bool needSep = false;
             void AppendTag(string tag)
             {
-                if (needSep) sb.Append(", ");
-                sb.Append(tag);
+                if (needSep) sb.Append(SpearText.Translate("ir.lock.separator", ", "));
+                sb.Append(SpearText.Get(tag));
                 needSep = true;
             }
 

@@ -78,8 +78,7 @@ namespace SPEAR.Seeker.Patches
                 return;
 
             string existing = mapVm.ContactMouseoverInfo ?? string.Empty;
-            if (existing.IndexOf("IR Lock:", StringComparison.Ordinal) >= 0
-                || existing.IndexOf("IR/RF Lock:", StringComparison.Ordinal) >= 0)
+            if (SpearText.HasIrLockLine(existing))
             {
                 return;
             }
