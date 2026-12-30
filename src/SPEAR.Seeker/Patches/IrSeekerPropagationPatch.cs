@@ -18,6 +18,8 @@ namespace SPEAR.Seeker.Patches
     /// 1) Pre-launch IR missile seeker limits (ObjectBase.GetWeaponSeekerLimit)
     /// 2) Untargeted LOBL IR missile preview range (ObjectBase.UnboundedSensorRange)
     /// 3) In-flight IR seeker range checks (IRSeeker.isInRange) using live seeker position
+    /// 4) Direct lock-range queries (SensorUtils.IRSeekerLockRange) called by AI, AirThreatEnvelope,
+    ///    and PreflareMonitor so all 6 vanilla callers share one calibrated source of truth.
     /// Strictly respects ExcludedNonThermal exclusions and yields when standalone DynamicIR is active.
     /// </summary>
     internal static class IrSeekerPropagationPatch
@@ -364,6 +366,60 @@ namespace SPEAR.Seeker.Patches
                 float scaling = SensorUtils.CalculateIRScalingFactor(targetObject, observerPos);
                 __result = dist < __instance._ap._seekerPassiveRange * scaling;
                 return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(SensorUtils), nameof(SensorUtils.IRSeekerLockRange))]
+        private static class SensorUtilsIrSeekerLockRangePatch
+        {
+            [HarmonyPriority(Priority.High)]
+            private static bool Prefix(
+                AmmunitionParameters ap,
+                ObjectBase target,
+                Vector3 fromPos,
+                ref float __result)
+            {
+                if (!SeekerPlugin.IsActive || SeekerPlugin.YieldIrHooks || !DynamicIrConfig.EnableDynamicIR)
+                    return true;
+
+                if (ap == null || target == null)
+                    return true;
+
+                bool isMissile = ap._type == Ammunition.Type.Missile;
+                bool isIrCapable = ap._guidanceType == AmmunitionParameters.GuidanceType.IRHoming
+                    || ap.GuidanceTypeForTarget(target) == AmmunitionParameters.GuidanceType.IRHoming;
+                bool isAirTarget = target.isAirTarget();
+                bool isCoveredTarget = ThermalProfileCatalog.IsCoveredTarget(target);
+                bool isSurfaceOrLand = target is Vessel
+                    || (target is Submarine sub && !sub.isSubmerged())
+                    || target is LandUnit;
+
+                CoreIrSeekerProfile profile = (isMissile && isIrCapable)
+                    ? SeekerStateManager.ResolveIrProfile(ap)
+                    : default;
+
+                IrSeekerLockRangeRoute route = IrSeekerPhysicsMath.ResolveIrSeekerLockRangeRoute(
+                    isMissile,
+                    isIrCapable,
+                    ap._seekerPassiveRange,
+                    ap._maxLaunchRangeInMiles,
+                    isAirTarget,
+                    isCoveredTarget,
+                    isSurfaceOrLand,
+                    profile.IsExcludedNonThermal);
+
+                switch (route)
+                {
+                    case IrSeekerLockRangeRoute.AirCalibrated:
+                        __result = ComputeCalibratedAirSeekerRangeUnity(ap, fromPos, target);
+                        return false;
+                    case IrSeekerLockRangeRoute.SurfaceCalibrated:
+                        __result = ComputeCalibratedSurfaceSeekerRangeUnity(
+                            ap, in profile, fromPos, target, out _, out _, out _);
+                        return false;
+                    default:
+                        return true;
+                }
             }
         }
     }

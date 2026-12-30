@@ -10,8 +10,44 @@ namespace SPEAR.Core
     /// - ASuW/Land thermal contrast vs sea state / rain / fog / cloud extinction
     /// - Calibrated IR seeker acquisition range and sun capture build rate (single source of truth)
     /// </summary>
+    public enum IrSeekerLockRangeRoute
+    {
+        Passthrough = 0,
+        AirCalibrated = 1,
+        SurfaceCalibrated = 2
+    }
+
     public static class IrSeekerPhysicsMath
     {
+        /// <summary>
+        /// Routes SensorUtils.IRSeekerLockRange queries so all vanilla callers (AI, AirThreatEnvelope,
+        /// PreflareMonitor, ObjectBase, IRSeeker) share the same calibrated SPEAR air/surface gates.
+        /// </summary>
+        public static IrSeekerLockRangeRoute ResolveIrSeekerLockRangeRoute(
+            bool isMissile,
+            bool isIrCapable,
+            float seekerPassiveRange,
+            float maxLaunchRangeMiles,
+            bool isAirTarget,
+            bool isCoveredTarget,
+            bool isSurfaceOrLandTarget,
+            bool isExcludedNonThermal)
+        {
+            if (!isMissile || !isIrCapable || float.IsNaN(seekerPassiveRange) || float.IsInfinity(seekerPassiveRange)
+                || seekerPassiveRange <= 0f || isExcludedNonThermal)
+            {
+                return IrSeekerLockRangeRoute.Passthrough;
+            }
+
+            if (isAirTarget && isCoveredTarget && !float.IsNaN(maxLaunchRangeMiles) && maxLaunchRangeMiles <= 80f)
+                return IrSeekerLockRangeRoute.AirCalibrated;
+
+            if (isSurfaceOrLandTarget && isCoveredTarget)
+                return IrSeekerLockRangeRoute.SurfaceCalibrated;
+
+            return IrSeekerLockRangeRoute.Passthrough;
+        }
+
         public const float CentroidPullThreshold = 0.20f;
         public const float DecoyCaptureThreshold = 0.70f;
         public const float MinDircmRangeMeters = 350f;

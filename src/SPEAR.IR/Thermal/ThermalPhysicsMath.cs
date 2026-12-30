@@ -23,6 +23,30 @@ namespace DynamicIrMod.Thermal
         private const float RadToDeg = 57.2957795f;
         private const float Pi = 3.14159265f;
 
+        /// <summary>
+        /// On Sea Power [stable], FixedWingFlightPhysics sets ThrustForce = EngineSettingThrust(Throttle)
+        /// with no altitude lapse, so MotionController.ThrustPercent is already sea-level-normalized
+        /// (0..1 dry, &gt;1 wet). Guards non-finite and negative readings.
+        /// </summary>
+        public static float NormalizeStableThrustPercent(float rawThrustPercent)
+        {
+            if (float.IsNaN(rawThrustPercent) || float.IsInfinity(rawThrustPercent) || rawThrustPercent <= 0f)
+                return 0f;
+
+            return rawThrustPercent;
+        }
+
+        /// <summary>
+        /// Matches vanilla MotionController.ReheatLit (ReheatFraction &gt; 0.005) plus sea-level-normalized
+        /// wet thrust fallback (ThrustPercent &gt; 1.02) when evaluating afterburner state on [stable].
+        /// </summary>
+        public static bool IsStableAfterburnerLit(float reheatFraction, float rawThrustPercent)
+        {
+            bool reheatLit = !float.IsNaN(reheatFraction) && !float.IsInfinity(reheatFraction) && reheatFraction > 0.005f;
+            bool wetThrust = !float.IsNaN(rawThrustPercent) && !float.IsInfinity(rawThrustPercent) && rawThrustPercent > 1.02f;
+            return reheatLit || wetThrust;
+        }
+
         public static ThermalBreakdown EvaluateAircraft(
             in TargetThermalProfile profile,
             float mach,
