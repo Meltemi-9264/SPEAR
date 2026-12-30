@@ -32,7 +32,7 @@ namespace SPEAR.Game
     public sealed partial class SpearPlugin : BaseUnityPlugin
     {
         internal const string Id = "com.spear.seapower";
-        internal const string Version = "0.46.2.0";
+        internal const string Version = "0.46.3.0";
 
         private static SpearPlugin? _instance;
         private SensorCatalog? _catalog;
@@ -63,8 +63,8 @@ namespace SPEAR.Game
             _seekerEnabled = BindPillar("Seeker");
             _gunsEnabled = BindPillar("Guns");
             _cicEnabled = BindPillar("CIC");
-            _aiEnabled = BindPillar("AI");
-            _airOpsEnabled = BindPillar("AirOps");
+            _aiEnabled = BindPillar("AI", defaultEnabled: false);
+            _airOpsEnabled = BindPillar("AirOps", defaultEnabled: false);
             UnitReference.UnitReferencePlugin.BindConfig(Config);
             SpearOverlayUi.Install(Id + ".overlayui");
             InstallSettingsMenu();
@@ -76,7 +76,7 @@ namespace SPEAR.Game
                 InstallSeekerPrototype();
         }
 
-        private ConfigEntry<bool> BindPillar(string pillar) => Config.Bind(pillar, "Enabled", true,
+        private ConfigEntry<bool> BindPillar(string pillar, bool defaultEnabled = true) => Config.Bind(pillar, "Enabled", defaultEnabled,
             $"Load the built-in {pillar} pillar. Hook registration changes apply on restart.");
 
         private IEnumerator StartPillarsAfterLoaders()

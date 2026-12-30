@@ -1,5 +1,9 @@
 # SPEAR changelog
 
+## 0.46.3.0 — Opt-In Defaults for `SPEAR.AI` and `SPEAR.AirOps`
+
+- Changed default `[AI] Enabled` and `[AirOps] Enabled` config values from `true` to `false` on `[stable]` (`src/SPEAR.Game/SpearPlugin.cs`) so players explicitly opt in via **F10 → SPEAR** (`Ctrl+Shift+F8`) or `BepInEx/config/com.spear.seapower.cfg`. (`default` payload unchanged at `0.37.3.0`.)
+
 ## 0.46.2.0 — Live IR Seeker Lock-Range Hover Feedback (`PR #129`, `#126`)
 
 - **Targeting hover tooltip** (`src/SPEAR.Seeker/Patches/IrLockRangeUiPatch.cs`, `src/SPEAR.Core/IrSeekerPhysicsMath.cs`, `src/SPEAR.Seeker/Patches/IrSeekerPropagationPatch.cs`):
