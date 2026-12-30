@@ -215,7 +215,7 @@ namespace SPEAR.Game
             GUILayout.Label(GetPillarStatus(_pillarStatuses.TryGetValue(pillar, out var status)
                 ? status : PillarStatus.Starting), GUILayout.ExpandWidth(true));
             if (IsPillarActive(entry) && GUILayout.Button(
-                SpearText.Translate("common.diagnostics", "Diagnostics"), GUILayout.Width(80f)))
+                SpearText.Translate("common.diagnostics", "Diagnostics"), GUILayout.Width(95f)))
             {
                 toggleDiagnostics();
                 _settingsOpen = false;

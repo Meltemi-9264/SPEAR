@@ -21,7 +21,7 @@ namespace CecMod.Tests
             {
                 var mode = new SPEAR.Ai.Doctrine.SpearDoctrineDropdownItem(null, "AWS Doctrine Mode", "",
                     new[] { "Manual", "Auto-SM" }, "Manual", true);
-                Assert(mode.DisplayOptions[0] == "手动" && mode.DisplayIndex == 0, "Localized mode");
+                Assert(mode.DisplayOptions[0] == "手动" && mode.DisplayValue == "手动" && mode.DisplayIndex == 0, "Localized mode");
                 mode.DisplayIndex = 1;
                 mode.DisplayIndex = -1;
                 Assert(mode.SelectedOption == "Auto-SM" && mode.ResolvedOption == "Auto-SM", "Keep doctrine token");
@@ -31,7 +31,14 @@ namespace CecMod.Tests
                 Assert(mode.DisplayIndex == 0 && mode.SelectedOption == "Auto-SM", "Persist value across reordering");
                 var coordinator = new SPEAR.Ai.Doctrine.SpearDoctrineDropdownItem(null, "Area-AAW Coordinator", "",
                     new[] { "Auto (Best AAWC)", "Off", "Manual" }, "Manual", true, preserveUnknownSelection: true);
-                Assert(coordinator.DisplayOptions[2] == "Manual", "Keep vessel name");
+                Assert(coordinator.DisplayOptions[2] == "Manual" && coordinator.DisplayValue == "Manual", "Keep vessel name");
+                coordinator.SelectedOption = "Auto-SM";
+                Assert(coordinator.DisplayValue == "Auto-SM", "Keep a saved ship name before the list populates");
+                coordinator.DisplayIndex = 1;
+                Assert(coordinator.DisplayValue == "关闭" && coordinator.ResolvedOption == "Off", "Translate coordinator control");
+                var child = new SPEAR.Ai.Doctrine.SpearDoctrineDropdownItem(mode, "AWS Doctrine Mode", "",
+                    new[] { "Manual", "Auto-SM" }, "Manual", false);
+                Assert(child.DisplayValue == "自动（仅拦截导弹）" && child.ResolvedOption == "Auto-SM", "Translate inherited mode");
                 var notifications = new List<string>();
                 mode.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
                 SPEAR.Core.UiLocale.SelectLanguage("en");
@@ -40,7 +47,9 @@ namespace CecMod.Tests
                 Assert(optionsChanged >= 0 && notifications.IndexOf(nameof(mode.DisplayIndex)) > optionsChanged,
                     "Rebind selection after replacing localized options");
                 Assert(!notifications.Contains(nameof(mode.SelectedOption)) && mode.DisplayIndex == 0 &&
-                    mode.DisplayOptions[0] == "Auto-SM" && mode.ResolvedOption == "Auto-SM", "Switch language without resetting mode");
+                    mode.DisplayOptions[0] == "Auto-SM" && mode.ResolvedOption == "Auto-SM" &&
+                    mode.DisplayValue == "Auto-SM" && child.DisplayValue == "Auto-SM" &&
+                    notifications.Contains(nameof(mode.DisplayValue)), "Switch language without resetting mode");
             }
             finally
             {

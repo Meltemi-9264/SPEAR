@@ -600,7 +600,7 @@ namespace DynamicEwMod.UI
                     _ => null
                 };
                 if (replacement != null)
-                    RegisterView(slot.Tab, slot.Title, slot.RailLabel, slot.Icon, replacement);
+                    RegisterView(slot.Tab, null, null, slot.Icon, replacement);
             }
             if (!IsAlive(overlay)) return;
             EnsureAttached(overlay);
@@ -611,7 +611,7 @@ namespace DynamicEwMod.UI
                 PinTab((EwDrawerTab)i);
             }
             if (docked.HasValue) _state.OpenTab(docked.Value, tabEnabled: true);
-            _layersOpen = layers;
+            SetLayersOpen(layers);
         }
 
         internal static void ResetMission()
@@ -1215,9 +1215,11 @@ namespace DynamicEwMod.UI
             };
         }
 
-        private static void OnToggleLayersClick()
+        private static void OnToggleLayersClick() => SetLayersOpen(!_layersOpen);
+
+        private static void SetLayersOpen(bool open)
         {
-            _layersOpen = !_layersOpen;
+            _layersOpen = open;
             if (IsAlive(_layersPopover))
                 _layersPopover.Visibility = _layersOpen ? Visibility.Visible : Visibility.Collapsed;
             SyncLayersPopoverVisuals();

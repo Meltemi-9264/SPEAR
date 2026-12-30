@@ -171,7 +171,18 @@ namespace SPEAR.Ai.Doctrine
             }
         }
 
-        public string DisplayValue => ResolvedOption;
+        public string DisplayValue
+        {
+            get
+            {
+                string value = ResolvedOption;
+                // A saved or inherited ship name may not be in this unit's list yet.
+                if (_preserveUnknownSelection && value != AiAwsMath.CoordinatorAutoValue
+                    && value != AiAwsMath.CoordinatorOffValue)
+                    return value;
+                return SpearText.Get(value);
+            }
+        }
 
         public bool IsVisible => _getIsVisible == null || _getIsVisible();
 
