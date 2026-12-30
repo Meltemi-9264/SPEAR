@@ -1,5 +1,22 @@
 # SPEAR changelog
 
+## 0.46.2.0 — Live IR Seeker Lock-Range Hover Feedback (`PR #129`, `#126`)
+
+- **Targeting hover tooltip** (`src/SPEAR.Seeker/Patches/IrLockRangeUiPatch.cs`, `src/SPEAR.Core/IrSeekerPhysicsMath.cs`, `src/SPEAR.Seeker/Patches/IrSeekerPropagationPatch.cs`):
+  - Added live calibrated IR seeker lock-range and limiting-factor feedback (`IR Lock: 0.8/4.5 nm - NO LOCK (head-on, dry, overcast)`, green when in lock, amber when blocked) to the contact hover tooltip (`AttackingState.UpdateDisplayedRange` → `MapUnitViewModel.ContactMouseoverInfo`) when hovering an air target with an LOBL IR missile.
+  - Reports aspect (`head-on`/`beam`/`tail-on`), thermal state (`AB`/`dry`/`motor burn`/`coast`/`helo`), `stealth`, `look-down`, `sun glare`, clouds/overcast/rain/snow/fog, `1.85×` `capped`, `RF home`, and `rear-aspect only` (`180° - aspect ≥ _targetRearCone / 2`). Respects `EnableNativeSeekerUiBadges`, `EnableDynamicIR`, and `YieldIrHooks`.
+  - Runs strictly on active targeting hover (zero per-frame overhead), with invariant-culture formatting and XML-safe punctuation.
+  - Ported to `default` (`release/default-0.9.3`, `0.37.3.0`) in `PR #127`.
+- **Verification:** Offline `IrLockReasonUiFormatting` unit tests + live `[stable]` QA (`DynamicIR-TC04-Overcast-AIM9L.ini`, `irUiPatchInstalled: True`, `0.000000 nm` max parity diff across 49 pairs, `0` errors).
+
+## 0.46.1.0 — `[stable]` IR Thrust Normalization, `IRSeekerLockRange` Parity & Gen-3 Weights (`PR #128`, `#126`)
+
+- **Removed double altitude-lapse division on `[stable]`** (`src/SPEAR.IR/Thermal/TargetThermalEngine.cs`, `src/SPEAR.IR/Thermal/ThermalPhysicsMath.cs`): On `[stable]`, `FixedWingFlightPhysics` sets `ThrustForce = EngineSettingThrust(Throttle)` with no altitude lapse, so `MotionController.ThrustPercent` is already sea-level-normalized (`0..1` dry, `>1` wet). Removed `/ densityRatio` (with non-finite/negative guards) and added `ReheatFraction > 0.005f` to `IsAircraftAfterburner`.
+- **`SensorUtils.IRSeekerLockRange` parity** (`src/SPEAR.Seeker/Patches/IrSeekerPropagationPatch.cs`, `src/SPEAR.Core/IrSeekerPhysicsMath.cs`): Patched `SensorUtils.IRSeekerLockRange` so the 4 direct vanilla callers (`AI.cs:3508`, `AI.cs:7272`, `AirThreatEnvelope.cs:115`, `PreflareMonitor.cs:82`) share the same calibrated SPEAR air/surface logic as `GetWeaponSeekerLimit` and `IRSeeker.isInRange`, including `ExcludedNonThermal` / uncovered-target passthrough.
+- **Gen-3 spectral weight parity** (`src/SPEAR.IR/UI/DynamicIrOverlay.cs`, `src/SPEAR.IR/Thermal/ThermalProfileCatalog.cs`): Aligned stale `0.80 / 0.20 / 0.55` weights with `SPEAR.Core.IrSeekerClassifier` (`0.72 / 0.28 / 0.62` AIM-9M/IRCCM class, `0.50` AIM-9L & AA-6D, plus `r73` / `verba` tokens).
+- **Verification:** Full `test-offline.ps1` (incl. `IrSeekerLockRangeRouteParity` 247-row CSV sweep and Gen-3 parity tests) + live `[stable]` QA (`_TMP_IR126_QA.ini`, `SPEAR-Seeker-05-IR.ini`, `DynamicIR-TC04-Overcast-AIM9L.ini` — 105 pairs / 735 angle checks, `0.000000 nm` max parity diff, `BypassCount=24`, live `AA-6D` & `AIM-9L` launches, `0` errors).
+- Sibling `default` fix merged in `PR #127` (`release/default-0.9.3`, `0.37.3.0`).
+
 ## 0.46.0.0 — SPEAR.AirOps Wave 1A: Dynamic Strike Reach, Threat Tiering, Alert-5, 2-Ship CAP & SEAD+Jam Support (`PR #122`, Part of `#118`)
 
 - **Pure-C# AirOps math & contracts** (`src/SPEAR.Core/AirOps*.cs`, `tests/SPEAR.Core.Tests/AirOpsTests.cs`):
