@@ -21,6 +21,7 @@ using SPEAR.AirOps;
 using SPEAR.Radar;
 using SPEAR.Seeker;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SPEAR.Game
 {
@@ -47,6 +48,8 @@ namespace SPEAR.Game
         private ConfigEntry<bool> _gunsEnabled = null!;
         private ConfigEntry<bool> _cicEnabled = null!;
         private ConfigEntry<bool> _aiEnabled = null!;
+        private ConfigEntry<bool> _aiEfficiencyTelemetryEnabled = null!;
+        private ConfigEntry<bool> _logAiDecisions = null!;
         private ConfigEntry<bool> _airOpsEnabled = null!;
 
         private void Awake()
@@ -65,6 +68,14 @@ namespace SPEAR.Game
             _gunsEnabled = BindPillar("Guns");
             _cicEnabled = BindPillar("CIC");
             _aiEnabled = BindPillar("AI", defaultEnabled: false);
+            _aiEfficiencyTelemetryEnabled = Config.Bind("AI", "EnableEfficiencyTelemetry", true,
+                "Record read-only AI operational efficiency telemetry, decision ring buffers, and mission-end scorecards. Does not alter AI behavior or gameplay.");
+            _logAiDecisions = Config.Bind("AI", "LogAiDecisions", true,
+                "Log discrete [AI-DECISION] events and tactical debug traces to the BepInEx log when efficiency telemetry is enabled.");
+            _aiEfficiencyTelemetryEnabled.SettingChanged += OnAiTelemetryConfigChanged;
+            _logAiDecisions.SettingChanged += OnAiTelemetryConfigChanged;
+            AiEfficiencyTelemetry.Configure(Logger, _aiEfficiencyTelemetryEnabled.Value, _logAiDecisions.Value);
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
             _airOpsEnabled = BindPillar("AirOps", defaultEnabled: false);
             UnitReference.UnitReferencePlugin.BindConfig(Config);
             SpearOverlayUi.Install(Id + ".overlayui");
@@ -234,10 +245,30 @@ namespace SPEAR.Game
             _instance!.Logger.LogInfo($"[Seeker] Classified {id} as {kind}; source={__0.getFilePath()}");
         }
 
+        private void OnAiTelemetryConfigChanged(object? sender, EventArgs e)
+        {
+            AiEfficiencyTelemetry.Configure(Logger, _aiEfficiencyTelemetryEnabled.Value, _logAiDecisions.Value);
+        }
+
+        private static void OnSceneUnloaded(Scene scene)
+        {
+            AiEfficiencyTelemetry.EmitMissionSummary();
+            AiEfficiencyTelemetry.Reset();
+        }
+
         private void OnDestroy()
         {
             if (_instance != this)
                 return;
+
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            if (_aiEfficiencyTelemetryEnabled != null)
+                _aiEfficiencyTelemetryEnabled.SettingChanged -= OnAiTelemetryConfigChanged;
+            if (_logAiDecisions != null)
+                _logAiDecisions.SettingChanged -= OnAiTelemetryConfigChanged;
+            AiEfficiencyTelemetry.EmitMissionSummary();
+            AiEfficiencyTelemetry.Reset();
+            AiEfficiencyTelemetry.Configure(null, enabled: false, logDecisions: false);
 
             if (_resources != null) _resources.LanguageChanged -= OnLanguageChanged;
             if (_harmony != null && _seekerLoadMethod != null)
