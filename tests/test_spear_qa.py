@@ -567,3 +567,43 @@ class AirOpsContractTests(unittest.TestCase):
         self.assertIn("Math.Abs(estimatedImpactSec - lockedTot)", arrival_body)
         self.assertIn("(estimatedImpactSec - supArr) >= SupportLeadComplianceMinSec", arrival_body)
 
+        target_eval_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+bool\s+EvaluateTargetClusterInvalidOrOutOfRange\s*\(",
+        )
+        self.assertNotIn("track == null || track.IsDormant.Value", target_eval_body)
+        self.assertIn("if (!track.IsDormant.Value", target_eval_body)
+
+        ato_coord_src = (
+            self.ROOT / "src/SPEAR.AirOps/AirOpsAtoCoordinator.cs"
+        ).read_text(encoding="utf-8-sig")
+        self.assertIn('string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase)', ato_coord_src)
+
+    def test_live_qa_regression_guards(self):
+        cap_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/CapAndAlertPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        # Emergency CAP bypass must only apply to upward escalations, never downward reductions.
+        self.assertIn("else if (isEmergency && targetDesiredCap > previousDesiredCap)", cap_src)
+
+        runtime_src = (
+            self.ROOT / "src/SPEAR.AirOps/AirOpsRuntimeState.cs"
+        ).read_text(encoding="utf-8-sig")
+        valid_id_body = _extract_method_body(
+            runtime_src,
+            r"internal\s+static\s+bool\s+HasValidStrikeId\s*\(",
+        )
+        # Uninitialized new AirStrike() has _id == 0 and StateMachine == null; require StateMachine != null.
+        self.assertIn("strike.StateMachine != null", valid_id_body)
+        self.assertIn("RegisterInitializedStrike", runtime_src)
+
+        ato_patch_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        self.assertIn("AirStrikeInitPostfix", ato_patch_src)
+        self.assertIn("AirOpsWaitForSupportTimeLimit", ato_patch_src)
+        self.assertIn("AirOpsEwAxisCount", ato_patch_src)
+        self.assertIn("AirOpsTargetClusterUids", ato_patch_src)
+        self.assertIn("!IsPreLaunchTasksUnqueuedState(strike)", ato_patch_src)
+
+

@@ -95,6 +95,16 @@ namespace SPEAR.AirOps.Patches
                 AirOpsRuntimeState.MarkScripted(__instance);
         }
 
+        [HarmonyPatch(typeof(AirStrike), nameof(AirStrike.init))]
+        [HarmonyPostfix]
+        private static void AirStrikeInitPostfix(AirStrike __instance)
+        {
+            if (!AirOpsPlugin.IsActive || __instance == null)
+                return;
+
+            AirOpsRuntimeState.RegisterInitializedStrike(__instance);
+        }
+
         [HarmonyPatch(typeof(AirStrike), "GetMaxAirDefenseRangeCoveringTargetNM")]
         [HarmonyPrefix]
         private static bool GetMaxAirDefenseRangeCoveringTargetNMPrefix(AirStrike __instance, ref float __result)
@@ -358,11 +368,18 @@ namespace SPEAR.AirOps.Patches
                         ini.writeValue(sectionName, "AirOpsBearingOffset", tag.AssignedBearingOffsetDeg);
 
                     double lockedTot = tag.LockedTotSec;
-                    if (tag.PackageId > 0 && AirOpsRuntimeState.TryGetPackage(tag.PackageId, out AtoPackageState pkg) && pkg.LockedTotSec > 0.0)
+                    AtoPackageState pkg = null;
+                    if (tag.PackageId > 0 && AirOpsRuntimeState.TryGetPackage(tag.PackageId, out pkg) && pkg.LockedTotSec > 0.0)
                         lockedTot = pkg.LockedTotSec;
                     if (lockedTot > 0.0 && !double.IsNaN(lockedTot) && !double.IsInfinity(lockedTot))
                         ini.writeValue(sectionName, "AirOpsLockedTot", lockedTot);
 
+                    if (__instance._airstrikeWaitForSupportTimeLimit > 0.0 &&
+                        !double.IsNaN(__instance._airstrikeWaitForSupportTimeLimit) &&
+                        !double.IsInfinity(__instance._airstrikeWaitForSupportTimeLimit))
+                    {
+                        ini.writeValue(sectionName, "AirOpsWaitForSupportTimeLimit", __instance._airstrikeWaitForSupportTimeLimit);
+                    }
                     if (tag.ScheduledDeckReleaseSec > 0.0 && !double.IsNaN(tag.ScheduledDeckReleaseSec) && !double.IsInfinity(tag.ScheduledDeckReleaseSec))
                         ini.writeValue(sectionName, "AirOpsDeckRelease", tag.ScheduledDeckReleaseSec);
                     if (tag.ScheduledPushTimeSec > 0.0 && !double.IsNaN(tag.ScheduledPushTimeSec) && !double.IsInfinity(tag.ScheduledPushTimeSec))
@@ -375,6 +392,31 @@ namespace SPEAR.AirOps.Patches
                     ini.writeValue(sectionName, "AirOpsSamTier", tag.PlannedSamTier.ToString());
                     if (tag.PlannedWeaponFlightSec > 0f && !float.IsNaN(tag.PlannedWeaponFlightSec) && !float.IsInfinity(tag.PlannedWeaponFlightSec))
                         ini.writeValue(sectionName, "AirOpsWeaponFlightSec", tag.PlannedWeaponFlightSec);
+                    if (tag.IsMultiAxisPackage)
+                        ini.writeValue(sectionName, "AirOpsIsMultiAxisPackage", true);
+                    if (tag.RequestedJamAircraft > 0)
+                        ini.writeValue(sectionName, "AirOpsRequestedJam", tag.RequestedJamAircraft);
+                    if (tag.RequestedSeadAircraft > 0)
+                        ini.writeValue(sectionName, "AirOpsRequestedSead", tag.RequestedSeadAircraft);
+                    if (tag.AssignedTankerUid > 0)
+                        ini.writeValue(sectionName, "AirOpsAssignedTankerUid", tag.AssignedTankerUid);
+                    if (pkg != null)
+                    {
+                        if (pkg.EwAxisCount > 0)
+                            ini.writeValue(sectionName, "AirOpsEwAxisCount", pkg.EwAxisCount);
+                        if (pkg.ForwardTankerUid > 0)
+                            ini.writeValue(sectionName, "AirOpsForwardTankerUid", pkg.ForwardTankerUid);
+                        if (pkg.TargetClusterUids.Count > 0)
+                        {
+                            var sbUids = new System.Text.StringBuilder(32);
+                            for (int u = 0; u < pkg.TargetClusterUids.Count; u++)
+                            {
+                                if (u > 0) sbUids.Append(',');
+                                sbUids.Append(pkg.TargetClusterUids[u]);
+                            }
+                            ini.writeValue(sectionName, "AirOpsTargetClusterUids", sbUids.ToString());
+                        }
+                    }
                 }
             }
             if (requiresTanker)
@@ -417,12 +459,22 @@ namespace SPEAR.AirOps.Patches
             bool hasBearingOffset = ini.doesKeyExist(sectionName, "AirOpsBearingOffset");
             int bearingOffset = hasBearingOffset ? ini.readValue(sectionName, "AirOpsBearingOffset", 0) : 0;
             double lockedTot = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsLockedTot", 0.0));
+            double waitForSupportLimit = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsWaitForSupportTimeLimit", 0.0));
+            if (waitForSupportLimit > 0.0)
+                __instance._airstrikeWaitForSupportTimeLimit = waitForSupportLimit;
             double deckRelease = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsDeckRelease", 0.0));
             double pushTime = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsPushTime", 0.0));
             double maxHoldDeadline = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsMaxHoldDeadline", 0.0));
             bool deckReleased = ini.readValue(sectionName, "AirOpsDeckReleased", false);
             bool needsOutboundRefuel = ini.readValue(sectionName, "AirOpsNeedsOutboundRefuel", false);
             float weaponFlightSec = (float)SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsWeaponFlightSec", 0f));
+            bool isMultiAxisPackage = ini.readValue(sectionName, "AirOpsIsMultiAxisPackage", false);
+            int requestedJam = Math.Max(0, ini.readValue(sectionName, "AirOpsRequestedJam", 0));
+            int requestedSead = Math.Max(0, ini.readValue(sectionName, "AirOpsRequestedSead", 0));
+            int assignedTankerUid = Math.Max(0, ini.readValue(sectionName, "AirOpsAssignedTankerUid", 0));
+            int ewAxisCount = Math.Max(0, ini.readValue(sectionName, "AirOpsEwAxisCount", 0));
+            int forwardTankerUid = Math.Max(0, ini.readValue(sectionName, "AirOpsForwardTankerUid", 0));
+            string clusterUidsRaw = ini.readValue(sectionName, "AirOpsTargetClusterUids", string.Empty);
 
             string samTierRaw = ini.readValue(sectionName, "AirOpsSamTier", string.Empty);
             AirOpsSamThreatTier samTier = AirOpsSamThreatTier.None;
@@ -445,12 +497,32 @@ namespace SPEAR.AirOps.Patches
             tag.NeedsOutboundRefuelLeg = needsOutboundRefuel;
             tag.PlannedSamTier = samTier;
             tag.PlannedWeaponFlightSec = weaponFlightSec;
+            tag.IsMultiAxisPackage = isMultiAxisPackage;
+            tag.RequestedJamAircraft = requestedJam;
+            tag.RequestedSeadAircraft = requestedSead;
+            tag.AssignedTankerUid = assignedTankerUid;
 
             if (tag.PackageId > 0)
             {
                 int tfId = AirOpsRuntimeState.GetTaskforceId(__instance._ownTaskforce);
                 AtoPackageState pkg = AirOpsRuntimeState.GetOrCreatePackageFromReload(
                     tag.PackageId, tfId, lockedTot, createdTimeSec: 0.0, samTier);
+                if (pkg != null)
+                {
+                    if (ewAxisCount > pkg.EwAxisCount)
+                        pkg.EwAxisCount = ewAxisCount;
+                    if (pkg.ForwardTankerUid <= 0 && forwardTankerUid > 0)
+                        pkg.ForwardTankerUid = forwardTankerUid;
+                    if (!string.IsNullOrEmpty(clusterUidsRaw))
+                    {
+                        string[] parts = clusterUidsRaw.Split(',');
+                        for (int p = 0; p < parts.Length; p++)
+                        {
+                            if (int.TryParse(parts[p].Trim(), out int uid) && uid > 0 && !ListContainsInt(pkg.TargetClusterUids, uid))
+                                pkg.TargetClusterUids.Add(uid);
+                        }
+                    }
+                }
                 AirOpsRuntimeState.AttachStrikeToPackage(pkg, __instance, elementKind, isPackageLead);
             }
 
@@ -538,8 +610,11 @@ namespace SPEAR.AirOps.Patches
                             continue;
 
                         AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(strike);
-                        if (tag != null && !tag.DeckReleased && !AirOpsRuntimeState.HasDeckHeldTasks(strike._id))
+                        if (tag != null && !tag.DeckReleased && !IsPreLaunchTasksUnqueuedState(strike) &&
+                            !AirOpsRuntimeState.HasDeckHeldTasks(strike._id))
+                        {
                             tag.DeckReleased = true;
+                        }
                     }
                 }
             }
@@ -614,6 +689,12 @@ namespace SPEAR.AirOps.Patches
         {
             IState state = strike?.StateMachine?.CurrentState;
             return state is AssigningAircraft || state is WaitForSupportStrike || state is Launch || state is AssembleAndDepart;
+        }
+
+        private static bool IsPreLaunchTasksUnqueuedState(AirStrike strike)
+        {
+            IState state = strike?.StateMachine?.CurrentState;
+            return state is AssigningAircraft || state is WaitForSupportStrike || state is Launch;
         }
 
         private static bool ListContainsInt(List<int> list, int value)

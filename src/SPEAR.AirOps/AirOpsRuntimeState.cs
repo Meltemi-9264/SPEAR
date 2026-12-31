@@ -144,9 +144,20 @@ namespace SPEAR.AirOps
 
         internal static bool HasValidStrikeId(AirStrike strike)
         {
-            // Globals._airStrikeUID starts at 0 in Sea Power; distinguish uninitialized default (id=0, no taskforce)
-            // from the first initialized/reloaded strike (id=0, taskforce assigned).
-            return strike != null && strike._id >= 0 && (strike._id > 0 || strike._ownTaskforce != null);
+            // Globals._airStrikeUID starts at 0 in Sea Power, while uninitialized new AirStrike() instances
+            // also have default _id == 0 (even when callers set _ownTaskforce before init()). StateMachine is
+            // only constructed inside init()/LoadStateFromFile() right after _id is assigned.
+            return strike != null && strike._id >= 0 && strike.StateMachine != null;
+        }
+
+        internal static void RegisterInitializedStrike(AirStrike strike)
+        {
+            if (!HasValidStrikeId(strike))
+                return;
+
+            _strikesById[strike._id] = strike;
+            if (_strikeTags.TryGetValue(strike, out AirOpsStrikeTag tag) && tag != null)
+                _strikeTagsById[strike._id] = tag;
         }
 
         internal static int GetTaskforceId(Taskforce tf)

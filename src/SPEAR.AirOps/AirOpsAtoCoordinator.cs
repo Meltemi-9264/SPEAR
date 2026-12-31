@@ -1438,7 +1438,12 @@ namespace SPEAR.AirOps
                                   (!isDark || !LoadoutSummary.HasNightDegradedBombing(ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini, ld));
                     bool isMissile = ld._loadoutCapabilities._hasAShM || ld._loadoutCapabilities.HasAGM;
                     bool isArm = ld._loadoutCapabilities._hasARM;
-                    bool isJam = ld._loadoutCapabilities._hasJammer;
+                    bool isJam = ld._loadoutCapabilities._hasJammer ||
+                                 string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase) ||
+                                 (vtob._unitRoles != null &&
+                                  vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.EW) &&
+                                  !string.IsNullOrEmpty(ld.Name) &&
+                                  ld.Name.IndexOf("EW", StringComparison.OrdinalIgnoreCase) >= 0);
 
                     if (!isBomb && !isMissile && !isArm && !isJam)
                         continue;

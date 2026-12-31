@@ -941,6 +941,7 @@ namespace SPEAR.QA
                 extField?.SetValue(veh, tuple);
             }
             selfField?.SetValue(veh, true);
+            veh.Position.Value = geo;
             veh.IsDormant.Value = false;
             veh.UnitTaskforce.Value = target._taskforce;
             veh.Identified.Value = identified;

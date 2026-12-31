@@ -219,19 +219,16 @@ namespace SPEAR.AirOps.Patches
                     "CAP_BASELINE", actualLatencySec: -1.0, cadenceSec, difficulty,
                     $"Initial CAP posture {desiredCap} (hostileAir={hostileAir}, inboundMissiles={inboundMissiles})");
             }
-            else if (isEmergency)
+            else if (isEmergency && targetDesiredCap > previousDesiredCap)
             {
                 _capEscalationFirstSeen.Remove(airbase.UniqueID);
                 desiredCap = targetDesiredCap;
-                if (desiredCap != previousDesiredCap)
-                {
-                    state.DesiredCapCount = desiredCap;
-                    state.LastCapPostureUpdateTime = now;
-                    AiEfficiencyTelemetry.RecordOperationalDecision(
-                        airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
-                        "CAP_EMERGENCY_ESCALATE", actualLatencySec: -1.0, cadenceSec, difficulty,
-                        $"Immediate bypass {previousDesiredCap}->{desiredCap} (inboundMissiles={inboundMissiles}, closeAir={hasCloseHostileAir})");
-                }
+                state.DesiredCapCount = desiredCap;
+                state.LastCapPostureUpdateTime = now;
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                    "CAP_EMERGENCY_ESCALATE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                    $"Immediate bypass {previousDesiredCap}->{desiredCap} (inboundMissiles={inboundMissiles}, closeAir={hasCloseHostileAir})");
             }
             else if (targetDesiredCap > previousDesiredCap)
             {

@@ -988,6 +988,21 @@ namespace SPEAR.AirOps.Patches
         {
             ObjectBase refBase = packageBases[0];
             float distNm = (float)refBase._geoPosition.GetDistance(leadStrike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+            if (!float.IsFinite(distNm) || distNm <= 0f || distNm > 3000f || leadStrike._targetGeoPos.IsInvalid())
+            {
+                PlottingTable table = leadStrike._ownTaskforce?.PlottingTable;
+                if (table?.LocalVehicles != null && leadStrike._initialTargets != null && leadStrike._initialTargets.Count > 0)
+                {
+                    ObjectBase tgt0 = leadStrike._initialTargets[0];
+                    if (tgt0 != null && table.LocalVehicles.TryGetValue(tgt0, out Vehicle trk) && trk?.KnownUnityPosition.HasValue == true)
+                    {
+                        distNm = Vector3.Distance(refBase.transform.position, trk.KnownUnityPosition.Value) * AirOpsReachMath.NmiPerUnity;
+                        leadStrike._targetGeoPos = Utils.worldPositionFromUnityToLongLat(trk.KnownUnityPosition.Value, Globals._currentCenterTile);
+                    }
+                }
+            }
+            if (!float.IsFinite(distNm) || distNm < 0f || distNm > 3000f)
+                distNm = 200f;
             float standoffNm = elementKind == AirOpsPackageElementKind.Jam ? 40f : 35f;
             float wepFlightSec = elementKind == AirOpsPackageElementKind.Sead
                 ? (standoffNm / DefaultArmSpeedKt) * 3600f
@@ -1215,6 +1230,7 @@ namespace SPEAR.AirOps.Patches
 
             bool anyAliveTracked = false;
             float closestDistNm = float.MaxValue;
+            float closestLiveDistNm = float.MaxValue;
             Vector3 bestPos = Vector3.zero;
             Vector3 basePos = airbase != null ? airbase.transform.position : Vector3.zero;
 
@@ -1222,7 +1238,7 @@ namespace SPEAR.AirOps.Patches
             {
                 ObjectBase candidate = kv.Key;
                 Vehicle track = kv.Value;
-                if (candidate == null || candidate.IsDestroyed || track == null || track.IsDormant.Value)
+                if (candidate == null || candidate.IsDestroyed || track == null)
                     continue;
 
                 bool inCluster = (pkg != null && ListContainsInt(pkg.TargetClusterUids, candidate.UniqueID)) ||
@@ -1230,14 +1246,19 @@ namespace SPEAR.AirOps.Patches
                 if (!inCluster)
                     continue;
 
+                // Dormant tracks are temporarily out of sensor contact (e.g., target entered EMCON or
+                // recon turned away), NOT confirmed sunk. Keep the held strike alive and only refresh
+                // _targetGeoPos from live (non-dormant) tracks.
                 anyAliveTracked = true;
                 if (track.KnownUnityPosition.HasValue)
                 {
                     Vector3 pos = track.KnownUnityPosition.Value;
                     float distNm = Vector3.Distance(basePos, pos) * AirOpsReachMath.NmiPerUnity;
                     if (distNm < closestDistNm)
-                    {
                         closestDistNm = distNm;
+                    if (!track.IsDormant.Value && distNm < closestLiveDistNm)
+                    {
+                        closestLiveDistNm = distNm;
                         bestPos = pos;
                         hasRefreshedGeo = true;
                     }
@@ -1251,7 +1272,7 @@ namespace SPEAR.AirOps.Patches
                 refreshedGeo = Utils.worldPositionFromUnityToLongLat(bestPos, Globals._currentCenterTile);
 
             // Reach check against the held element's own strike loadout profile (never an escort AAM task).
-            if (hasRefreshedGeo && airbase != null && tasks != null && tasks.Count > 0)
+            if (closestDistNm < float.MaxValue && airbase != null && tasks != null && tasks.Count > 0)
             {
                 PendingLaunchTask sample = null;
                 FlightDeck airbaseDeck = airbase._obp?._flightDeck;
