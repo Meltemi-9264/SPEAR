@@ -1567,8 +1567,7 @@ namespace SPEAR.AirOps.Patches
             tag.AssignedTankerUid = tanker.UniqueID;
 
             bool anyRefuelingOrNeeding = false;
-            bool anyCurrentlyRefueling = false;
-            bool anyNearTanker = false;
+            bool anyRendezvousReached = false;
             float standoffNm = strike._transitionEndFromTargetNM > 0f ? strike._transitionEndFromTargetNM : 0f;
             ObjectBase fallbackHome = strike._participatingAirBases != null && strike._participatingAirBases.Count > 0
                 ? strike._participatingAirBases[0]
@@ -1576,15 +1575,19 @@ namespace SPEAR.AirOps.Patches
 
             AssignOutboundRefuelToList(
                 strike, tag, strike._attackAircraft, tanker, standoffNm, fallbackHome,
-                track.StartedAnyRefuel, ref anyRefuelingOrNeeding, ref anyCurrentlyRefueling, ref anyNearTanker);
+                track.StartedAnyRefuel, ref anyRefuelingOrNeeding, ref anyRendezvousReached);
             AssignOutboundRefuelToList(
                 strike, tag, strike._escortFighters, tanker, standoffNm, fallbackHome,
-                track.StartedAnyRefuel, ref anyRefuelingOrNeeding, ref anyCurrentlyRefueling, ref anyNearTanker);
+                track.StartedAnyRefuel, ref anyRefuelingOrNeeding, ref anyRendezvousReached);
 
-            if (anyCurrentlyRefueling)
+            // Latch rendezvous timer and StartedAnyRefuel strictly once an aircraft arrives within
+            // OutboundTankerCloseNm or enters contact/holding/transfer (never on distant transit orders).
+            if (anyRendezvousReached)
+            {
                 track.StartedAnyRefuel = true;
-            if ((anyNearTanker || anyCurrentlyRefueling) && track.NearTankerStartSec < 0.0)
-                track.NearTankerStartSec = now;
+                if (track.NearTankerStartSec < 0.0)
+                    track.NearTankerStartSec = now;
+            }
             _outboundRefuelTracks[strike._id] = track;
 
             bool timedOutAtTanker = track.NearTankerStartSec >= 0.0 && (now - track.NearTankerStartSec) >= OutboundRefuelMaxDurationSec;
@@ -1615,8 +1618,7 @@ namespace SPEAR.AirOps.Patches
             ObjectBase fallbackHome,
             bool trackStartedAnyRefuel,
             ref bool anyRefuelingOrNeeding,
-            ref bool anyCurrentlyRefueling,
-            ref bool anyNearTanker)
+            ref bool anyRendezvousReached)
         {
             if (list == null)
                 return;
@@ -1632,13 +1634,15 @@ namespace SPEAR.AirOps.Patches
 
                 float distToTankerNm = (float)ac._geoPosition.GetDistance(tanker._geoPosition) * AirOpsReachMath.NmiPerUnity;
                 bool nearTanker = distToTankerNm <= OutboundTankerCloseNm;
-                if (nearTanker)
-                    anyNearTanker = true;
+                bool activeAtTanker = ac.ActiveRefuelTask != null &&
+                                      ac.ActiveRefuelTask.Phase != AerialRefuelPhase.None &&
+                                      ac.ActiveRefuelTask.Phase != AerialRefuelPhase.Joining;
+                if (nearTanker || activeAtTanker)
+                    anyRendezvousReached = true;
 
                 if (ac.ActiveRefuelTask != null)
                 {
                     anyRefuelingOrNeeding = true;
-                    anyCurrentlyRefueling = true;
                     continue;
                 }
 
@@ -1646,7 +1650,6 @@ namespace SPEAR.AirOps.Patches
                 if (ord != null && ord.OrderType == Order.Type.Refuel && ord.TargetUnit == tanker)
                 {
                     anyRefuelingOrNeeding = true;
-                    anyCurrentlyRefueling = true;
                     continue;
                 }
 
@@ -1681,10 +1684,7 @@ namespace SPEAR.AirOps.Patches
 
                 ac.setOrder(Order.Type.Refuel, tanker, displayOrderText: false);
                 if (ac._userRoot?.GetRefuelTask(tanker) != null)
-                {
                     anyRefuelingOrNeeding = true;
-                    anyCurrentlyRefueling = true;
-                }
             }
         }
 
