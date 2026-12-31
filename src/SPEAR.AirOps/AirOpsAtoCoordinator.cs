@@ -51,6 +51,8 @@ namespace SPEAR.AirOps
             public bool HasMissile;
             public float MaxMissileStandoffNm;
             public float MissileSpeedKt;
+            public int MissileWeaponCount;
+            public string MissileLoadoutName;
             public AirOpsReachResult MissileReach;
             public float MissileCruiseKt;
             public float MissileSpotSec;
@@ -83,6 +85,7 @@ namespace SPEAR.AirOps
             public float ChosenStandoffNm;
             public float ChosenWeaponFlightSec;
             public float ChosenOrganicRadiusNm;
+            public string ChosenLoadoutName;
             public AerialRefuelingEquipment ChosenReceiverEq;
             public bool NeedsOutboundRefuel;
             public float OutboundRefuelSec;
@@ -205,7 +208,8 @@ namespace SPEAR.AirOps
 
                 // Evaluate every operational carrier/airbase in the taskforce against this cluster.
                 EvaluateAllBasesForCluster(
-                    tf, seedPos, isDark, timingsMult, _scratchBases, _scratchBaseEvals,
+                    tf, seedPos, isDark, timingsMult, maxTier, maxSamRangeNm, seed is Vessel,
+                    _scratchBases, _scratchBaseEvals,
                     out int anchorIdx, out float anchorReadySec);
 
                 if (anchorIdx < 0)
@@ -602,6 +606,8 @@ namespace SPEAR.AirOps
                     tag.IsMultiAxisPackage = isMultiAxis;
                     tag.AssignedTankerUid = assignedForwardTankerUid;
                     tag.PlannedWeaponFlightSec = ev.ChosenWeaponFlightSec;
+                    tag.PreferredLoadoutName = ev.ChosenLoadoutName ?? string.Empty;
+                    tag.PlannedMainWingCount = totalWings;
                 }
 
                 tf._airStrikes.Add(strike);
@@ -777,6 +783,9 @@ namespace SPEAR.AirOps
             Vector3 seedPos,
             bool isDark,
             float timingsMult,
+            AirOpsSamThreatTier maxTier,
+            float maxSamRangeNm,
+            bool isNavalTarget,
             List<ObjectBase> bases,
             List<BaseEval> output,
             out int anchorIdx,
@@ -798,17 +807,65 @@ namespace SPEAR.AirOps
                 if (!ev.HasBomb && !ev.HasMissile && !ev.HasArm && !ev.HasJam)
                     continue;
 
-                int idx = output.Count;
                 output.Add(ev);
+            }
 
-                // Prefer the earliest ready+transit base that offers a main strike loadout as package anchor.
+            // 1) Against Medium/Heavy area-SAM naval clusters, prefer the earliest viable AShM base
+            //    as package anchor so fast-readying dumb-bomb Strike does not push AShMs past the 1200 s delta.
+            if (AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(isNavalTarget, maxTier))
+            {
+                for (int i = 0; i < output.Count; i++)
+                {
+                    BaseEval ev = output[i];
+                    if (!ev.HasMissile || !AirOpsStrikePlanMath.IsMissileViableAgainstTier(maxTier, maxSamRangeNm, true, ev.MaxMissileStandoffNm))
+                        continue;
+
+                    float sec = ComputeReadyPlusTransitSec(
+                        ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec,
+                        EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker);
+                    if (sec < anchorReadySec)
+                    {
+                        anchorReadySec = sec;
+                        anchorIdx = i;
+                    }
+                }
+                if (anchorIdx >= 0)
+                    return;
+            }
+
+            // 2) Heavy area-SAM fallback when no viable standoff missile exists: anchor on SEAD.
+            if (AirOpsTotAndMarshalMath.ShouldPreferSeadAnchorFallback(isNavalTarget, maxTier))
+            {
+                for (int i = 0; i < output.Count; i++)
+                {
+                    BaseEval ev = output[i];
+                    if (!ev.HasArm)
+                        continue;
+
+                    float sec = ComputeReadyPlusTransitSec(
+                        ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec,
+                        EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                    if (sec < anchorReadySec)
+                    {
+                        anchorReadySec = sec;
+                        anchorIdx = i;
+                    }
+                }
+                if (anchorIdx >= 0)
+                    return;
+            }
+
+            // 3) Default fallback: earliest ready+transit base that offers any main strike loadout.
+            for (int i = 0; i < output.Count; i++)
+            {
+                BaseEval ev = output[i];
                 if (ev.HasBomb || ev.HasMissile || ev.HasArm)
                 {
-                    float bestSec = ComputeBestMainReadyPlusTransitSec(ev, distNm);
+                    float bestSec = ComputeBestMainReadyPlusTransitSec(ev, ev.DistNm);
                     if (bestSec < anchorReadySec)
                     {
                         anchorReadySec = bestSec;
-                        anchorIdx = idx;
+                        anchorIdx = i;
                     }
                 }
             }
@@ -1006,6 +1063,7 @@ namespace SPEAR.AirOps
                 ev.ChosenStandoffNm = ev.MaxMissileStandoffNm;
                 ev.ChosenWeaponFlightSec = EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt);
                 ev.ChosenOrganicRadiusNm = ev.MissileOrganicRadiusNm;
+                ev.ChosenLoadoutName = ev.MissileLoadoutName ?? string.Empty;
                 ev.ChosenReceiverEq = ev.MissileReceiverEq;
             }
             else if (kind == AirOpsStrikeKind.Sead)
@@ -1016,6 +1074,7 @@ namespace SPEAR.AirOps
                 ev.ChosenStandoffNm = ev.MaxArmRangeNm;
                 ev.ChosenWeaponFlightSec = EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt);
                 ev.ChosenOrganicRadiusNm = ev.SeadOrganicRadiusNm;
+                ev.ChosenLoadoutName = string.Empty;
                 ev.ChosenReceiverEq = ev.SeadReceiverEq;
             }
             else
@@ -1026,6 +1085,7 @@ namespace SPEAR.AirOps
                 ev.ChosenStandoffNm = 0f;
                 ev.ChosenWeaponFlightSec = 0f;
                 ev.ChosenOrganicRadiusNm = ev.BombOrganicRadiusNm;
+                ev.ChosenLoadoutName = string.Empty;
                 ev.ChosenReceiverEq = ev.BombReceiverEq;
             }
 
@@ -1491,19 +1551,55 @@ namespace SPEAR.AirOps
                             targetDistNm, prof.OrganicCombatRadiusNm, prof.MaxStandoffWeaponNm,
                             prof.CanReceiveRefuel, airborneTanker, embarkedTanker, offloadKg,
                             prof.CruiseFuelKgPerNm, packageCount: 2, oneWayOrganicReachNm: prof.OneWayOrganicReachNm));
-                        if (r.IsReachable && (!eval.HasMissile || prof.MaxStandoffWeaponNm > eval.MaxMissileStandoffNm))
+                        if (r.IsReachable)
                         {
-                            eval.HasMissile = true;
-                            eval.MaxMissileStandoffNm = prof.MaxStandoffWeaponNm;
-                            eval.MissileSpeedKt = DefaultMissileSpeedKt;
-                            eval.MissileReach = r;
-                            eval.MissileCruiseKt = cruiseKt;
-                            eval.MissileSpotSec = spotSec;
-                            eval.MissileOrganicRadiusNm = prof.OrganicCombatRadiusNm;
-                            eval.MissileReceiverEq = prof.ReceiverEquipment;
-                            eval.MissileTanker = r.NeedsEmbarkedTankerLaunch
-                                ? new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq }
-                                : default;
+                            int missileCount = CountAsuwMissilesInLoadout(ld);
+                            bool shouldTake = false;
+                            if (!eval.HasMissile)
+                            {
+                                shouldTake = true;
+                            }
+                            else if (prof.MaxStandoffWeaponNm > eval.MaxMissileStandoffNm + 0.5f)
+                            {
+                                shouldTake = true;
+                            }
+                            else if (Math.Abs(prof.MaxStandoffWeaponNm - eval.MaxMissileStandoffNm) <= 0.5f)
+                            {
+                                if (!r.RequiresTanker && eval.MissileReach.RequiresTanker)
+                                {
+                                    shouldTake = true;
+                                }
+                                else if (r.RequiresTanker == eval.MissileReach.RequiresTanker)
+                                {
+                                    // Prefer >= 2 missiles over 1 when spot delta <= 900 s (e.g., Tu-22M2 AntiShip 2x Kh-22
+                                    // over 1x Kh-22 / 50 min and 3x Kh-22 / 80 min); otherwise prefer faster spotSec.
+                                    bool candMulti = missileCount >= 2;
+                                    bool curMulti = eval.MissileWeaponCount >= 2;
+                                    if (candMulti && !curMulti && spotSec <= eval.MissileSpotSec + 900f)
+                                        shouldTake = true;
+                                    else if (curMulti && !candMulti && eval.MissileSpotSec <= spotSec + 900f)
+                                        shouldTake = false;
+                                    else if (spotSec < eval.MissileSpotSec)
+                                        shouldTake = true;
+                                }
+                            }
+
+                            if (shouldTake)
+                            {
+                                eval.HasMissile = true;
+                                eval.MaxMissileStandoffNm = prof.MaxStandoffWeaponNm;
+                                eval.MissileSpeedKt = DefaultMissileSpeedKt;
+                                eval.MissileWeaponCount = missileCount;
+                                eval.MissileLoadoutName = ld.Name ?? string.Empty;
+                                eval.MissileReach = r;
+                                eval.MissileCruiseKt = cruiseKt;
+                                eval.MissileSpotSec = spotSec;
+                                eval.MissileOrganicRadiusNm = prof.OrganicCombatRadiusNm;
+                                eval.MissileReceiverEq = prof.ReceiverEquipment;
+                                eval.MissileTanker = r.NeedsEmbarkedTankerLaunch
+                                    ? new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq }
+                                    : default;
+                            }
                         }
                     }
 
@@ -1564,6 +1660,26 @@ namespace SPEAR.AirOps
             }
 
             return eval;
+        }
+
+        private static int CountAsuwMissilesInLoadout(Loadout ld)
+        {
+            if (ld?.AmmunitionAmounts == null)
+                return 0;
+
+            int count = 0;
+            foreach (KeyValuePair<string, int> kv in ld.AmmunitionAmounts)
+            {
+                if (kv.Value <= 0 || string.IsNullOrEmpty(kv.Key))
+                    continue;
+                AmmunitionParameters ap = AirOpsFuelAndReachHelper.GetCachedAmmoParams(kv.Key);
+                if (ap != null && ap._type == Ammunition.Type.Missile &&
+                    (ap._targetType == Ammunition.Target.ASuW || ap._secondaryTargetType == Ammunition.Target.ASuW))
+                {
+                    count += kv.Value;
+                }
+            }
+            return count;
         }
 
         private static float EstimateCruiseSpeedKt(VehicleTypeOnBoard vtob, Loadout ld, string nation, FlightDeck deck)

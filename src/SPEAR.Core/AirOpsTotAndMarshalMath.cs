@@ -348,6 +348,16 @@ namespace SPEAR.Core
             return false;
         }
 
+        public static bool ShouldPreferViableMissileAnchor(bool isNavalTarget, AirOpsSamThreatTier targetSamTier)
+        {
+            return isNavalTarget && targetSamTier >= AirOpsSamThreatTier.MediumAreaSam;
+        }
+
+        public static bool ShouldPreferSeadAnchorFallback(bool isNavalTarget, AirOpsSamThreatTier targetSamTier)
+        {
+            return targetSamTier == AirOpsSamThreatTier.HeavyAreaSam;
+        }
+
         private static bool IsFinite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);

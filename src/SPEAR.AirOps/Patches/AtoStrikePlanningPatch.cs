@@ -400,6 +400,10 @@ namespace SPEAR.AirOps.Patches
                         ini.writeValue(sectionName, "AirOpsRequestedSead", tag.RequestedSeadAircraft);
                     if (tag.AssignedTankerUid > 0)
                         ini.writeValue(sectionName, "AirOpsAssignedTankerUid", tag.AssignedTankerUid);
+                    if (!string.IsNullOrEmpty(tag.PreferredLoadoutName))
+                        ini.writeValue(sectionName, "AirOpsPreferredLoadout", tag.PreferredLoadoutName);
+                    if (tag.PlannedMainWingCount > 1)
+                        ini.writeValue(sectionName, "AirOpsMainWingCount", tag.PlannedMainWingCount);
                     if (pkg != null)
                     {
                         if (pkg.EwAxisCount > 0)
@@ -472,6 +476,8 @@ namespace SPEAR.AirOps.Patches
             int requestedJam = Math.Max(0, ini.readValue(sectionName, "AirOpsRequestedJam", 0));
             int requestedSead = Math.Max(0, ini.readValue(sectionName, "AirOpsRequestedSead", 0));
             int assignedTankerUid = Math.Max(0, ini.readValue(sectionName, "AirOpsAssignedTankerUid", 0));
+            string preferredLoadoutName = ini.readValue(sectionName, "AirOpsPreferredLoadout", string.Empty) ?? string.Empty;
+            int plannedMainWingCount = Math.Max(1, ini.readValue(sectionName, "AirOpsMainWingCount", 1));
             int ewAxisCount = Math.Max(0, ini.readValue(sectionName, "AirOpsEwAxisCount", 0));
             int forwardTankerUid = Math.Max(0, ini.readValue(sectionName, "AirOpsForwardTankerUid", 0));
             string clusterUidsRaw = ini.readValue(sectionName, "AirOpsTargetClusterUids", string.Empty);
@@ -501,6 +507,8 @@ namespace SPEAR.AirOps.Patches
             tag.RequestedJamAircraft = requestedJam;
             tag.RequestedSeadAircraft = requestedSead;
             tag.AssignedTankerUid = assignedTankerUid;
+            tag.PreferredLoadoutName = preferredLoadoutName;
+            tag.PlannedMainWingCount = plannedMainWingCount;
 
             if (tag.PackageId > 0)
             {
@@ -556,6 +564,7 @@ namespace SPEAR.AirOps.Patches
                 AirOpsRuntimeState.Reset();
                 CsgPackageAndTotPatch.Reset();
                 CapAndAlertPatch.Reset();
+                AirOpsFlightProfilePatch.Reset();
                 AirOpsRuntimeState.NeedsSaveLoadReset = false;
             }
         }

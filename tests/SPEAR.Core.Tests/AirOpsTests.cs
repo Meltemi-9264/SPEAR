@@ -10,6 +10,7 @@ internal static class AirOpsTests
         CheckStrikePlanMath();
         CheckCapAndAlertMath();
         CheckTotAndMarshalMath();
+        CheckWave1BStrikeFixesAndFlightProfile();
         CheckZeroGcAllocations();
     }
 
@@ -624,8 +625,140 @@ internal static class AirOpsTests
                     sum += 1f;
                 if (AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, false))
                     sum += 1f;
+                sum += AirOpsReachMath.ReconcileCruiseFuelKgPerKm(8.5f, 5000f, 500f, 360f);
+                if (AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.HeavyAreaSam))
+                    sum += 1f;
+                sum += AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+                    AirOpsSamThreatTier.HeavyAreaSam, 3, true, 2, 12, 2, 36);
+                var ingress = new AirOpsIngressProfileInput(
+                    AirOpsStrikeKind.Missile, 180f, 21.6f, 90f, true, 90f, 25000f, 200f, 165f, 16400f, -1f);
+                sum += AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in ingress, out _);
+                var egress = new AirOpsEgressProfileInput(true, 10f, 200f, 25000f);
+                sum += AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egress, out _);
             }
             return sum;
         }
+    }
+
+    private static void CheckWave1BStrikeFixesAndFlightProfile()
+    {
+        // Fix 1: Cruise-altitude fuel reconciliation caps inflated low-alt/climb rates against combat radius.
+        float normalRate = AirOpsReachMath.ReconcileCruiseFuelKgPerKm(3.0f, 5000f, 500f, 360f);
+        // radiusRate = 4500 / (2 * 360 * 1.852) = 3.3747 kg/km -> 1.10x cap = 3.7122 kg/km
+        Expect(Math.Abs(normalRate - 3.0f) < 0.001f, $"Normal cruise rate should pass through, got {normalRate}");
+
+        float inflatedRate = AirOpsReachMath.ReconcileCruiseFuelKgPerKm(8.2f, 5000f, 500f, 360f);
+        float expectedCap = (4500f / (2f * 360f * AirOpsReachMath.NmiToKm)) * 1.10f;
+        Expect(Math.Abs(inflatedRate - expectedCap) < 0.01f, $"Inflated climb rate must be capped at {expectedCap:0.00}, got {inflatedRate:0.00}");
+
+        Expect(AirOpsReachMath.ReconcileCruiseFuelKgPerKm(float.NaN, 5000f, 500f, 360f) > 0f,
+            "NaN cruise rate should fall back to radius rate.");
+        Expect(AirOpsReachMath.ReconcileCruiseFuelKgPerKm(0f, 400f, 500f, 360f) == 0f,
+            "Reserve >= maxFuel must return 0 when cruise rate is invalid.");
+        Console.WriteLine("PASS: ReconcileCruiseFuelKgPerKm normal/cap/NaN/reserve bounds");
+
+        // Fix 2: AShM anchor priority over dumb-bomb Strike on Medium/Heavy naval clusters.
+        Expect(AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.MediumAreaSam),
+            "MediumAreaSam naval cluster must prefer viable Missile anchor.");
+        Expect(AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.HeavyAreaSam),
+            "HeavyAreaSam naval cluster must prefer viable Missile anchor.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.PointDefense),
+            "PointDefense naval cluster should not force Missile anchor.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(false, AirOpsSamThreatTier.HeavyAreaSam),
+            "Land cluster should not force naval Missile anchor.");
+        Expect(AirOpsTotAndMarshalMath.ShouldPreferSeadAnchorFallback(true, AirOpsSamThreatTier.HeavyAreaSam),
+            "HeavyAreaSam fallback should anchor on SEAD.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldPreferSeadAnchorFallback(true, AirOpsSamThreatTier.MediumAreaSam),
+            "MediumAreaSam fallback should not force SEAD anchor.");
+        Console.WriteLine("PASS: AShM anchor priority and SEAD fallback predicates");
+
+        // Fix 3: Realistic ASuW missile salvo sizing (4-8 missile-carriers).
+        int heavyCapital = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.HeavyAreaSam, 3, true, 2, 12, 1, 36);
+        Expect(heavyCapital == 8, $"HeavyAreaSam + capital 1-wing should request 8, got {heavyCapital}");
+
+        int heavySplit = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.HeavyAreaSam, 3, true, 2, 12, 2, 36);
+        Expect(heavySplit == 4, $"HeavyAreaSam + capital 2-wing split should request 4/wing, got {heavySplit}");
+
+        int medSmall = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.MediumAreaSam, 2, false, 2, 12, 1, 36);
+        Expect(medSmall == 4, $"MediumAreaSam 2-ship cluster should request 4, got {medSmall}");
+
+        int medCapped = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.MediumAreaSam, 3, true, 2, 3, 1, 36);
+        Expect(medCapped == 3, $"Available airframes (3) must cap salvo size, got {medCapped}");
+
+        int lightConserve = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.PointDefense, 1, false, 1, 12, 1, 36);
+        Expect(lightConserve == 1, $"PointDefense single non-capital ship should conserve AShMs, got {lightConserve}");
+
+        int carrierLight = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.PointDefense, 1, true, 2, 12, 1, 36);
+        Expect(carrierLight == 4, $"Carrier target should request 4 carriers even at PointDefense, got {carrierLight}");
+        Console.WriteLine("PASS: ComputeAsuwMissileSalvoAircraftCount doctrine sizing and caps");
+
+        // Fix 4: Threat-based Hi-Lo-Lo-Hi ingress/egress flight profiles.
+        // Tu-22M2 Kh-22 (250 nmi, minLaunchAlt 10,000 ft) vs Bunker Hill 90 nmi SAM -> StandoffHigh
+        var kh22 = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 180f, 250f, 90f, true, 90f, 30000f, 200f, 10000f, 65000f, -1f);
+        float kh22Alt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh22, out AirOpsFlightProfileMode kh22Mode);
+        Expect(kh22Mode == AirOpsFlightProfileMode.StandoffHigh && kh22Alt >= 29000f,
+            $"Kh-22 must stay StandoffHigh near cruise, got mode={kh22Mode} alt={kh22Alt}");
+
+        // SEAD stays StandoffHigh
+        var sead = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Sead, 110f, 86f, 90f, true, 20f, 28000f, 200f, 50f, 85000f, 33000f);
+        float seadAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in sead, out AirOpsFlightProfileMode seadMode);
+        Expect(seadMode == AirOpsFlightProfileMode.StandoffHigh && seadAlt >= 32000f,
+            $"SEAD Kh-58 must stay StandoffHigh honoring TypicalFiringAlt, got mode={seadMode} alt={seadAlt}");
+
+        // Taifun Kh-59 (21.6 nmi, min 165 ft, max 16,400 ft) vs 90 nmi SAM:
+        // - High cruise far outside SAM edge (clearance = 60 nmi > lead ~21.5 nmi)
+        var kh59Far = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 150f, 21.6f, 90f, true, 60f, 25000f, 200f, 165f, 16400f, -1f);
+        float kh59FarAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh59Far, out AirOpsFlightProfileMode kh59FarMode);
+        Expect(kh59FarMode == AirOpsFlightProfileMode.PenetratingHiLoLoHi && kh59FarAlt == 25000f,
+            $"Kh-59 far outside SAM must cruise high, got mode={kh59FarMode} alt={kh59FarAlt}");
+
+        // - Dive low just outside SAM edge (clearance = 12 nmi <= lead ~21.5 nmi)
+        var kh59Edge = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 102f, 21.6f, 90f, true, 12f, 25000f, 200f, 165f, 16400f, -1f);
+        float kh59EdgeAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh59Edge, out _);
+        Expect(kh59EdgeAlt <= 400f, $"Kh-59 entering SAM edge must dive low, got {kh59EdgeAlt}");
+
+        // - Kh-29T (minLaunchAlt 650 ft) inside release range must lift floor above 650 ft
+        var kh29Release = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 15f, 16.2f, 25f, true, -10f, 25000f, 200f, 650f, 35000f, 33000f);
+        float kh29RelAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh29Release, out _);
+        Expect(kh29RelAlt >= 800f && kh29RelAlt <= 1200f,
+            $"Kh-29T inside release envelope must respect MinLaunchAltitude 650 ft + margin, got {kh29RelAlt}");
+
+        // - Kh-59 against undefended ship inside approach range clamps below MaxLaunchAlt (16,400 ft)
+        var kh59NoSam = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 25f, 21.6f, 0f, false, float.MaxValue, 25000f, 200f, 165f, 16400f, -1f);
+        float kh59NoSamAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh59NoSam, out _);
+        Expect(kh59NoSamAlt <= 15900f && kh59NoSamAlt >= 15000f,
+            $"Kh-59 vs undefended target must descend below 16,400 ft max launch alt, got {kh59NoSamAlt}");
+
+        // Egress: penetrating aircraft stays low inside SAM bubble, climbs to cruise once >= 5 nmi outside
+        var egressIn = new AirOpsEgressProfileInput(true, 2f, 200f, 25000f);
+        float egressInAlt = AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egressIn, out bool climbIn);
+        Expect(!climbIn && egressInAlt == 200f, $"Penetrating aircraft inside SAM egress must stay low, got {egressInAlt} climb={climbIn}");
+
+        var egressOut = new AirOpsEgressProfileInput(true, 6f, 200f, 25000f);
+        float egressOutAlt = AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egressOut, out bool climbOut);
+        Expect(climbOut && egressOutAlt == 25000f, $"Penetrating aircraft outside SAM egress must climb to cruise, got {egressOutAlt} climb={climbOut}");
+
+        var egressHigh = new AirOpsEgressProfileInput(true, -20f, 28000f, 28000f);
+        float egressHighAlt = AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egressHigh, out bool climbHigh);
+        Expect(climbHigh && egressHighAlt == 28000f, $"Standoff high aircraft must stay high on egress, got {egressHighAlt} climb={climbHigh}");
+
+        // Boundary NaN check
+        var nanInput = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Bomb, float.NaN, float.NaN, float.NaN, true, float.NaN, float.NaN);
+        float nanAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in nanInput, out _);
+        Expect(float.IsFinite(nanAlt) && nanAlt >= 50f, $"NaN ingress input produced invalid altitude {nanAlt}");
+        Console.WriteLine("PASS: AirOpsFlightProfileMath Hi-Lo-Lo-Hi, weapon envelopes, egress, and NaN safety");
     }
 }

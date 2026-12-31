@@ -108,6 +108,42 @@ namespace SPEAR.Core
             return value;
         }
 
+        /// <summary>
+        /// Reconciles a planned cruise-altitude burn rate (kg/km) with the same unrefueled
+        /// combat radius contract used during ATO planning so instantaneous mass/drag spikes
+        /// never trigger false departure fuel aborts during climb or marshaling.
+        /// </summary>
+        public static float ReconcileCruiseFuelKgPerKm(
+            float cruiseAltKgPerKm,
+            float maxFuelKg,
+            float reserveFuelKg,
+            float organicCombatRadiusNm)
+        {
+            float cruiseRate = SanitizePositive(cruiseAltKgPerKm);
+            float maxFuel = SanitizePositive(maxFuelKg);
+            float reserve = SanitizePositive(reserveFuelKg);
+            float radiusNm = SanitizePositive(organicCombatRadiusNm);
+
+            float radiusRate = 0f;
+            if (radiusNm > 0f && maxFuel > reserve)
+            {
+                float usableFuel = maxFuel - reserve;
+                float roundTripKm = 2f * radiusNm * NmiToKm;
+                if (roundTripKm > 0f && !float.IsInfinity(roundTripKm))
+                {
+                    float candidate = usableFuel / roundTripKm;
+                    if (!float.IsNaN(candidate) && !float.IsInfinity(candidate) && candidate > 0f)
+                        radiusRate = candidate;
+                }
+            }
+
+            if (cruiseRate > 0f && radiusRate > 0f)
+                return Math.Min(cruiseRate, radiusRate * 1.10f);
+            if (cruiseRate > 0f)
+                return cruiseRate;
+            return radiusRate;
+        }
+
         public static float ComputeUsableCombatRadiusNm(
             float organicCombatRadiusNm,
             float tacticalMargin = DefaultTacticalMarshalMargin)

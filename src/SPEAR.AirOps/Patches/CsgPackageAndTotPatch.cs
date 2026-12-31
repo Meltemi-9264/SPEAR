@@ -144,9 +144,20 @@ namespace SPEAR.AirOps.Patches
             bool isAto = AirOpsRuntimeState.IsAtoPlannedStrike(strike);
             AirOpsStrikeTag tag = isAto ? AirOpsRuntimeState.GetOrCreateStrikeTag(strike) : null;
 
-            // Preserve planned CSG support counts for ATO Jam/SEAD elements.
+            // Preserve planned CSG support counts for ATO Jam/SEAD elements, prioritize planned
+            // missile loadout at index 0, and size ASuW missile salvos realistically (4-8 carriers).
             if (isAto && tag != null)
             {
+                if (!string.IsNullOrEmpty(tag.PreferredLoadoutName) && strike._airstrikeLoadoutsPool != null)
+                {
+                    for (int p = strike._airstrikeLoadoutsPool.Count - 1; p >= 0; p--)
+                    {
+                        if (string.Equals(strike._airstrikeLoadoutsPool[p], tag.PreferredLoadoutName, StringComparison.OrdinalIgnoreCase))
+                            strike._airstrikeLoadoutsPool.RemoveAt(p);
+                    }
+                    strike._airstrikeLoadoutsPool.Insert(0, tag.PreferredLoadoutName);
+                }
+
                 if (strike._type == AirStrike.Type.Jam && tag.RequestedJamAircraft > 0)
                 {
                     int capped = Math.Min(36, Math.Min(strike._maxVehicles, tag.RequestedJamAircraft));
@@ -158,6 +169,33 @@ namespace SPEAR.AirOps.Patches
                     int capped = Math.Min(36, Math.Min(strike._maxVehicles, tag.RequestedSeadAircraft));
                     if (capped > 0)
                         strike._airstrikeVehiclesToLaunch = capped;
+                }
+                else if (strike._type == AirStrike.Type.Missile)
+                {
+                    InspectNavalTargets(strike, out int targetVesselCount, out bool hasCarrierOrCapital);
+                    if (targetVesselCount > 0)
+                    {
+                        int mainWingCount = tag.PlannedMainWingCount > 0 ? tag.PlannedMainWingCount : 1;
+                        if (tag.PackageId > 0 && AirOpsRuntimeState.TryGetPackage(tag.PackageId, out AtoPackageState pkg) &&
+                            pkg.MainWingStrikeIds.Count > mainWingCount)
+                        {
+                            mainWingCount = pkg.MainWingStrikeIds.Count;
+                        }
+
+                        int availableMissileAircraft = CountAvailableMissileAircraftForStrike(strike, tag);
+                        int sized = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+                            tag.PlannedSamTier,
+                            targetVesselCount,
+                            hasCarrierOrCapital,
+                            strike._airstrikeVehiclesToLaunch,
+                            availableMissileAircraft,
+                            mainWingCount,
+                            strike._maxVehicles);
+                        if (sized > strike._airstrikeVehiclesToLaunch || (availableMissileAircraft > 0 && sized <= availableMissileAircraft))
+                            strike._airstrikeVehiclesToLaunch = sized;
+                        if (availableMissileAircraft > 0 && availableMissileAircraft < strike._airstrikeVehiclesToLaunch)
+                            strike._allowPartial = true;
+                    }
                 }
             }
 
@@ -847,6 +885,96 @@ namespace SPEAR.AirOps.Patches
             return (int)kind;
         }
 
+        private static void InspectNavalTargets(AirStrike strike, out int vesselCount, out bool hasCarrierOrCapital)
+        {
+            vesselCount = 0;
+            hasCarrierOrCapital = false;
+            List<ObjectBase> list = (strike._currentTargets != null && strike._currentTargets.Count > 0)
+                ? strike._currentTargets
+                : strike._initialTargets;
+            if (list == null)
+                return;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!(list[i] is Vessel v) || v.IsDestroyed)
+                    continue;
+
+                vesselCount++;
+                if (v.HasRole(ObjectBaseParameters.UnitRoles.Carrier) ||
+                    v.HasRole(ObjectBaseParameters.UnitRoles.CVL) ||
+                    v.HasRole(ObjectBaseParameters.UnitRoles.CVS) ||
+                    (v.VP != null && v.VP._displacement >= 9000f))
+                {
+                    hasCarrierOrCapital = true;
+                }
+            }
+        }
+
+        private static int CountAvailableMissileAircraftForStrike(AirStrike strike, AirOpsStrikeTag tag)
+        {
+            if (strike?._participatingAirBases == null || strike._airstrikeLoadoutsPool == null)
+                return 0;
+
+            int seadReserveBudget = tag != null && tag.PlannedSamTier >= AirOpsSamThreatTier.MediumAreaSam
+                ? (tag.RequestedSeadAircraft > 0 ? Math.Min(4, tag.RequestedSeadAircraft) : 2)
+                : 0;
+
+            int total = 0;
+            for (int b = 0; b < strike._participatingAirBases.Count; b++)
+            {
+                ObjectBase ab = strike._participatingAirBases[b];
+                FlightDeck deck = ab?._obp?._flightDeck;
+                if (deck?._vehiclesOnBoard == null)
+                    continue;
+
+                for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+                {
+                    VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                    if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                        vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                    {
+                        continue;
+                    }
+
+                    bool hasPoolLoadout = false;
+                    bool alsoSuppliesSead = false;
+                    int bestAvail = 0;
+                    for (int l = 0; l < vtob.Loadouts.Count; l++)
+                    {
+                        Loadout ld = vtob.Loadouts[l];
+                        if (ld == null || ld.Available.Value < 1)
+                            continue;
+                        if (ld._loadoutCapabilities._hasARM)
+                            alsoSuppliesSead = true;
+                        for (int p = 0; p < strike._airstrikeLoadoutsPool.Count; p++)
+                        {
+                            if (string.Equals(ld.Name, strike._airstrikeLoadoutsPool[p], StringComparison.OrdinalIgnoreCase))
+                            {
+                                hasPoolLoadout = true;
+                                if (ld.Available.Value > bestAvail)
+                                    bestAvail = ld.Available.Value;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!hasPoolLoadout)
+                        continue;
+
+                    int count = Math.Min(vtob.Numbers, bestAvail);
+                    if (alsoSuppliesSead && seadReserveBudget > 0)
+                    {
+                        int reserve = Math.Min(seadReserveBudget, Math.Max(0, count - 4));
+                        count -= reserve;
+                        seadReserveBudget -= reserve;
+                    }
+                    total += count;
+                }
+            }
+            return total;
+        }
+
         private static void AggregateDeckThroughput(
             List<ObjectBase> bases,
             out int groundCrews,
@@ -1475,7 +1603,7 @@ namespace SPEAR.AirOps.Patches
             if (availableTanker != null && tag != null && tag.NeedsOutboundRefuelLeg)
             {
                 float toTankerKm = AerialRefuelPlanning.Km(ac._geoPosition, availableTanker._geoPosition);
-                return ac.FuelForDistanceAtCruise(toTankerKm) + reserveKg;
+                return AirOpsFuelAndReachHelper.EstimateFuelForDistanceAtPlannedCruiseKg(ac, toTankerKm) + reserveKg;
             }
 
             float distToTargetKm = AerialRefuelPlanning.Km(ac._geoPosition, strike._targetGeoPos);
@@ -1486,7 +1614,7 @@ namespace SPEAR.AirOps.Patches
             float returnKm = home != null ? AerialRefuelPlanning.Km(strike._targetGeoPos, home._geoPosition) : outboundKm;
             returnKm = Math.Max(0f, returnKm - releaseOffsetKm);
 
-            return ac.FuelForDistanceAtCruise(outboundKm + returnKm) + reserveKg;
+            return AirOpsFuelAndReachHelper.EstimateFuelForDistanceAtPlannedCruiseKg(ac, outboundKm + returnKm) + reserveKg;
         }
 
         private static AirOpsStrikeKind ToMarshalStrikeKind(AirStrike.Type type)
@@ -1757,7 +1885,7 @@ namespace SPEAR.AirOps.Patches
             float outboundKm = Math.Max(0f, distToTargetKm - releaseOffsetKm);
             float returnKm = home != null ? AerialRefuelPlanning.Km(strike._targetGeoPos, home._geoPosition) : outboundKm;
             returnKm = Math.Max(0f, returnKm - releaseOffsetKm);
-            return ac.FuelForDistanceAtCruise(outboundKm + returnKm) + ac.ReserveFuelKg;
+            return AirOpsFuelAndReachHelper.EstimateFuelForDistanceAtPlannedCruiseKg(ac, outboundKm + returnKm) + ac.ReserveFuelKg;
         }
 
         private static void HoldNonRefuelingAtAnchor(List<ObjectBase> list, GeoPosition anchor)

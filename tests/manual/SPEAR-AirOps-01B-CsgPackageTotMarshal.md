@@ -16,18 +16,20 @@
 
 ## Verified OOB & Geometry
 
+- **Theater:** Coastal South China Sea (`LoadBackgroundData=True`, `MapCenterLatitude=15.00`, `MapCenterLongitude=114.00`, `Difficulty=2`).
 - **Blue (`Taskforce1`, Player — `HeavyAreaSam` target cluster + manual carrier):**
-  - `usn_cg_bunker_hill` (`Variant1`, CG-52, `usn_rim-66h` **`90 nmi` `HeavyAreaSam`**) at `10.50, 113.00`
-  - `usn_ddg_kidd` (`Variant1`, DD-993, `usn_rim-66b` escort, `~14.8 nmi` NE — inside `25 nmi` cluster radius) at `10.65, 113.20`
-  - `usn_ff_knox` (`Variant1`, FF-1052, `usn_rim-7` point defense, `~11.6 nmi` ESE — inside cluster radius) at `10.42, 113.18`
-  - `usn_cv_forrestal_75` (`Variant1`, CV-59, manual player carrier aft) at `9.20, 111.70` *(must remain manual; also supplies plausible enemy air threat for Red escort sizing)*
-  - `1× usn_e-2c` (`LoadoutVariant=AEW`, `SquadronReference=Default`) at `11.50, 113.90, 30000 ft`
-  - `2× usn_f-14a` (`LoadoutVariant=AirToAir`, `SquadronReference=Default`) inbound at `12.60, 115.00, 22000 ft` heading NE toward Red CSG
-- **Red (`Taskforce2`, Hostile AI — 2-carrier CSG + 2 tankers):**
-  - `wp_cv_orel` (`Variant1`, CVN-12 Vilnus: `24× wp_mig-23a`, `12× wp_taifun`, `4× wp_taifun_ew`, `4× wp_p-42_rldn`, `6× wp_p-42`, `8× wp_ka-27`) at `13.50, 116.45` (`~271 nmi` from `Bunker Hill`)
-  - `wp_cv_orel` (`Variant2`, CVN-23 Riga: identical complement on `Squadron2/3/4/7`) at `14.15, 115.55` (`~265 nmi` from `Bunker Hill`, `~65 nmi` separation from CVN-12)
-  - `2× wp_taifun` (`LoadoutVariant=Tanker`, `UnlimitedFuel=False`, `SupplySystem_UseLoadoutFuelAsCargo=True`, `HomeBase=Taskforce2Vessel1`/`Taskforce2Vessel2`) orbiting aft at `22,000 ft`
-  - `1× wp_p-42_rldn` (`LoadoutVariant=AEW`, `RadarsActive=True`, `HomeBase=Taskforce2Vessel1`) at `12.00, 114.60, 30000 ft` so Red naturally detects and tracks Blue without artificial plotting
+  - `usn_cg_bunker_hill` (`Variant1`, CG-52, `usn_rim-66h` **`90 nmi` `HeavyAreaSam`**) at `14.50, 115.20`
+  - `usn_ddg_kidd` (`Variant1`, DD-993, `usn_rim-66b` escort) at `14.65, 115.40`
+  - `usn_ff_knox` (`Variant1`, FF-1052, `usn_rim-7` point defense) at `14.42, 115.38`
+  - `usn_cv_forrestal_75` (`Variant1`, CV-59, manual player carrier aft) at `13.40, 114.20` *(must remain manual)*
+  - `1× usn_e-2c` (`LoadoutVariant=AEW`, `SquadronReference=Default`) at `15.40, 116.00, 30000 ft`
+  - `2× usn_f-14a` (`LoadoutVariant=AirToAir`, `SquadronReference=Default`) inbound at `16.80, 116.60, 22000 ft` heading NE toward Red CSG
+- **Red (`Taskforce2`, Hostile AI — 2 trimmed `wp_cv_orel` carriers + Cam Ranh Bay `wp_airbase_1` + 2 tankers + AEW):**
+  - `wp_cv_orel` (`Variant1`, TAVKR Vilnius, `CustomAirGroup=True`, `FlightDeck_SuppressDefaultASWPreparation=True`: `8× wp_mig-23a`, `12× wp_taifun`, `4× wp_taifun_ew`, `2× wp_p-42_rldn`) at `18.00, 117.50`
+  - `wp_cv_orel` (`Variant2`, TAVKR Riga, identical trimmed airwing on `Squadron2/3`) at `18.50, 116.50`
+  - `wp_airbase_1` (`Default`, `Nation=Soviet`, Cam Ranh Bay flat coastal land `11.998, 109.219, grounded`, `119 ft MSL`, `CustomAirGroup=True`, `FlightDeck_SuppressDefaultASWPreparation=True`: `12× wp_tu-22m2` Kh-22, `4× wp_tu-16p` EW)
+  - `2× wp_taifun` (`LoadoutVariant=Tanker`, `UnlimitedFuel=False`, `HomeBase=Taskforce2Vessel1`/`Taskforce2Vessel2`) orbiting aft at `22,000 ft`
+  - `1× wp_p-42_rldn` (`LoadoutVariant=AEW`, `RadarsActive=True`, `HomeBase=Taskforce2Vessel1`) at `16.30, 116.30, 30000 ft`
 - **Mission difficulty:** `Difficulty=2` (`300 s` / `5 min` operational cadence; optional spot-checks at `Difficulty=0` = `480 s` and `Difficulty=4` = `120 s`).
 
 ## Test Case Table
@@ -50,6 +52,8 @@
 | 14 | Edge case: target-sunk deck abort & sibling-safe `Finish()` | Destroy all plotted targets in cluster while held on deck (`destroy_unit`); separately verify shared `SEAD`/`Jam` survives when one sibling wing finishes early. | Held `launchAllowed=false` batch targeting destroyed cluster; 2-wing package with 1 finished wing. | Held deck tasks abort cleanly (`DECK_BARRIER_ABORT_TARGET`) with zero wasted launches and decremented counters; sibling wing finish keeps shared `SEAD`/`Jam` alive. | **PASS** *(Live 2026-12-31: `destroy_unit(57)` `Forrestal` triggered `DECK_BARRIER_ABORT_TARGET_INVALID` on `Pkg #2` `SEAD 5` & `Jam 4` (`T=404.37s`, `deckAbortCount: 2`), cascading `MARSHAL_ABORT_RTB` on `2` & `3`, while `Pkg #1` (`0, 1, 6, 7`) stayed 100% alive with `0` aborts)* |
 | 15 | Edge case: lone-tanker Joker guard & `#123` EW pair leader-loss promotion | Destroy 1 tanker + lower a Red CAP fighter near Joker (`set_aircraft_fuel`); separately destroy lead jet of a paired `KeepPairedAxisFormation` EW pair. | `1` lone tanker + `anyCapOrRecoveryNearJoker == true`; paired EW wingman surviving leader destruction. | Lone tanker stays aft (does not push forward); surviving EW wingman clears `isPairedWingman=false` and `pairedLeaderId=0` and resumes racetrack control cleanly. | **PASS** *(Live 2026-12-31: `destroy_unit(238)` + `MiG-23A 258` at `0.28` fuel held lone tanker `233` aft refueling `258` (`forwardTankerAssignments: 0`); `destroy_unit(1916)` on 2-ship `Ko-45E EW` racetrack leader promoted wingman `1923` cleanly to `isLeader: true, isPairedWingman: false, pairedLeaderId: 0` on active `EwRT_WP1`)* |
 | 16 | Edge case: `PointDefense`-only EW zero-spawn gate (`#123`) | Force-plot only `usn_ff_knox` (`RIM-7` point defense) and evaluate strike planning. | `PlannedSamTier == PointDefense`. | `requestedJamAircraft == 0`; zero `Type.Jam` EW support aircraft spawned against point-defense-only target. | **PASS** *(Live 2026-12-31: against isolated `Knox` `samStaticMaxRangeNm: 4.5`, planned `samTier: PointDefense`, `requestedJamAircraft: 0`, `supportStrikeIds: []`, `ewAxisCount: 0`)* |
+| 17 | End-to-end AShM anchor priority, 4-ship salvo sizing & cruise-fuel marshal | Run coastal `01B` (`LoadBackgroundData=True`, `wp_airbase_1` + `2× wp_cv_orel`) through launch, marshal, transit, EW/SEAD, and missile salvo (`Difficulty=4`, `FlightDeckTimingsMode=Cheater`). | All 3 bases operational; Blue fleet plotted as `MediumAreaSam`. | Both packages select `Type.Missile` (`AntiShip` 2× Kh-22 on `Tu-22M2`, `AntiShipPrecision` Kh-59 on `Ko-45`), size 4-ship wings (no 2-ship trickle), and push on schedule with `0` false cruise-fuel aborts. | **PASS** *(Live 2026-12-31: `Pkg #1` & `Pkg #2` each pooled all 3 bases (`-50°/0°/+50°`), sized 4-ship `Tu-22M2` & `Ko-45` wings (`AirStrike 0`: 3× limited by remaining `Vilnius` airframes), spawned pooled `Tu-16P` EW / `Ko-45E` EW / `Ko-45` SEAD, and pushed all 10/10 strikes with `0` aborts, `0` scrubs, `Economy: 100/100`)* |
+| 18 | Threat-based Hi-Lo-Lo-Hi ingress/egress & end-to-end Kh-22 salvo | Track live altitudes and combat events from `T=0` to `T=2307s` as `Tu-22M2` (`StandoffHigh`) and `Ko-45` (`PenetratingHiLoLoHi`) close on Blue fleet. | `Bunker Hill` `90 nmi` SAM envelope + `Forrestal` carrier target. | Penetrating `Ko-45` cruises high outside SAM edge and dives to `200 ft` entering SAM edge; `Tu-22M2` stays high (`30.5–33k ft`), launches `AS-4` Kh-22 salvo without diving, and egresses high at cruise throttle. | **PASS** *(Live 2026-12-31: `AirStrike 4` 4× `Ko-45` cruised at `38,500 ft` outside SAM edge then dove to `200.0 ft @ 495 kt`; `AirStrike 5` 4× `Tu-22M2` fired **8× `AS-4` Kh-22** at `Forrestal` from `30,507–30,543 ft` — `RIM-7E` killed 1, `AN/SLQ-17` soft-killed 1 (`440m` wide), **4 direct hits** sank/destroyed `Forrestal` at `T=2303s` — and egressed high at `32,501 ft, telegraph=2`; `AirStrike 2` 4× `Tu-22M2` held `33,000 ft`. Follow-up note: `DefaultMissileSpeedKt=550 kt` caused `Kh-22` to launch early with `totErr=443.6s` — real `Kh-22` cruises at ~2,000 kt.)* |
 
 ## `SeaPowerAgyMCP` Probe Notes
 

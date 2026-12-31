@@ -26,13 +26,82 @@ namespace SPEAR.AirOps
     {
         private static readonly Dictionary<string, AmmunitionParameters> _ammoParamCache =
             new Dictionary<string, AmmunitionParameters>(64, System.StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<(string FileName, string Loadout, string Nation), float> _combatRadiusNmCache =
+            new Dictionary<(string, string, string), float>(64);
 
         internal static void ResetCache()
         {
             _ammoParamCache.Clear();
+            _combatRadiusNmCache.Clear();
         }
 
-        private static AmmunitionParameters GetCachedAmmoParams(string ammoKey)
+        /// <summary>
+        /// Computes cruise fuel required for <paramref name="distanceKm"/> using the aircraft's
+        /// planned cruise altitude (not current climb/marshal altitude, which vanilla
+        /// Aircraft.RefreshFuelRates() substitutes once airborne) reconciled with
+        /// LoadoutSummary.GetCombatRadiusNmi().
+        /// </summary>
+        internal static float EstimateFuelForDistanceAtPlannedCruiseKg(Aircraft ac, float distanceKm)
+        {
+            if (ac == null || ac.Ap == null || float.IsNaN(distanceKm) || float.IsInfinity(distanceKm) || distanceKm <= 0f)
+                return 0f;
+
+            float peakAltUnity = ac.PeakEfficiencyAltitude();
+            float cruiseAltM = peakAltUnity >= 0f
+                ? peakAltUnity * SpearUnits.MetersPerUnity
+                : ac.Ap._cruiseAltitudeFeet * 0.3048f;
+            if (float.IsNaN(cruiseAltM) || float.IsInfinity(cruiseAltM) || cruiseAltM < 0f)
+                cruiseAltM = Mathf.Max(0f, ac.Ap._cruiseAltitudeFeet * 0.3048f);
+
+            float ceilUnity = ac.ReachableCeilingAltitude();
+            if (ceilUnity > 0f && !float.IsNaN(ceilUnity) && !float.IsInfinity(ceilUnity))
+            {
+                float ceilM = ceilUnity * SpearUnits.MetersPerUnity;
+                if (cruiseAltM > ceilM)
+                    cruiseAltM = ceilM;
+            }
+
+            AircraftPerfData perf = ac.Ap.Perf;
+            float cruiseKgPerKm = FuelPlanning.CruiseKgPerKm(ac.Ap, in perf, cruiseAltM, ac.Ap.Mass, ac.UsesThrottleSpeedSteps);
+
+            float organicRadiusNm = GetCachedCombatRadiusNm(ac);
+            float reconciledRate = AirOpsReachMath.ReconcileCruiseFuelKgPerKm(
+                cruiseKgPerKm, ac.Ap._maxFuel, ac.ReserveFuelKg, organicRadiusNm);
+
+            if (reconciledRate > 0f && !float.IsNaN(reconciledRate) && !float.IsInfinity(reconciledRate))
+                return distanceKm * reconciledRate;
+
+            return ac.FuelForDistanceAtCruise(distanceKm);
+        }
+
+        private static float GetCachedCombatRadiusNm(Aircraft ac)
+        {
+            if (ac?._obp == null)
+                return 0f;
+
+            string fileName = ac._obp._objectIniName ?? string.Empty;
+            string loadout = ac._obp._loadoutVariant ?? string.Empty;
+            string nation = ac._obp._nation ?? string.Empty;
+            var key = (fileName, loadout, nation);
+            if (_combatRadiusNmCache.TryGetValue(key, out float cached))
+                return cached;
+
+            string folder = !string.IsNullOrEmpty(ac._obp._objectIniFolder) ? ac._obp._objectIniFolder : "aircraft";
+            IniHandler unitIni = !string.IsNullOrEmpty(fileName)
+                ? Utils.GetSOP(folder, fileName)?._ini
+                : null;
+
+            float radiusNm = unitIni != null
+                ? LoadoutSummary.GetCombatRadiusNmi(unitIni, loadout, nation, verticalLaunch: false, keepTanks: false)
+                : 0f;
+            if (float.IsNaN(radiusNm) || float.IsInfinity(radiusNm) || radiusNm < 0f)
+                radiusNm = 0f;
+
+            _combatRadiusNmCache[key] = radiusNm;
+            return radiusNm;
+        }
+
+        internal static AmmunitionParameters GetCachedAmmoParams(string ammoKey)
         {
             if (string.IsNullOrEmpty(ammoKey))
                 return null;
