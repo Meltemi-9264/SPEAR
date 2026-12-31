@@ -5,7 +5,7 @@ Player guides live on the **[SPEAR GitHub Wiki](https://github.com/lynhan4530/SP
 ## Player Guides (GitHub Wiki)
 
 - [Getting Started](https://github.com/lynhan4530/SPEAR/wiki/Getting-Started) — Installation, mod load order, compatibility, and settings
-- [Pillars Overview](https://github.com/lynhan4530/SPEAR/wiki/Pillars-Overview) — Quick summary of all 9 active SPEAR modules
+- [Pillars Overview](https://github.com/lynhan4530/SPEAR/wiki/Pillars-Overview) — Quick summary of all 10 active SPEAR modules
 - [DynamicRCS](https://github.com/lynhan4530/SPEAR/wiki/DynamicRCS) — 3D aspect RCS, external stores, internal bays, plumes, and stealth warships
 - [DynamicIR](https://github.com/lynhan4530/SPEAR/wiki/DynamicIR) — Dual-band MWIR/LWIR thermal signatures, ship fires, weather, and IRST/FLIR
 - [CEC](https://github.com/lynhan4530/SPEAR/wiki/CEC) — 4-tier datalink sharing, realistic horizons, 1-hop relay, and battle-damage degradation
@@ -36,8 +36,8 @@ Player guides live on the **[SPEAR GitHub Wiki](https://github.com/lynhan4530/SP
 | AI *(Active — `[stable]`)* | [docs/internal/AI/](internal/AI/) |
 | BMD *(Planned)* | [docs/internal/BMD/](internal/BMD/) |
 | Damage *(Planned)* | [docs/internal/Damage/](internal/Damage/) |
-| AirOps *(Planned)* | [docs/internal/AirOps/](internal/AirOps/) |
-| Shared Core, Unit Reference, DCM Compat, Packaging & QA | [docs/internal/Shared/](internal/Shared/) ([UNIT_REFERENCE.md](internal/Shared/UNIT_REFERENCE.md)) |
+| AirOps *(Active — `[stable]`)* | [docs/internal/AirOps/](internal/AirOps/) |
+| Shared Core, Unit Reference, UI Localization, DCM Compat, Packaging & QA | [docs/internal/Shared/](internal/Shared/) ([UNIT_REFERENCE.md](internal/Shared/UNIT_REFERENCE.md), [UI_LOCALIZATION.md](internal/Shared/UI_LOCALIZATION.md)) |
 | Archived Changelog | [CHANGELOG_ARCHIVE.md](internal/Shared/CHANGELOG_ARCHIVE.md) |
 | Agent Plans & Specs | [docs/internal/superpowers/](internal/superpowers/) |
 

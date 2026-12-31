@@ -16,4 +16,10 @@ Translate templates before inserting dynamic values. Preserve format specifiers,
 
 ## Persisted options
 
-The AWS dropdown binds `DisplayOptions` and `DisplayIndex` to the UI. The index selects the corresponding original `SelectedOption`. The game continues to read and write the original values, including `Auto-SM`. The display index is transient. Never write the index or the translated label to an INI file. Coordinator names remain verbatim, even if a name happens to match a translatable label.
+The AWS dropdown binds `DisplayOptions` and `DisplayIndex` to the UI. The index selects the corresponding original `SelectedOption`. `DisplayValue` returns the localized label for known doctrine tokens while leaving unknown/inherited coordinator ship names verbatim. The game continues to read and write the original values, including `Auto-SM`. The display index is transient. Never write the index or the translated label to an INI file. Coordinator names remain verbatim, even if a name happens to match a translatable label.
+
+## Live Language-Switch Invariants
+
+- **`EwDrawerShell.RefreshLanguage()`:** Reuses `SetLayersOpen(layers)` after `EnsureAttached(overlay)` so `_layersPopover.Visibility` and `SyncLayersPopoverVisuals()` stay synchronized when switching language with the Map Overlays popover open. Passes `null, null` to `RegisterView(...)` so `slot.Title` and `slot.RailLabel` are not double-translated.
+- **`SpearText.HasIrLockLine(string)`:** Checks both English and registered localized IR lock prefixes (`IR Lock:` / `IR/RF Lock:` and translations) so `IrLockRangeUiPatch` never appends duplicate tooltip lines after switching languages mid-mission.
+- **Verified Live (`2026-12-31`, `0.47.0.0`, `DynamicEW-P1-TC01-Corridor-OffAxis-CEC.ini`):** Live `en` → `cn` → `fr` (English fallback) → `en` transitions verified via screenshots and `SPEAR.QA` probe across `SPEAR Settings`, EW drawer + Map Overlays popover, AWS doctrine items (`DisplayValue` localized, `ResolvedOption`/`SelectedOption` & ship names untouched), and IR lock-range formatting/duplicate guards with zero SPEAR errors.

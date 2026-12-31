@@ -64,6 +64,9 @@ See **[Getting Started](https://github.com/lynhan4530/SPEAR/wiki/Getting-Started
 
 All configuration options are stored in `BepInEx/config/com.spear.seapower.cfg`.
 
+### Languages / UI Localization
+SPEAR automatically follows *Sea Power*'s in-game language setting with safe English fallback—no separate config needed. **English** and **Simplified Chinese (`简体中文`)** are built in across settings, AWS doctrine, the EW drawer & map overlays, Unit Reference cards, live IR lock-range hover tooltips, alerts, and diagnostics. See [Getting Started](https://github.com/lynhan4530/SPEAR/wiki/Getting-Started#languages) for details.
+
 ---
 
 ## Roadmap — What We Are Building

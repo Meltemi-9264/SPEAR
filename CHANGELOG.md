@@ -1,11 +1,12 @@
 # SPEAR changelog
 
-## 0.47.0.0 — UI localization following the native game language
+## 0.47.0.0 — UI localization following the native game language (`PR #124`)
 
-- Add shared UI localization that follows Sea Power's saved language setting, with English fallback and Simplified Chinese as the first translation.
-- Localize settings, AWS doctrine controls, EW panels, unit and weapon reference cards, sensor information, alerts, menus, and diagnostics across CEC, EW, IR, RCS, radar, and seeker UI.
-- Separate translated display keys from English fallback text while preserving existing simulation values and persisted option values.
-- Add contributor guidance and offline tests for language selection, fallback behavior, formatting placeholders, and saved option values.
+- Add shared UI localization that follows Sea Power's saved language setting, with English fallback and Simplified Chinese (`简体中文`) as the first translation.
+- Localize settings (`F10 → SPEAR`), AWS doctrine controls (including resolved `DisplayValue` while preserving raw English INI tokens and coordinator ship names), EW panels & Map Overlays popover (staying synced across live language switches), unit and weapon reference cards, sensor information, alerts, menus, live IR lock-range hover tooltips (with cross-language duplicate-line guard), and diagnostics across CEC, EW, IR, RCS, radar, and seeker UI.
+- Restore the English `Diagnostics` button width (`95f`), separate translated display keys from English fallback text, and fix `tools/spear_qa.py` pillar-binding regex to recognize optional `BindPillar` defaults from `#131`.
+- Add contributor guidance (`docs/internal/Shared/UI_LOCALIZATION.md`) and offline tests for language selection, fallbacks, format placeholders, IR tooltip guards, and saved option values.
+- **Verification:** Offline CI passed + live `[stable]` QA (`DynamicEW-P1-TC01-Corridor-OffAxis-CEC.ini`, live switches `en` → `cn` → `fr` fallback → `en`, screenshots verified for English & Simplified Chinese settings, EW drawer + Map Overlays popover persistence, AWS doctrine `DisplayValue`/token separation, IR tooltip formatting & duplicate guards, `0` SPEAR errors).
 
 ## 0.46.3.0 — Opt-In Defaults for `SPEAR.AI` and `SPEAR.AirOps`
 
