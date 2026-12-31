@@ -2855,10 +2855,135 @@ static void CheckAiSupportAndStrikeMath()
     Expect(!AiSupportAndStrikeMath.ShouldTriggerPreBingoRefuel(1500f, 1000f, 5000f, true, true, false, false, false, true),
         "Unlimited-fuel aircraft must not trigger pre-bingo refuel.");
 
-    // 9. Zero-GC check across 100k iterations
+    // 9. Desired EW support count (pre-flight ruling: None/PointDefense always 0)
+    Expect(AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.None, false, 4) == 0 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.None, true, 4) == 0 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.PointDefense, false, 4) == 0 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.PointDefense, true, 4) == 0,
+        "None and PointDefense targets must always request 0 EW aircraft even if high-value naval.");
+    Expect(AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.MediumAreaSam, false, 4) == 2 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.MediumAreaSam, false, 1) == 1 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.MediumAreaSam, true, 4) == 4 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.MediumAreaSam, true, 3) == 3,
+        "MediumAreaSam must cap EW at 2 (non-HV) or 4 (HV naval), capped by available aircraft.");
+    Expect(AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.HeavyAreaSam, false, 6) == 4 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.HeavyAreaSam, true, 2) == 2 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.HeavyAreaSam, true, 0) == 0 &&
+           AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.HeavyAreaSam, true, -2) == 0,
+        "HeavyAreaSam must request up to 4 EW aircraft, returning 0 when none are available.");
+
+    // 10. Axis-driven EW pairing layout & EwAxisAssignment struct
+    var assignment = new EwAxisAssignment(1, 2, true, 17.5f);
+    Expect(assignment.AxisIndex == 1 && assignment.AxisCount == 2 &&
+           assignment.KeepPairedFormation && MathF.Abs(assignment.BearingFromTargetDeg - 17.5f) < 0.001f,
+        "EwAxisAssignment must preserve axis metadata.");
+
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(0, false, out int ac0, out int s0a, out int s0b, out bool p0a, out bool p0b);
+    Expect(ac0 == 0 && s0a == 0 && s0b == 0 && !p0a && !p0b, "0 jammers must yield 0 axes.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(-1, true, out int acNeg, out int sNega, out int sNegb, out bool pNega, out bool pNegb);
+    Expect(acNeg == 0 && sNega == 0 && sNegb == 0 && !pNega && !pNegb, "Negative jammers must yield 0 axes.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(1, true, out int ac1, out int s1a, out int s1b, out bool p1a, out bool p1b);
+    Expect(ac1 == 1 && s1a == 1 && s1b == 0 && !p1a && !p1b, "1 jammer must yield 1 solo axis.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(2, false, out int ac2s, out int s2sa, out int s2sb, out bool p2sa, out bool p2sb);
+    Expect(ac2s == 1 && s2sa == 2 && s2sb == 0 && p2sa && !p2sb, "2 jammers single-axis non-Heavy must stay paired on 1 axis.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(2, true, out int ac2m, out int s2ma, out int s2mb, out bool p2ma, out bool p2mb);
+    Expect(ac2m == 2 && s2ma == 1 && s2mb == 1 && !p2ma && !p2mb, "2 jammers multi-axis/Heavy must split into 2 solo axes.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(3, false, out int ac3, out int s3a, out int s3b, out bool p3a, out bool p3b);
+    Expect(ac3 == 2 && s3a == 2 && s3b == 1 && p3a && !p3b, "3 jammers must yield 1 paired 2-ship axis + 1 solo axis.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(4, true, out int ac4, out int s4a, out int s4b, out bool p4a, out bool p4b);
+    Expect(ac4 == 2 && s4a == 2 && s4b == 2 && p4a && p4b, "4 jammers must yield 2 paired 2-ship axes.");
+    AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(5, false, out int ac5, out int s5a, out int s5b, out bool p5a, out bool p5b);
+    Expect(ac5 == 2 && s5a + s5b == 5 && s5a >= 2 && s5b >= 2 && p5a && p5b, "5 jammers must keep all jets assigned across 2 paired axes.");
+
+    // 11. Live friendly-span circular azimuth bearings (including North wrap-around 350..15)
+    ReadOnlySpan<float> northWrap = stackalloc float[] { 350f, 15f };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(northWrap, 180f, 1, out float nwSingle0, out float nwSingle1);
+    Expect(nwSingle0 >= 0f && nwSingle0 < 360f &&
+           MathF.Abs(AiSignatureAndDefenseMath.WrapDelta180(nwSingle0 - 2.5f)) < 0.05f &&
+           nwSingle1 == nwSingle0,
+        $"North wrap-around circular mean must be ~2.5 deg (not 182.5 deg): got ({nwSingle0}, {nwSingle1})");
+
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(northWrap, 180f, 2, out float nw0, out float nw1);
+    float nwSep = MathF.Abs(AiSignatureAndDefenseMath.WrapDelta180(nw1 - nw0));
+    float nwOff0 = AiSignatureAndDefenseMath.WrapDelta180(nw0 - 2.5f);
+    float nwOff1 = AiSignatureAndDefenseMath.WrapDelta180(nw1 - 2.5f);
+    Expect(nw0 >= 0f && nw0 < 360f && nw1 >= 0f && nw1 < 360f &&
+           nwSep >= 30f && nwSep <= 140f &&
+           MathF.Abs(nwOff0 + nwOff1) < 0.05f &&
+           nwOff0 < 0f && nwOff1 > 0f,
+        $"North wrap-around 2-axis must be symmetric around ~2.5 deg with [30,140] separation: got ({nw0}, {nw1}), sep={nwSep}, offsets=({nwOff0}, {nwOff1})");
+
+    ReadOnlySpan<float> midSpan = stackalloc float[] { 60f, 140f };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(midSpan, 0f, 2, out float ms0, out float ms1);
+    Expect(MathF.Abs(ms0 - 60f) < 0.05f && MathF.Abs(ms1 - 140f) < 0.05f,
+        $"80 deg span must preserve outer bearings (60, 140): got ({ms0}, {ms1})");
+
+    ReadOnlySpan<float> wideSpan = stackalloc float[] { 0f, 175f };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(wideSpan, 0f, 2, out float ws0, out float ws1);
+    float wsSep = MathF.Abs(AiSignatureAndDefenseMath.WrapDelta180(ws1 - ws0));
+    Expect(ws0 >= 0f && ws0 < 360f && ws1 >= 0f && ws1 < 360f && wsSep <= 140.05f && wsSep >= 139.95f,
+        $"Wide 175 deg span must clamp separation to 140 deg: got ({ws0}, {ws1}), sep={wsSep}");
+
+    ReadOnlySpan<float> collinear = stackalloc float[] { 90f, 90f };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(collinear, 0f, 2, out float col0, out float col1);
+    Expect(MathF.Abs(col0 - 55f) < 0.05f && MathF.Abs(col1 - 125f) < 0.05f,
+        $"Collinear bearings at 90 deg must expand +/-35 deg to (55, 125): got ({col0}, {col1})");
+
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(ReadOnlySpan<float>.Empty, 45f, 1, out float emp1a, out float emp1b);
+    Expect(MathF.Abs(emp1a - 225f) < 0.05f && emp1b == emp1a,
+        $"Empty span 1-axis must fall back to Wrap360(heading+180)=225: got ({emp1a}, {emp1b})");
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(ReadOnlySpan<float>.Empty, 45f, 2, out float emp2a, out float emp2b);
+    Expect(MathF.Abs(emp2a - 190f) < 0.05f && MathF.Abs(emp2b - 260f) < 0.05f,
+        $"Empty span 2-axis must fall back to 225 +/- 35 = (190, 260): got ({emp2a}, {emp2b})");
+
+    ReadOnlySpan<float> badBearings = stackalloc float[] { float.NaN, float.PositiveInfinity, 350f, 15f };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(badBearings, float.NaN, 2, out float badMix0, out float badMix1);
+    Expect(float.IsFinite(badMix0) && float.IsFinite(badMix1) &&
+           MathF.Abs(AiSignatureAndDefenseMath.WrapDelta180(badMix0 - nw0)) < 0.05f &&
+           MathF.Abs(AiSignatureAndDefenseMath.WrapDelta180(badMix1 - nw1)) < 0.05f,
+        $"Non-finite elements must be ignored: got ({badMix0}, {badMix1}) vs ({nw0}, {nw1})");
+
+    ReadOnlySpan<float> allBad = stackalloc float[] { float.NaN, float.NegativeInfinity };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(allBad, float.NaN, 2, out float allBad0, out float allBad1);
+    Expect(float.IsFinite(allBad0) && float.IsFinite(allBad1) &&
+           allBad0 >= 0f && allBad0 < 360f && allBad1 >= 0f && allBad1 < 360f,
+        $"All non-finite inputs must fall back cleanly: got ({allBad0}, {allBad1})");
+
+    ReadOnlySpan<float> antipodal = stackalloc float[] { 0f, 180f };
+    AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(antipodal, 90f, 2, out float ant0, out float ant1);
+    Expect(MathF.Abs(ant0 - 235f) < 0.05f && MathF.Abs(ant1 - 305f) < 0.05f,
+        $"Exact antipodal bearings must fall back to reciprocal heading +/- 35 (235, 305): got ({ant0}, {ant1})");
+
+    // 12. Racetrack stability hysteresis
+    Expect(AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, 12f, 18f),
+        "Active track outside WEZ+4 within 12 nm / 18 deg drift must stay undisturbed.");
+    Expect(AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 34f, 30f, 0f, -18f),
+        "Exact WEZ+4 boundary and negative 18 deg bearing error must stay undisturbed.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(false, false, 40f, 30f, 0f, 0f),
+        "Inactive aircraft must not hold existing racetrack.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, true, 60f, 30f, 0f, 0f),
+        "RWR lock/launch must break racetrack hysteresis.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 33.9f, 30f, 0f, 0f),
+        "Inside WEZ+4 buffer must break racetrack hysteresis.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, 12.1f, 0f),
+        "Center drift > 12 nm must break racetrack hysteresis.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, 0f, 18.1f),
+        "Bearing error > 18 deg must break racetrack hysteresis.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, 0f, -18.1f),
+        "Negative bearing error < -18 deg must break racetrack hysteresis.");
+    Expect(!AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, float.NaN, 30f, 0f, 0f) &&
+           !AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, float.PositiveInfinity, 0f, 0f) &&
+           !AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, float.NaN, 0f) &&
+           !AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, 0f, float.NaN),
+        "NaN/Infinity inputs must fail closed (false) in ShouldKeepExistingEwRacetrack.");
+
+    // 13. Zero-GC check across 100k iterations
     float RunBatch()
     {
         float acc = 0f;
+        Span<float> spanBuf = stackalloc float[2];
+        spanBuf[0] = 350f;
+        spanBuf[1] = 15f;
         for (int i = 0; i < 100_000; i++)
         {
             var sd = AiSupportAndStrikeMath.ComputeSeadLoiterDecision(30, 300, true, false, true, 42f, 28f, 60f);
@@ -2872,6 +2997,13 @@ static void CheckAiSupportAndStrikeMath()
             AiSupportAndStrikeMath.ComputeOffsetAewStation(45f, 100f, out float ab, out float ar);
             acc += ab + ar;
             if (AiSupportAndStrikeMath.ShouldTriggerPreBingoRefuel(1600f, 1000f, 5000f, true, false, false, false, false, true))
+                acc += 1f;
+            acc += AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(AirOpsSamThreatTier.HeavyAreaSam, true, 4);
+            AiSupportAndStrikeMath.ComputeEwAxisPairingLayout((i & 3) + 1, (i & 1) == 0, out int axC, out int ax0S, out int ax1S, out bool ax0P, out bool ax1P);
+            acc += axC + ax0S + ax1S + (ax0P ? 1f : 0f) + (ax1P ? 1f : 0f);
+            AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(spanBuf, 180f, 2, out float ax0B, out float ax1B);
+            acc += ax0B + ax1B;
+            if (AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(true, false, 40f, 30f, 5f, 8f))
                 acc += 1f;
         }
         return acc;
