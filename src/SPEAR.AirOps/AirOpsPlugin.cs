@@ -36,6 +36,8 @@ namespace SPEAR.AirOps
         {
             AirOpsRuntimeState.Reset();
             AirOpsFuelAndReachHelper.ResetCache();
+            Patches.CsgPackageAndTotPatch.Reset();
+            Patches.CapAndAlertPatch.Reset();
         }
 
         internal static void Shutdown()
@@ -44,6 +46,8 @@ namespace SPEAR.AirOps
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             AirOpsRuntimeState.Reset();
             AirOpsFuelAndReachHelper.ResetCache();
+            Patches.CsgPackageAndTotPatch.Reset();
+            Patches.CapAndAlertPatch.Reset();
 
             if (_harmony != null)
             {

@@ -478,6 +478,8 @@ namespace SPEAR.AirOps.Patches
             if (AirOpsRuntimeState.NeedsSaveLoadReset)
             {
                 AirOpsRuntimeState.Reset();
+                CsgPackageAndTotPatch.Reset();
+                CapAndAlertPatch.Reset();
                 AirOpsRuntimeState.NeedsSaveLoadReset = false;
             }
         }
@@ -714,23 +716,8 @@ namespace SPEAR.AirOps.Patches
 
         private static float ReadMaxAirDefenseRangeNM(ObjectBase obj)
         {
-            if (obj?.AmmunitionAmountDictionary == null)
-                return 0f;
-
-            float maxUnity = 0f;
-            foreach (KeyValuePair<string, int> kv in obj.AmmunitionAmountDictionary)
-            {
-                if (kv.Value < 1)
-                    continue;
-                Ammunition ammo = obj.getAmmunitionByName(kv.Key);
-                if (ammo?._ap != null && ammo._ap._type == Ammunition.Type.Missile &&
-                    (ammo._ap._targetType == Ammunition.Target.AAW || ammo._ap._secondaryTargetType == Ammunition.Target.AAW) &&
-                    ammo._ap._launchRangesInUnity.y > maxUnity)
-                {
-                    maxUnity = ammo._ap._launchRangesInUnity.y;
-                }
-            }
-            return maxUnity * AirOpsReachMath.NmiPerUnity;
+            // Static catalog missile launch range only — never peek hidden enemy remaining VLS/magazine counts.
+            return SPEAR.Ai.Patches.SeadAndEscortPatch.ReadStaticSamMaxRangeNm(obj);
         }
     }
 }

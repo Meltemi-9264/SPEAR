@@ -1,5 +1,22 @@
 # SPEAR changelog
 
+## 0.48.0.0 — SPEAR.AirOps Wave 1B: CSG Multi-Carrier Packages, Spotted Deck Barrier, Real Marshal Fuel, EW Multi-Axis Fixes (`#123`) & AI Efficiency Telemetry
+
+- **Pure-C# scheduling, EW axis layout & 5-axis efficiency math** (`src/SPEAR.Core/AirOpsTotAndMarshalMath.cs`, `AiSupportAndStrikeMath.cs`, `AiEfficiencyMath.cs`, `tests/SPEAR.Core.Tests/{AirOpsTests,AiEfficiencyTests}.cs`):
+  - Added operational difficulty cadence (`2–8 min`, `Difficulty 4→120 s` through `0→480 s`), dynamic support wait timeout (`180–1200 s` scaled by deck throughput and `FlightDeckTimingsMode`), `±35–60°` flank bearing spread, element schedule offsets (`Jam` `TOT − 210 s`, `SEAD` `TOT − 150 s`, `MainStrike` `TOT`), per-element spotted deck barrier rules (with small-deck parking / urgent-recovery flush), real-fuel marshal bailout with 5% departure safety floor, outbound refuel split, and 1-vs-2 tanker gating.
+  - Added EW axis pairing layout (`1/2/3/4+` aircraft), circular-mean friendly-span bearing math across North (`350°..10°`, clamped `[30°, 140°]`, `±35°` collinear fallback), and hysteresis gate preventing repeated racetrack waypoint forcing.
+  - Added zero-GC 5-axis AI Efficiency Telemetry scoring (`Responsiveness`, `Stability`, `Economy`, `Coordination`, `Survival`, re-normalized `Overall` excluding unobserved axes, non-finite `TotErrorSecSum` guard).
+- **Read-only AI Efficiency Telemetry** (`src/SPEAR.Game/AiEfficiencyTelemetry.cs`, `src/SPEAR.Game/SpearPlugin.cs`):
+  - Added `[AI] EnableEfficiencyTelemetry` (`true`) and `[AI] LogAiDecisions` (`true`) config entries, per-taskforce ring buffer (`64` entries), discrete `[AI-DECISION]` logs, mission-end `[AI-EFFICIENCY]` scorecards, and public reflection probe `AiEfficiencyTelemetry.GetReportJson()`.
+- **CSG multi-base packaging, deck barrier & real marshaling fuel** (`src/SPEAR.AirOps/`):
+  - `AirOpsAtoCoordinator`: clusters `PlottingTable.LocalVehicles` tracks, enforces `2–8 min` difficulty cadence on newly detected clusters, pools capabilities across operational bases within `1200 s` delta, locks shared package TOT, coordinates 1-vs-2 tanker allocation (holding a lone tanker aft when CAP/recovery approaches joker), and pre-tags sibling `AirStrike` wings before `init()`.
+  - `CsgPackageAndTotPatch`, `AtoStrikePlanningPatch`, `MultiShipLaunchPatch`, `CapAndAlertPatch`, `AirOpsRuntimeState`: per-element spotted deck barrier (`4 s` throttle), `Spawn.onExit` `_unlimitedFuel = false` for ATO strikes only (preserving scripted `Trigger.CreateAirStrike`), marshal fuel/support-failure bailout & tail abort cleanup, outbound `RefuelTask` rendezvous leg (latching timer only on tanker arrival), 0-based `AirStrike._id` persistence across save/load, and full sibling-safe `AirStrike.Finish` handling.
+  - **Forensic audit hardening:** Added `CsgPackageAndTotPatch.Reset()` and `CapAndAlertPatch.Reset()` on scene unload, shutdown, and save reload; replaced hidden enemy remaining-ammo checks in `AtoStrikePlanningPatch` and `AirOpsAtoCoordinator` with `SeadAndEscortPatch.ReadStaticSamMaxRangeNm` (static catalog keys only).
+- **Single-authority EW racetrack & paired multi-axis jamming (`#123`)** (`src/SPEAR.AI/Patches/{JammerAndStrikeFixesPatch,AewAndTankerSupportPatch}.cs`, `src/SPEAR.EW/State/EwRacetrackManager.cs`):
+  - Kept paired EW formations intact on single-axis/4-jet splits (`KeepPairedAxisFormation`) without blind `Disband()`, suppressed `EwRT_WP1..4` thrashing via hysteresis, fixed leader-loss promotion & `ReturnToFormation` guards, prevented Axis 1 entry race, and spread jamming axes across live own-side friendly bearings.
+  - Coordinated aft CAP tankers with forward strike tankers (`AewAndTankerSupportPatch`), fixing same-carrier 2-tanker counting and recalling finished forward tankers aft.
+- **Verification:** Added manual QA mission `tests/manual/SPEAR-AirOps-01B-CsgPackageTotMarshal.{ini,md}` (verified `[stable]` IDs); updated `docs/internal/AirOps/README.md`. Offline suite green; live `[stable]` manual QA pending.
+
 ## 0.47.0.0 — UI localization following the native game language (`PR #124`)
 
 - Add shared UI localization that follows Sea Power's saved language setting, with English fallback and Simplified Chinese (`简体中文`) as the first translation.

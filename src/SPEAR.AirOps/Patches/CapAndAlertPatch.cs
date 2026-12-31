@@ -53,6 +53,15 @@ namespace SPEAR.AirOps.Patches
         private static int _requestedInterceptLaunchCount = 1;
         private static int _lastCapOrInterceptTaskLaunchedCount;
 
+        internal static void Reset()
+        {
+            _capEscalationFirstSeen.Clear();
+            _lastCapClock = -1.0;
+            _requestedCapLaunchCount = 1;
+            _requestedInterceptLaunchCount = 1;
+            _lastCapOrInterceptTaskLaunchedCount = 0;
+        }
+
         private static AccessTools.FieldRef<T, TField> CreateFieldRef<T, TField>(string name)
         {
             FieldInfo fi = AccessTools.Field(typeof(T), name);

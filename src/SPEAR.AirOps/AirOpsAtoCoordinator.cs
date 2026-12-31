@@ -1343,23 +1343,8 @@ namespace SPEAR.AirOps
 
         private static float ReadUnitSamMaxRangeNm(ObjectBase unit)
         {
-            if (unit?.AmmunitionAmountDictionary == null)
-                return 0f;
-
-            float maxUnity = 0f;
-            foreach (KeyValuePair<string, int> kv in unit.AmmunitionAmountDictionary)
-            {
-                if (kv.Value < 1)
-                    continue;
-                Ammunition ammo = unit.getAmmunitionByName(kv.Key);
-                if (ammo?._ap != null && ammo._ap._type == Ammunition.Type.Missile &&
-                    (ammo._ap._targetType == Ammunition.Target.AAW || ammo._ap._secondaryTargetType == Ammunition.Target.AAW) &&
-                    ammo._ap._launchRangesInUnity.y > maxUnity)
-                {
-                    maxUnity = ammo._ap._launchRangesInUnity.y;
-                }
-            }
-            return maxUnity * AirOpsReachMath.NmiPerUnity;
+            // Static catalog missile launch range only — never peek hidden enemy remaining VLS/magazine counts.
+            return SeadAndEscortPatch.ReadStaticSamMaxRangeNm(unit);
         }
 
         private static AirOpsTargetPriority EstimateTargetPriority(ObjectBase target, Vehicle track)

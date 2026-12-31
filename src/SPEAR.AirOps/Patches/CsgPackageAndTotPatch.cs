@@ -101,18 +101,26 @@ namespace SPEAR.AirOps.Patches
             return fi != null ? AccessTools.FieldRefAccess<T, TField>(fi) : null;
         }
 
+        internal static void Reset()
+        {
+            _lastDeckBarrierCheck.Clear();
+            _lastTransitionCheck.Clear();
+            _outboundRefuelTracks.Clear();
+            _elementArrivalTimeByStrikeId.Clear();
+            _totSampleRecordedStrikeIds.Clear();
+            _abortedTailStrikeIds.Clear();
+            _lastMarshalHoldLogTime.Clear();
+            _scratchStrikeIds.Clear();
+            _scratchPackageBases.Clear();
+            _scratchPriorityEntries.Clear();
+            _scratchSeenBaseUids.Clear();
+            _lastClockSec = -1.0;
+        }
+
         private static void CheckClockReset(double now)
         {
             if (now < _lastClockSec)
-            {
-                _lastDeckBarrierCheck.Clear();
-                _lastTransitionCheck.Clear();
-                _outboundRefuelTracks.Clear();
-                _elementArrivalTimeByStrikeId.Clear();
-                _totSampleRecordedStrikeIds.Clear();
-                _abortedTailStrikeIds.Clear();
-                _lastMarshalHoldLogTime.Clear();
-            }
+                Reset();
             _lastClockSec = now;
         }
 
