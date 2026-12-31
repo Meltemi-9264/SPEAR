@@ -495,8 +495,8 @@ namespace SPEAR.Ai.Patches
                 }
             }
 
-            // Spawn supporting SEAD only when an active SAM/radar threat is plausible AND bases carry SEAD loadouts.
-            if (!HasPlausibleSamThreat(strike) || !HasAvailableLoadoutOnBases(strike, "SEAD"))
+            // Spawn supporting SEAD only when an active SAM/radar threat is plausible AND bases carry ARM-capable loadouts.
+            if (!HasPlausibleSamThreat(strike) || !HasAvailableArmLoadoutOnBases(strike))
                 return;
 
             __instance.CreateSupportAirStrike(AirStrike.Type.SEAD, 0);
@@ -1018,20 +1018,40 @@ namespace SPEAR.Ai.Patches
             }
         }
 
-        private static bool HasAvailableLoadoutOnBases(AirStrike strike, string loadoutName)
+        private static bool HasAvailableArmLoadoutOnBases(AirStrike strike)
         {
-            if (strike._participatingAirBases == null)
+            if (strike?._participatingAirBases == null)
                 return false;
             for (int i = 0; i < strike._participatingAirBases.Count; i++)
             {
                 ObjectBase ab = strike._participatingAirBases[i];
-                if (ab == null || ab.IsDestroyed)
+                FlightDeck deck = ab?._obp?._flightDeck;
+                if (ab == null || ab.IsDestroyed || deck?._vehiclesOnBoard == null)
                     continue;
-                var list = ab.FlightDeckGetUnitAndNumberForLoadout(
-                    loadoutName, VehicleTypeOnBoard.PermittedUsage.Airstrike,
-                    strike._allowLarge, strike._allowSmall, strike._allowVeryLarge);
-                if (list != null && list.Count > 0)
-                    return true;
+                deck.UpdateLoadoutsAvailability();
+                for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+                {
+                    VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                    if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                        vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                        continue;
+                    if ((vtob._isVeryLarge && !strike._allowVeryLarge) ||
+                        (vtob._isLarge && !strike._allowLarge) ||
+                        (!vtob._isLarge && !strike._allowSmall))
+                        continue;
+                    if (vtob._permittedUsages != null && vtob._permittedUsages.Count > 0 &&
+                        (vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.None) ||
+                         (!vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.All) &&
+                          !vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.Airstrike))))
+                        continue;
+                    for (int l = 0; l < vtob.Loadouts.Count; l++)
+                    {
+                        Loadout ld = vtob.Loadouts[l];
+                        if (ld != null && ld.Available.Value >= 1 &&
+                            AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM))
+                            return true;
+                    }
+                }
             }
             return false;
         }

@@ -1566,13 +1566,8 @@ namespace SPEAR.AirOps
                     bool isBomb = (ld._loadoutCapabilities._hasBombs || ld._loadoutCapabilities._hasCluster) &&
                                   (!isDark || !LoadoutSummary.HasNightDegradedBombing(ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini, ld));
                     bool isMissile = ld._loadoutCapabilities._hasAShM || ld._loadoutCapabilities.HasAGM;
-                    bool isArm = ld._loadoutCapabilities._hasARM;
-                    bool isJam = ld._loadoutCapabilities._hasJammer ||
-                                 string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase) ||
-                                 (vtob._unitRoles != null &&
-                                  vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.EW) &&
-                                  !string.IsNullOrEmpty(ld.Name) &&
-                                  ld.Name.IndexOf("EW", StringComparison.OrdinalIgnoreCase) >= 0);
+                    bool isArm = AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM);
+                    bool isJam = AirOpsFuelAndReachHelper.LoadoutHasOffensiveJammer(vtob, ld);
 
                     if (!isBomb && !isMissile && !isArm && !isJam)
                         continue;

@@ -577,14 +577,21 @@ class AirOpsContractTests(unittest.TestCase):
         ato_coord_src = (
             self.ROOT / "src/SPEAR.AirOps/AirOpsAtoCoordinator.cs"
         ).read_text(encoding="utf-8-sig")
-        self.assertIn('string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase)', ato_coord_src)
+        self.assertIn("AirOpsFuelAndReachHelper.LoadoutHasOffensiveJammer(vtob, ld)", ato_coord_src)
+        self.assertNotIn('string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase)', ato_coord_src)
 
     def test_live_qa_regression_guards(self):
         cap_src = (
             self.ROOT / "src/SPEAR.AirOps/Patches/CapAndAlertPatch.cs"
         ).read_text(encoding="utf-8-sig")
-        # Emergency CAP bypass must only apply to upward escalations, never downward reductions.
-        self.assertIn("else if (isEmergency && targetDesiredCap > previousDesiredCap)", cap_src)
+        cap_math_src = (
+            self.ROOT / "src/SPEAR.Core/AirOpsCapAndAlertMath.cs"
+        ).read_text(encoding="utf-8-sig")
+        # Emergency CAP bypass must only apply to upward escalations (with hysteresis/cooldown in Core math).
+        self.assertIn("AirOpsCapAndAlertMath.EvaluateCapPostureTransition(", cap_src)
+        self.assertIn("CapPostureAction.EmergencyEscalate", cap_src)
+        self.assertIn("if (target > prev)", cap_math_src)
+        self.assertIn("hasInboundMissile || (hasCloseHostileAir && sinceLast >= safeEmgCd)", cap_math_src)
 
         runtime_src = (
             self.ROOT / "src/SPEAR.AirOps/AirOpsRuntimeState.cs"

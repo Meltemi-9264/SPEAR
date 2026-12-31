@@ -2,10 +2,19 @@ using System;
 
 namespace SPEAR.Core
 {
+    public enum CapPostureAction
+    {
+        Hold = 0,
+        Baseline = 1,
+        EmergencyEscalate = 2,
+        ScheduledIncrease = 3,
+        ScheduledReduce = 4
+    }
+
     /// <summary>
     /// Pure helpers for FlightDeckTask launch-count accounting, Alert-5 reserve quotas,
-    /// replenishment discipline, threat-driven even-section CAP scaling, honest intercept
-    /// kinematics, and 2-ship vs 4-ship section sizing.
+    /// replenishment discipline, threat-driven even-section CAP scaling, posture hysteresis,
+    /// honest intercept kinematics, non-raider filtering, and 2-ship vs 4-ship section sizing.
     /// </summary>
     public static class AirOpsCapAndAlertMath
     {
@@ -16,6 +25,10 @@ namespace SPEAR.Core
         public const float MinAlert5ReplenishSec = 1200f;
         public const float MaxAlert5ReplenishSec = 1800f;
         public const float DefaultAlert5ReplenishSec = 1500f;
+        public const float DefaultCapEmergencyCooldownSec = 60f;
+        public const float DefaultCapReduceCooldownMinSec = 180f;
+        public const int DefaultCapReduceHysteresisCount = 2;
+        public const int DefaultMaxInterceptBurstPerTrigger = 2;
 
         public static int CountTaskAircraft(bool isPendingLaunchTask, int pendingLaunchCount)
         {
@@ -203,6 +216,138 @@ namespace SPEAR.Core
                 return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Filters Alert-5 / air-defense scramble contacts so support aircraft (AEW, Tanker,
+        /// MPA, EW, Transport, Helicopter), recon loadouts, and non-inbound contacts never
+        /// trigger unnecessary Alert-5 scrambles.
+        /// </summary>
+        public static bool IsUrgentAirRaidCandidate(
+            bool isHostile,
+            bool isHelicopter,
+            bool isSupportRole,
+            bool isReconLoadout,
+            float distanceUnity,
+            float defenseZoneRadiusUnity,
+            float closeThreatRadiusUnity,
+            float noseOffAngleDeg,
+            float maxInboundAngleDeg = 60f)
+        {
+            if (!isHostile || isHelicopter || isSupportRole || isReconLoadout)
+                return false;
+
+            return IsKinematicsThreatInbound(
+                distanceUnity, defenseZoneRadiusUnity, closeThreatRadiusUnity,
+                noseOffAngleDeg, maxInboundAngleDeg);
+        }
+
+        /// <summary>
+        /// Caps per-trigger Alert-5 / interceptor scramble bursts so carriers launch a
+        /// proportional 2-ship section instead of dumping 4+ jets against a single raid or
+        /// exhausting scarce remaining fighters.
+        /// </summary>
+        public static int ComputeInterceptBurstCap(
+            int unmatchedThreats,
+            int availableFighters,
+            int maxBurstPerTrigger = DefaultMaxInterceptBurstPerTrigger)
+        {
+            int unmatched = Math.Max(0, unmatchedThreats);
+            int avail = Math.Max(0, availableFighters);
+            int cap = Math.Max(1, maxBurstPerTrigger);
+            if (unmatched == 0 || avail == 0)
+                return 0;
+
+            int desired = unmatched >= 2 ? 2 : 1;
+            return Math.Min(Math.Min(desired, avail), cap);
+        }
+
+        /// <summary>
+        /// Evaluates CAP posture changes with hysteresis and cooldowns to prevent rapid
+        /// CAP_POSTURE_REDUCE &lt;-&gt; CAP_EMERGENCY_ESCALATE oscillation on track flicker.
+        /// Inbound missiles always bypass the emergency cooldown immediately.
+        /// </summary>
+        public static CapPostureAction EvaluateCapPostureTransition(
+            bool hasBaseline,
+            int previousDesiredCap,
+            int targetDesiredCap,
+            bool hasInboundMissile,
+            bool hasCloseHostileAir,
+            double nowSec,
+            double lastUpdateTimeSec,
+            double increaseFirstSeenSec,
+            double reduceFirstSeenSec,
+            float cadenceSec,
+            out int nextDesiredCap,
+            float emergencyCooldownSec = DefaultCapEmergencyCooldownSec,
+            float reduceCooldownMinSec = DefaultCapReduceCooldownMinSec,
+            int reduceHysteresisCount = DefaultCapReduceHysteresisCount)
+        {
+            if (!hasBaseline)
+            {
+                nextDesiredCap = Math.Max(0, targetDesiredCap);
+                return CapPostureAction.Baseline;
+            }
+
+            int prev = Math.Max(0, previousDesiredCap);
+            int target = Math.Max(0, targetDesiredCap);
+            float safeCadence = (float.IsNaN(cadenceSec) || float.IsInfinity(cadenceSec) || cadenceSec < 0f)
+                ? 120f
+                : cadenceSec;
+            float safeEmgCd = (float.IsNaN(emergencyCooldownSec) || float.IsInfinity(emergencyCooldownSec) || emergencyCooldownSec < 0f)
+                ? DefaultCapEmergencyCooldownSec
+                : emergencyCooldownSec;
+            float safeReduceCd = Math.Max(safeCadence,
+                (float.IsNaN(reduceCooldownMinSec) || float.IsInfinity(reduceCooldownMinSec) || reduceCooldownMinSec < 0f)
+                    ? DefaultCapReduceCooldownMinSec
+                    : reduceCooldownMinSec);
+            int minDrop = Math.Max(1, reduceHysteresisCount);
+            double sinceLast = nowSec - lastUpdateTimeSec;
+
+            if (target > prev)
+            {
+                if (hasInboundMissile || (hasCloseHostileAir && sinceLast >= safeEmgCd))
+                {
+                    nextDesiredCap = target;
+                    return CapPostureAction.EmergencyEscalate;
+                }
+
+                if (increaseFirstSeenSec >= 0.0 && (nowSec - increaseFirstSeenSec) >= safeCadence && sinceLast >= safeCadence)
+                {
+                    nextDesiredCap = target;
+                    return CapPostureAction.ScheduledIncrease;
+                }
+
+                nextDesiredCap = prev;
+                return CapPostureAction.Hold;
+            }
+
+            if (target < prev)
+            {
+                int drop = prev - target;
+                bool persistedEnough = reduceFirstSeenSec >= 0.0 && (nowSec - reduceFirstSeenSec) >= safeReduceCd;
+                if (drop >= minDrop && persistedEnough && sinceLast >= safeReduceCd)
+                {
+                    nextDesiredCap = target;
+                    return CapPostureAction.ScheduledReduce;
+                }
+
+                nextDesiredCap = prev;
+                return CapPostureAction.Hold;
+            }
+
+            nextDesiredCap = target;
+            return CapPostureAction.Hold;
+        }
+
+        public static bool IsSeadLoadoutCapable(bool hasArmFlag)
+        {
+            return hasArmFlag;
+        }
+
+        public static bool IsEwLoadoutCapable(bool hasOffensiveOrUniversalJammerFlag)
+        {
+            return hasOffensiveOrUniversalJammerFlag;
         }
     }
 }

@@ -315,6 +315,39 @@ namespace SPEAR.Core
             return AirOpsMarshalAction.Hold;
         }
 
+        /// <summary>
+        /// Mid-transit RequiredSupportFailed discipline (strict Fog-of-War):
+        /// aborts a penetrating Bomb or short-range AShM wing to RTB if all required SEAD/EW
+        /// support has failed while the wing is still strictly outside the known enemy SAM
+        /// envelope (&gt; 0 nmi clearance). Already-committed wings inside the SAM bubble and
+        /// standoff missile wings whose weapon reaches from outside the SAM bubble press on.
+        /// </summary>
+        public static bool ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind strikeKind,
+            AirOpsSamThreatTier targetSamTier,
+            bool requiredSupportFailed,
+            float maxWeaponRangeNm,
+            float targetAreaSamRangeNm,
+            bool hasKnownSamThreat,
+            float minClearanceOutsideSamNm)
+        {
+            if (!requiredSupportFailed || targetSamTier < AirOpsSamThreatTier.MediumAreaSam)
+                return false;
+
+            if (strikeKind == AirOpsStrikeKind.Sead)
+                return false;
+
+            if (!hasKnownSamThreat || !IsFinite(minClearanceOutsideSamNm) || minClearanceOutsideSamNm <= 0f)
+                return false;
+
+            float wepNm = AirOpsReachMath.SanitizePositive(maxWeaponRangeNm);
+            float samNm = AirOpsReachMath.SanitizePositive(targetAreaSamRangeNm);
+            if (strikeKind == AirOpsStrikeKind.Missile && wepNm > 0f && wepNm >= samNm)
+                return false;
+
+            return true;
+        }
+
         public static bool NeedsOutboundRefuelLeg(
             bool requiresTanker,
             float requiredFlyDistanceNm,

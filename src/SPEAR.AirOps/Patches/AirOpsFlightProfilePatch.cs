@@ -484,7 +484,35 @@ namespace SPEAR.AirOps.Patches
 
             EvaluateKnownSamClearanceNm(
                 strike._ownTaskforce, leader._geoPosition, strike._targetGeoPos,
-                out bool hasKnownSam, out float minClearanceNm, out _);
+                out bool hasKnownSam, out float minClearanceNm, out float targetAreaSamNm);
+
+            // Mid-transit RequiredSupportFailed discipline (strict Fog-of-War): abort penetrating
+            // Bomb / short-range AShM wings still outside the known SAM envelope if all required
+            // SEAD/EW support failed; let committed wings and standoff missile wings press on.
+            if (!strike._isSupportingAirstrike &&
+                strike._type != AirStrike.Type.Jam &&
+                strike._type != AirStrike.Type.SEAD)
+            {
+                AirOpsRuntimeState.TryGetPackage(tag.PackageId, out AtoPackageState transitPkg);
+                bool supFailed = tag.RequiredSupportFailed ||
+                                 CsgPackageAndTotPatch.HasRequiredPackageSupportFailed(strike, tag, transitPkg);
+                if (supFailed)
+                {
+                    tag.RequiredSupportFailed = true;
+                    InspectStrikeWeaponEnvelope(strike, out float wepRangeNm, out _, out _, out _);
+                    if (wepRangeNm <= 0f && strike._maxRelevantWeaponRangeNM > 0f)
+                        wepRangeNm = strike._maxRelevantWeaponRangeNM;
+                    AirOpsSamThreatTier tier = transitPkg != null ? transitPkg.SamTier : tag.PlannedSamTier;
+                    if (AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+                        ToFlightStrikeKind(strike._type), tier, supFailed,
+                        wepRangeNm, targetAreaSamNm, hasKnownSam, minClearanceNm))
+                    {
+                        CsgPackageAndTotPatch.AbortMidTransitSupportFailure(strike, tag, transitPkg, now, minClearanceNm, wepRangeNm, targetAreaSamNm);
+                        __instance.IsFinished = true;
+                        return;
+                    }
+                }
+            }
 
             float cruiseKt = tag.PlannedCruiseSpeedKt > 50f ? tag.PlannedCruiseSpeedKt : 420f;
             TotPacingCommand pace = AirOpsThreatRoutingMath.EvaluateTotPacing(
@@ -1381,8 +1409,12 @@ namespace SPEAR.AirOps.Patches
 
             if (type == AirStrike.Type.Missile)
             {
-                return ap._type == Ammunition.Type.Missile &&
-                       (ap._targetType == Ammunition.Target.ASuW || ap._secondaryTargetType == Ammunition.Target.ASuW);
+                if (ap._type != Ammunition.Type.Missile)
+                    return false;
+                bool isAsuw = ap._targetType == Ammunition.Target.ASuW || ap._secondaryTargetType == Ammunition.Target.ASuW;
+                bool isLandAttack = ap._landAttack != null && ap._landAttack.Count > 0 &&
+                                    !(ap._landAttack.Count == 1 && ap._landAttack[0] == Ammunition.LandAttack.None);
+                return isAsuw || isLandAttack;
             }
 
             if (type == AirStrike.Type.SEAD)

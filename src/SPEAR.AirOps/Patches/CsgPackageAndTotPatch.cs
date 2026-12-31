@@ -160,12 +160,14 @@ namespace SPEAR.AirOps.Patches
 
                 if (strike._type == AirStrike.Type.Jam && tag.RequestedJamAircraft > 0)
                 {
+                    InjectCapabilityLoadoutsIntoPool(strike, isSead: false);
                     int capped = Math.Min(36, Math.Min(strike._maxVehicles, tag.RequestedJamAircraft));
                     if (capped > 0)
                         strike._airstrikeVehiclesToLaunch = capped;
                 }
                 else if (strike._type == AirStrike.Type.SEAD && tag.RequestedSeadAircraft > 0)
                 {
+                    InjectCapabilityLoadoutsIntoPool(strike, isSead: true);
                     int capped = Math.Min(36, Math.Min(strike._maxVehicles, tag.RequestedSeadAircraft));
                     if (capped > 0)
                         strike._airstrikeVehiclesToLaunch = capped;
@@ -272,8 +274,8 @@ namespace SPEAR.AirOps.Patches
             if (_scratchPackageBases.Count == 0)
                 return false;
 
-            int availEw = CountAvailableLoadoutAcrossBases(_scratchPackageBases, strike, "EW");
-            int availSead = CountAvailableLoadoutAcrossBases(_scratchPackageBases, strike, "SEAD");
+            int availEw = CountAvailableSupportCapabilityAcrossBases(_scratchPackageBases, strike, isSead: false);
+            int availSead = CountAvailableSupportCapabilityAcrossBases(_scratchPackageBases, strike, isSead: true);
 
             bool hasExistingJam = PackageHasSupportType(pkg, strike, AirStrike.Type.Jam);
             bool hasExistingSead = PackageHasSupportType(pkg, strike, AirStrike.Type.SEAD);
@@ -1031,24 +1033,42 @@ namespace SPEAR.AirOps.Patches
             }
         }
 
-        private static int CountAvailableLoadoutAcrossBases(List<ObjectBase> bases, AirStrike strike, string loadoutName)
+        private static readonly List<string> _scratchSupportLoadoutNames = new List<string>(8);
+        private static readonly List<float> _scratchSupportLoadoutRanges = new List<float>(8);
+
+        private static void InjectCapabilityLoadoutsIntoPool(AirStrike strike, bool isSead)
+        {
+            if (strike?._participatingAirBases == null || strike._airstrikeLoadoutsPool == null)
+                return;
+
+            AirOpsFuelAndReachHelper.CollectSupportLoadoutNames(
+                strike._participatingAirBases, isSead,
+                strike._allowLarge, strike._allowSmall, strike._allowVeryLarge,
+                _scratchSupportLoadoutNames, _scratchSupportLoadoutRanges);
+
+            if (_scratchSupportLoadoutNames.Count > 0)
+            {
+                strike._airstrikeLoadoutsPool.Clear();
+                bool hasDedicatedJam = !isSead && _scratchSupportLoadoutRanges[0] >= 100f;
+                for (int i = 0; i < _scratchSupportLoadoutNames.Count; i++)
+                {
+                    if (hasDedicatedJam && _scratchSupportLoadoutRanges[i] < 100f)
+                        break;
+                    strike._airstrikeLoadoutsPool.Add(_scratchSupportLoadoutNames[i]);
+                }
+            }
+
+            _scratchSupportLoadoutNames.Clear();
+            _scratchSupportLoadoutRanges.Clear();
+        }
+
+        private static int CountAvailableSupportCapabilityAcrossBases(List<ObjectBase> bases, AirStrike strike, bool isSead)
         {
             int total = 0;
             for (int i = 0; i < bases.Count; i++)
             {
-                ObjectBase ab = bases[i];
-                if (ab == null || ab.IsDestroyed)
-                    continue;
-                List<(VehicleTypeOnBoard, int)> list = ab.FlightDeckGetUnitAndNumberForLoadout(
-                    loadoutName, VehicleTypeOnBoard.PermittedUsage.Airstrike,
-                    strike._allowLarge, strike._allowSmall, strike._allowVeryLarge);
-                if (list == null)
-                    continue;
-                for (int j = 0; j < list.Count; j++)
-                {
-                    if (list[j].Item2 > 0)
-                        total += list[j].Item2;
-                }
+                total += AirOpsFuelAndReachHelper.CountAvailableSupportCapabilityOnBase(
+                    bases[i], isSead, strike._allowLarge, strike._allowSmall, strike._allowVeryLarge);
             }
             return total;
         }
@@ -1576,7 +1596,7 @@ namespace SPEAR.AirOps.Patches
             }
         }
 
-        private static bool HasRequiredPackageSupportFailed(AirStrike strike, AirOpsStrikeTag tag, AtoPackageState pkg)
+        internal static bool HasRequiredPackageSupportFailed(AirStrike strike, AirOpsStrikeTag tag, AtoPackageState pkg)
         {
             if (pkg == null || pkg.SamTier < AirOpsSamThreatTier.MediumAreaSam)
                 return false;
@@ -1763,7 +1783,41 @@ namespace SPEAR.AirOps.Patches
             return false;
         }
 
-        private static void OrderStrikeAircraftToRtb(AirStrike strike)
+        internal static void AbortMidTransitSupportFailure(
+            AirStrike strike,
+            AirOpsStrikeTag tag,
+            AtoPackageState pkg,
+            double now,
+            float minClearanceNm,
+            float maxWepRangeNm,
+            float targetAreaSamNm)
+        {
+            if (strike == null)
+                return;
+
+            strike._retreating = true;
+            strike._isFinished = true;
+            strike.CancelUnlimitedFuel();
+            OrderStrikeAircraftToRtb(strike);
+
+            if (pkg != null)
+                pkg.MarshalBailoutCount++;
+
+            string actorName = strike._participatingAirBases != null && strike._participatingAirBases.Count > 0 && strike._participatingAirBases[0] != null
+                ? (strike._participatingAirBases[0].DisplayNameShort ?? strike._participatingAirBases[0].name)
+                : $"Strike_{strike._id}";
+            float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(Globals._currentDificulty);
+            string reason = $"AirStrike {strike._id} (pkg={tag?.PackageId ?? 0}): required SEAD/EW support failed mid-transit while outside SAM (clr={minClearanceNm:0.0}nm, wep={maxWepRangeNm:0.0}nm < sam={targetAreaSamNm:0.0}nm)";
+
+            AiEfficiencyTelemetry.RecordOperationalDecision(
+                strike._ownTaskforce, actorName, AiDecisionDomain.PackageTot,
+                "TRANSIT_ABORT_SUPPORT_FAILED", actualLatencySec: -1.0, cadenceSec, Globals._currentDificulty, reason);
+            AiEfficiencyTelemetry.RecordSortieOutcome(
+                strike._ownTaskforce, viableLaunched: false, suicideScrubbed: false, bingoOrMarshalAbort: true, alert5Violation: false);
+            AirOpsPlugin.Log?.LogInfo($"[AirOps] TRANSIT_ABORT_SUPPORT_FAILED: {reason}");
+        }
+
+        internal static void OrderStrikeAircraftToRtb(AirStrike strike)
         {
             ObjectBase fallbackHome = strike._participatingAirBases != null && strike._participatingAirBases.Count > 0
                 ? strike._participatingAirBases[0]
@@ -2176,9 +2230,8 @@ namespace SPEAR.AirOps.Patches
                         if (ld == null || ld.Available.Value < 1)
                             continue;
                         bool match = isSead
-                            ? ld._loadoutCapabilities._hasARM
-                            : (ld._loadoutCapabilities._hasJammer ||
-                               string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase));
+                            ? AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM)
+                            : AirOpsFuelAndReachHelper.LoadoutHasOffensiveJammer(vtob, ld);
                         if (!match)
                             continue;
                         if (!AirOpsFuelAndReachHelper.TryEvaluateLoadoutProfile(ab, vtob, ld, out LoadoutReachProfile prof))

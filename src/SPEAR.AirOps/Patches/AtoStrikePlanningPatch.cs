@@ -814,19 +814,9 @@ namespace SPEAR.AirOps.Patches
             int total = 0;
             for (int i = 0; i < strike._participatingAirBases.Count; i++)
             {
-                ObjectBase ab = strike._participatingAirBases[i];
-                if (ab == null || ab.IsDestroyed)
-                    continue;
-                List<(VehicleTypeOnBoard, int)> list = ab.FlightDeckGetUnitAndNumberForLoadout(
-                    "EW", VehicleTypeOnBoard.PermittedUsage.Airstrike,
+                total += AirOpsFuelAndReachHelper.CountAvailableSupportCapabilityOnBase(
+                    strike._participatingAirBases[i], isSead: false,
                     strike._allowLarge, strike._allowSmall, strike._allowVeryLarge);
-                if (list == null)
-                    continue;
-                for (int j = 0; j < list.Count; j++)
-                {
-                    if (list[j].Item2 > 0)
-                        total += list[j].Item2;
-                }
             }
             return total;
         }

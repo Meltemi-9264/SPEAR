@@ -93,7 +93,8 @@ namespace SPEAR.Core
         public const float MinDescentLeadNm = 10f;
         public const float MaxDescentLeadNm = 24f;
         public const float StandoffHighMinLaunchAltThresholdFt = 5000f;
-        public const float StandoffRangeRatioThreshold = 0.90f;
+        public const float StandoffRangeRatioThreshold = 1.0f;
+        public const float StandoffGlideBombMinRangeNm = 15f;
 
         public static AirOpsFlightProfileMode ClassifyProfileMode(
             AirOpsStrikeKind strikeKind,
@@ -104,14 +105,26 @@ namespace SPEAR.Core
             if (strikeKind == AirOpsStrikeKind.Sead)
                 return AirOpsFlightProfileMode.StandoffHigh;
 
+            float wepNm = SanitizeNonNegative(maxRelevantWeaponRangeNm);
+            float samNm = SanitizeNonNegative(targetAreaSamRangeNm);
+
             if (strikeKind == AirOpsStrikeKind.Bomb)
+            {
+                // Standoff glide bombs (JSOW/JDAM-ER/SDB) whose launch range clears the SAM bubble
+                // stay high instead of forcing a 200 ft penetration; dumb/short-range bombs stay low.
+                if (wepNm >= StandoffGlideBombMinRangeNm)
+                {
+                    if (samNm > 0f && wepNm >= samNm * StandoffRangeRatioThreshold)
+                        return AirOpsFlightProfileMode.StandoffHigh;
+                    if (samNm <= 0f && wepNm >= 40f)
+                        return AirOpsFlightProfileMode.StandoffHigh;
+                }
                 return AirOpsFlightProfileMode.PenetratingHiLoLoHi;
+            }
 
             if (strikeKind == AirOpsStrikeKind.Missile)
             {
                 float minAltFt = SanitizeNonNegative(weaponMinLaunchAltFt);
-                float wepNm = SanitizeNonNegative(maxRelevantWeaponRangeNm);
-                float samNm = SanitizeNonNegative(targetAreaSamRangeNm);
 
                 if (minAltFt >= StandoffHighMinLaunchAltThresholdFt)
                     return AirOpsFlightProfileMode.StandoffHigh;
@@ -193,12 +206,23 @@ namespace SPEAR.Core
             mode = ClassifyProfileMode(input.StrikeKind, wepNm, samNm, input.WeaponMinLaunchAltFt);
             if (mode == AirOpsFlightProfileMode.StandoffHigh)
             {
-                return ComputeWeaponSafeLaunchAltFt(
+                float safeLaunchAltFt = ComputeWeaponSafeLaunchAltFt(
                     cruiseAltFt,
                     input.WeaponMinLaunchAltFt,
                     input.WeaponMaxLaunchAltFt,
                     input.WeaponTypicalFiringAltFt,
                     preferHigh: true);
+
+                // If a standoff weapon has a low MaxLaunchAltitude (e.g. sea-skimming launch ceiling),
+                // cruise fuel-optimally high while outside the release corridor and descend only near release.
+                if (safeLaunchAltFt < cruiseAltFt - 1000f)
+                {
+                    float descendStartNm = wepNm + ComputeDescentLeadNm(cruiseAltFt, safeLaunchAltFt);
+                    if (distNm > descendStartNm)
+                        return cruiseAltFt;
+                }
+
+                return safeLaunchAltFt;
             }
 
             // Penetrating Hi-Lo-Lo-Hi profile: raise low floor inside weapon release envelope

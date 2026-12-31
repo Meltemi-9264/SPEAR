@@ -859,6 +859,102 @@ internal static class AirOpsTests
             isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: false, isHostile: true),
             "Unclassified Vessel track must be excluded from SAM bubble checks.");
 
+        // Regression 6: Non-raider filtering, Alert-5 burst cap, and CAP posture hysteresis/cooldown.
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, isHelicopter: true, false, false, 100f, 500f, 800f, 10f),
+            "Helicopters must never trigger Alert-5 scrambles.");
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, isSupportRole: true, false, 100f, 500f, 800f, 10f),
+            "AEW/Tanker/MPA/EW support aircraft must never trigger Alert-5 scrambles.");
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, isReconLoadout: true, 100f, 500f, 800f, 10f),
+            "Recon-loadout aircraft must never trigger Alert-5 scrambles.");
+        Expect(AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, false, 200f, 500f, 100f, 30f),
+            "Inbound hostile raider inside defense zone must trigger Alert-5.");
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, false, 200f, 500f, 100f, 120f),
+            "Outbound hostile fighter far outside close radius must not trigger Alert-5.");
+
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 1, availableFighters: 6) == 1,
+            "1 unmatched threat should scramble at most 1 interceptor.");
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 2, availableFighters: 6) == 2,
+            "2 unmatched threats should scramble a 2-ship section.");
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 6, availableFighters: 6) == 2,
+            "Per-trigger scramble burst must cap at 2 jets per trigger pass.");
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 2, availableFighters: 1) == 1,
+            "Burst cap must respect scarce available fighters.");
+
+        // Hysteresis / cooldown prevents CAP_POSTURE_REDUCE <-> CAP_EMERGENCY_ESCALATE thrashing.
+        var capBase = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            false, 0, 2, false, false, 0.0, -1.0, -1.0, -1.0, 120f, out int capNext);
+        Expect(capBase == CapPostureAction.Baseline && capNext == 2, "Initial CAP must set Baseline.");
+        var capCloseHold = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 2, 6, hasInboundMissile: false, hasCloseHostileAir: true, 15.0, 0.0, 15.0, -1.0, 120f, out capNext);
+        Expect(capCloseHold == CapPostureAction.Hold && capNext == 2,
+            "Close-air emergency within 60s cooldown must Hold to avoid rapid oscillation.");
+        var capCloseEsc = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 2, 6, hasInboundMissile: false, hasCloseHostileAir: true, 65.0, 0.0, 15.0, -1.0, 120f, out capNext);
+        Expect(capCloseEsc == CapPostureAction.EmergencyEscalate && capNext == 6,
+            "Close-air emergency after 60s cooldown must escalate.");
+        var capMslEsc = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 2, 6, hasInboundMissile: true, hasCloseHostileAir: false, 5.0, 0.0, -1.0, -1.0, 120f, out capNext);
+        Expect(capMslEsc == CapPostureAction.EmergencyEscalate && capNext == 6,
+            "Inbound missile emergency must ALWAYS bypass emergency cooldown immediately.");
+        var capRedEarly = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 6, 4, false, false, 150.0, 65.0, -1.0, 100.0, 120f, out capNext);
+        Expect(capRedEarly == CapPostureAction.Hold && capNext == 6,
+            "CAP reduce before reduce cooldown/persistence (180s) must Hold.");
+        var capRedReady = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 6, 4, false, false, 290.0, 65.0, -1.0, 100.0, 120f, out capNext);
+        Expect(capRedReady == CapPostureAction.ScheduledReduce && capNext == 4,
+            "CAP reduce >= 2 after persistence & cooldown must reduce cleanly.");
+        var capRedTiny = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 4, 3, false, false, 400.0, 65.0, -1.0, 100.0, 120f, out capNext);
+        Expect(capRedTiny == CapPostureAction.Hold && capNext == 4,
+            "1-fighter drop below hysteresis count (2) must Hold.");
+
+        // Regression 7: Mid-transit RequiredSupportFailed abort vs. committed/standoff press-on.
+        Expect(AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, true, 0f, 90f, true, 40f),
+            "Penetrating Bomb outside HeavyAreaSam with failed support must abort RTB.");
+        Expect(AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, true, 21.6f, 90f, true, 30f),
+            "Short-range AS-13 (21.6 nmi) outside 90 nmi SAM with failed support must abort RTB.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, true, 0f, 90f, true, -5f),
+            "Already-committed Bomb inside SAM envelope must press the attack.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, true, 250f, 90f, true, 40f),
+            "Standoff Kh-22 (250 nmi >= 90 nmi) must press on despite support failure.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Sead, AirOpsSamThreatTier.HeavyAreaSam, true, 80f, 90f, true, 40f),
+            "SEAD wing must never abort itself for missing support.");
+
+        // Regression 8: Capability flags, 1.0x standoff ratio, low-ceiling cruise-then-descend, glide bombs.
+        Expect(AirOpsCapAndAlertMath.IsSeadLoadoutCapable(true) && !AirOpsCapAndAlertMath.IsSeadLoadoutCapable(false),
+            "SEAD capability check must reflect _hasARM flag (not hardcoded loadout name).");
+        Expect(AirOpsCapAndAlertMath.IsEwLoadoutCapable(true) && !AirOpsCapAndAlertMath.IsEwLoadoutCapable(false),
+            "EW capability check must reflect offensive/universal ECM flag.");
+
+        Expect(AirOpsFlightProfileMath.StandoffRangeRatioThreshold == 1.0f,
+            "StandoffRangeRatioThreshold must be 1.0x SAM range.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Missile, 195f, 215f, 0f) == AirOpsFlightProfileMode.PenetratingHiLoLoHi,
+            "195 nmi missile vs 215 nmi Workshop SAM (<1.0x) must NOT stay StandoffHigh inside SAM.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Missile, 215f, 215f, 0f) == AirOpsFlightProfileMode.StandoffHigh,
+            "215 nmi missile vs 215 nmi SAM (==1.0x) must classify StandoffHigh.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Bomb, 60f, 50f, 0f) == AirOpsFlightProfileMode.StandoffHigh,
+            "Standoff glide bomb (60 nmi >= 50 nmi SAM) must classify StandoffHigh.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Bomb, 5f, 50f, 0f) == AirOpsFlightProfileMode.PenetratingHiLoLoHi,
+            "Conventional dumb bomb (5 nmi) must remain PenetratingHiLoLoHi.");
+
+        // Low-MaxLaunchAltitude standoff missile cruises high outside release corridor, descends near release.
+        var lowCeilFar = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 200f, 120f, 90f, true, 110f, 30000f, 200f, 100f, 2000f, -1f);
+        float lowCeilFarAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in lowCeilFar, out AirOpsFlightProfileMode lcMode);
+        Expect(lcMode == AirOpsFlightProfileMode.StandoffHigh && lowCeilFarAlt == 30000f,
+            $"Low-ceiling standoff missile far outside release corridor must cruise high (30000 ft), got {lowCeilFarAlt}.");
+        var lowCeilNear = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 125f, 120f, 90f, true, 35f, 30000f, 200f, 100f, 2000f, -1f);
+        float lowCeilNearAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in lowCeilNear, out _);
+        Expect(lowCeilNearAlt <= 1800f && lowCeilNearAlt >= 100f,
+            $"Low-ceiling standoff missile entering release corridor must descend below max launch alt, got {lowCeilNearAlt}.");
+
         // Pure fighter role + Recon loadout exclusion.
         Expect(AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, "AirToAir"),
             "Fighter with AirToAir must be eligible.");
@@ -1003,6 +1099,11 @@ internal static class AirOpsTests
             AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(35f, 248f, true);
             AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(112f, 90f, 22f, true, out _);
             AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(false, false, false, false, true, true);
+            AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, false, 200f, 500f, 100f, 30f);
+            AirOpsCapAndAlertMath.ComputeInterceptBurstCap(2, 6);
+            AirOpsCapAndAlertMath.EvaluateCapPostureTransition(true, 6, 4, false, false, 200.0, 65.0, -1.0, 100.0, 120f, out _);
+            AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, true, 0f, 90f, true, 40f);
+            AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Bomb, 60f, 50f, 0f);
         }
         long allocBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
         Expect(allocBytes == 0, $"AirOpsThreatRoutingMath hot loop allocated {allocBytes} B (expected 0 B).");
