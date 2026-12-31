@@ -370,12 +370,8 @@ namespace SPEAR.Ai.Patches
             if (airborneAftTankers > 0 || pendingAftTankers > 0)
                 return;
 
-            // Ensure this deck actually has an unassigned embarked tanker (not already queued for forward push).
-            int embarkedOnDeck = CountEmbarkedCompatibleTankersOnBase(airbase, receiverEq: null);
-            int pendingOnDeck = CountPendingTankerLaunchesOnDeck(deck, receiverEq: null, excludeForwardPending: false);
-            if (embarkedOnDeck <= pendingOnDeck)
-                return;
-
+            // 1-tanker vs 2-tanker coordination: CreatePendingLaunchTask decrements vtob.Numbers/sq.Numbers
+            // immediately, so TryFindBestTankerLoadout naturally returns false when no unqueued tanker remains.
             if (!TryFindBestTankerLoadout(deck, out VehicleTypeOnBoard vtob, out Loadout loadout, out Squadron squadron))
                 return;
 
@@ -841,9 +837,10 @@ namespace SPEAR.Ai.Patches
                 if (!AirOpsDeckGateService.Evaluate(deck).CanLaunchFixedWing)
                     continue;
 
+                // CreatePendingLaunchTask decrements vtob.Numbers immediately, so unqueued embarked and pending are disjoint.
                 int embarked = CountEmbarkedCompatibleTankersOnBase(ab, receiverEq);
                 int pending = CountPendingTankerLaunchesOnDeck(deck, receiverEq, excludeForwardPending: false);
-                total += embarked > pending ? embarked : pending;
+                total += embarked + pending;
             }
             return total;
         }
@@ -1010,11 +1007,6 @@ namespace SPEAR.Ai.Patches
                     continue;
                 FlightDeck deck = ab._obp._flightDeck;
                 if (!AirOpsDeckGateService.Evaluate(deck).CanLaunchFixedWing || deck._vehiclesOnBoard == null)
-                    continue;
-
-                int embarked = CountEmbarkedCompatibleTankersOnBase(ab, receiverEq);
-                int pending = CountPendingTankerLaunchesOnDeck(deck, receiverEq, excludeForwardPending: false);
-                if (embarked <= pending)
                     continue;
 
                 bool bestDedicated = false;

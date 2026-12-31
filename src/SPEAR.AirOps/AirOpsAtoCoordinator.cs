@@ -71,8 +71,10 @@ namespace SPEAR.AirOps
 
             public bool HasJam;
             public int JamAircraftCount;
+            public AirOpsReachResult JamReach;
             public float JamCruiseKt;
             public float JamSpotSec;
+            public AerialRefuelingEquipment JamReceiverEq;
 
             public AirOpsStrikeKind AssignedKind;
             public AirOpsReachResult ChosenReach;
@@ -320,7 +322,14 @@ namespace SPEAR.AirOps
                 _bestBaseEvals, bestAnchorReadySec, bestDecision.SelectedKind, bestMaxTier, bestMaxSamRangeNm,
                 bestPriority, bestPooledArm, bestPooledMaxArm, bestPooledSeadCount, bestPooledJamCount, _scratchSelectedIndices);
 
-            // Evaluate 1-tanker vs. 2-tanker support if any selected main wing needs refueling.
+            // Determine desired EW support count before tanker allocation so tanker-dependent support is accounted for.
+            bool isHighValueDefendedNaval = (bestSeed is Vessel) &&
+                                            bestPriority >= AirOpsTargetPriority.HighValue &&
+                                            bestMaxTier >= AirOpsSamThreatTier.MediumAreaSam;
+            int desiredJamCount = AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(
+                bestMaxTier, isHighValueDefendedNaval, bestPooledJamCount);
+
+            // Evaluate 1-tanker vs. 2-tanker support if any selected main wing or participating support element needs refueling.
             bool anyNeedsTanker = false;
             AerialRefuelingEquipment primaryReceiverEq = null;
             for (int w = 0; w < _scratchSelectedIndices.Count; w++)
@@ -331,6 +340,30 @@ namespace SPEAR.AirOps
                     anyNeedsTanker = true;
                     if (primaryReceiverEq == null && ev.ChosenReceiverEq != null)
                         primaryReceiverEq = ev.ChosenReceiverEq;
+                }
+            }
+            for (int i = 0; i < _bestBaseEvals.Count; i++)
+            {
+                BaseEval ev = _bestBaseEvals[i];
+                if (desiredJamCount > 0 && ev.HasJam && ev.JamReach.RequiresTanker)
+                {
+                    float jamSec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(bestAnchorReadySec, jamSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        anyNeedsTanker = true;
+                        if (primaryReceiverEq == null && ev.JamReceiverEq != null)
+                            primaryReceiverEq = ev.JamReceiverEq;
+                    }
+                }
+                if (bestMaxTier >= AirOpsSamThreatTier.MediumAreaSam && ev.HasArm && ev.AssignedKind != AirOpsStrikeKind.Sead && ev.SeadReach.RequiresTanker)
+                {
+                    float seadSec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(bestAnchorReadySec, seadSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        anyNeedsTanker = true;
+                        if (primaryReceiverEq == null && ev.SeadReceiverEq != null)
+                            primaryReceiverEq = ev.SeadReceiverEq;
+                    }
                 }
             }
 
@@ -369,7 +402,11 @@ namespace SPEAR.AirOps
                         tf, primaryReceiverEq, preferNonForward: true);
                     if (reusableForwardTanker != null)
                     {
-                        hasForwardTankerPlan = true;
+                        // Never yank the lone tanker off another active package's forward assignment.
+                        if (!AewAndTankerSupportPatch.IsTankerAssignedForward(reusableForwardTanker.UniqueID))
+                            hasForwardTankerPlan = true;
+                        else
+                            reusableForwardTanker = null;
                     }
                     else if (AewAndTankerSupportPatch.TryFindEmbarkedCompatibleTanker(
                         tf, primaryReceiverEq, out ObjectBase tBase, out VehicleTypeOnBoard tVtob,
@@ -413,12 +450,7 @@ namespace SPEAR.AirOps
                 }
             }
 
-            // Determine desired EW support count and lock shared package TOT once.
-            bool isHighValueDefendedNaval = (bestSeed is Vessel) &&
-                                            bestPriority >= AirOpsTargetPriority.HighValue &&
-                                            bestMaxTier >= AirOpsSamThreatTier.MediumAreaSam;
-            int desiredJamCount = AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(
-                bestMaxTier, isHighValueDefendedNaval, bestPooledJamCount);
+            // Lock shared package TOT once across main wings and participating support elements.
 
             int leadSelectedPos = PickLeadSelectedPosition(_bestBaseEvals, _scratchSelectedIndices, bestAnchorEvalIndex);
             ObjectBase leadBase = _bestBaseEvals[_scratchSelectedIndices[leadSelectedPos]].Base;
@@ -859,7 +891,7 @@ namespace SPEAR.AirOps
                 }
                 if (ev.HasJam)
                 {
-                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, requiresTanker: false);
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
                     if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
                         pooledJamCount += ev.JamAircraftCount;
                 }
@@ -1052,53 +1084,72 @@ namespace SPEAR.AirOps
             }
 
             bool hasJamSupport = false;
+            double maxJamReqTot = double.NegativeInfinity;
             float jamDistNm = 0f;
             float jamCruiseKt = DefaultCruiseSpeedKt;
             float jamSpotSec = 300f;
+            float jamRefuelSec = 0f;
 
             bool hasSeadSupport = false;
+            double maxSeadReqTot = double.NegativeInfinity;
             float seadDistNm = 0f;
             float seadCruiseKt = DefaultCruiseSpeedKt;
             float seadSpotSec = 300f;
+            float seadWeaponFlightSec = 0f;
+            float seadRefuelSec = 0f;
 
             for (int i = 0; i < evals.Count; i++)
             {
                 BaseEval ev = evals[i];
                 if (desiredJamCount > 0 && ev.HasJam)
                 {
-                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, false);
+                    float refuelSec = ev.JamReach.RequiresTanker ? OutboundRefuelDurationSec : 0f;
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
                     if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
                     {
                         hasJamSupport = true;
                         double minJamTot = now + sec + AirOpsTotAndMarshalMath.JamLeadBeforeTotSec;
                         if (minJamTot > maxTot)
                             maxTot = minJamTot;
-                        jamDistNm = Math.Max(0f, ev.DistNm - 40f);
-                        jamCruiseKt = ev.JamCruiseKt;
-                        jamSpotSec = ev.JamSpotSec;
+                        if (minJamTot > maxJamReqTot)
+                        {
+                            maxJamReqTot = minJamTot;
+                            jamDistNm = Math.Max(0f, ev.DistNm - 40f);
+                            jamCruiseKt = ev.JamCruiseKt;
+                            jamSpotSec = ev.JamSpotSec;
+                            jamRefuelSec = refuelSec;
+                        }
                     }
                 }
                 if (maxTier >= AirOpsSamThreatTier.MediumAreaSam && ev.HasArm && ev.AssignedKind != AirOpsStrikeKind.Sead)
                 {
-                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, 0f, ev.SeadReach.RequiresTanker);
+                    float wepFlightSec = EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt);
+                    float refuelSec = ev.SeadReach.RequiresTanker ? OutboundRefuelDurationSec : 0f;
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, wepFlightSec, ev.SeadReach.RequiresTanker);
                     if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
                     {
                         hasSeadSupport = true;
                         double minSeadTot = now + sec + AirOpsTotAndMarshalMath.SeadLeadBeforeTotSec;
                         if (minSeadTot > maxTot)
                             maxTot = minSeadTot;
-                        seadDistNm = Math.Max(0f, ev.DistNm - ev.MaxArmRangeNm);
-                        seadCruiseKt = ev.SeadCruiseKt;
-                        seadSpotSec = ev.SeadSpotSec;
+                        if (minSeadTot > maxSeadReqTot)
+                        {
+                            maxSeadReqTot = minSeadTot;
+                            seadDistNm = Math.Max(0f, ev.DistNm - ev.MaxArmRangeNm);
+                            seadCruiseKt = ev.SeadCruiseKt;
+                            seadSpotSec = ev.SeadSpotSec;
+                            seadWeaponFlightSec = wepFlightSec;
+                            seadRefuelSec = refuelSec;
+                        }
                     }
                 }
             }
 
             jamSchedule = hasJamSupport
-                ? AirOpsTotAndMarshalMath.ComputeElementSchedule(maxTot, AirOpsPackageElementKind.Jam, jamDistNm, jamCruiseKt, 0f, 0f, jamSpotSec)
+                ? AirOpsTotAndMarshalMath.ComputeElementSchedule(maxTot, AirOpsPackageElementKind.Jam, jamDistNm, jamCruiseKt, 0f, jamRefuelSec, jamSpotSec)
                 : default;
             seadSchedule = hasSeadSupport
-                ? AirOpsTotAndMarshalMath.ComputeElementSchedule(maxTot, AirOpsPackageElementKind.Sead, seadDistNm, seadCruiseKt, 0f, 0f, seadSpotSec)
+                ? AirOpsTotAndMarshalMath.ComputeElementSchedule(maxTot, AirOpsPackageElementKind.Sead, seadDistNm, seadCruiseKt, seadWeaponFlightSec, seadRefuelSec, seadSpotSec)
                 : default;
             return maxTot;
         }
@@ -1121,13 +1172,13 @@ namespace SPEAR.AirOps
                 bool inDelta = false;
                 if (ev.HasArm)
                 {
-                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, 0f, ev.SeadReach.RequiresTanker);
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
                     if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
                         inDelta = true;
                 }
                 if (!inDelta && ev.HasJam)
                 {
-                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, false);
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
                     if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
                         inDelta = true;
                 }
@@ -1160,7 +1211,12 @@ namespace SPEAR.AirOps
                 if (AewAndTankerSupportPatch.IsTankerAssignedForward(ac.UniqueID))
                     continue;
                 AerialRefuelingEquipment eq = ac._obp?._aerialRefuelingEquipment;
-                if (eq != null && eq.CanTanker && (receiverEq == null || AerialRefuelingEquipment.TryGetCompatibleSystem(eq, receiverEq, out _)))
+                if (eq == null || !eq.CanTanker)
+                    continue;
+                if (receiverEq != null && !AerialRefuelingEquipment.TryGetCompatibleSystem(eq, receiverEq, out _))
+                    continue;
+                SupplySystem supply = SupplySystem.FindAerialRefuelSystem(ac);
+                if (supply?.Budget != null && supply.Budget.UnclaimedKg > 0f)
                     return true;
             }
             return false;
@@ -1495,11 +1551,15 @@ namespace SPEAR.AirOps
                         if (jamReach.IsReachable)
                         {
                             vtobJamAvail += ld.Available.Value;
-                            if (!eval.HasJam || spotSec < eval.JamSpotSec)
+                            if (!eval.HasJam ||
+                                (!jamReach.RequiresTanker && eval.JamReach.RequiresTanker) ||
+                                (jamReach.RequiresTanker == eval.JamReach.RequiresTanker && spotSec < eval.JamSpotSec))
                             {
                                 eval.HasJam = true;
+                                eval.JamReach = jamReach;
                                 eval.JamCruiseKt = cruiseKt;
                                 eval.JamSpotSec = spotSec;
+                                eval.JamReceiverEq = prof.ReceiverEquipment;
                             }
                         }
                     }
