@@ -340,7 +340,10 @@ namespace SPEAR.AirOps.Patches
             {
                 int strikeId = _scratchStrikeIds[i];
                 if (!AirOpsRuntimeState.TryGetDeckHeldTasks(strikeId, out List<PendingLaunchTask> tasks))
+                {
+                    AirOpsRuntimeState.RemoveHeldStrikeIdForAirbase(abUid, strikeId);
                     continue;
+                }
 
                 if (!AirOpsRuntimeState.TryGetStrikeById(strikeId, out AirStrike strike) ||
                     strike == null || strike._isFinished || strike._retreating ||
@@ -370,7 +373,13 @@ namespace SPEAR.AirOps.Patches
 
                 AirOpsRuntimeState.TryGetPackage(tag.PackageId, out AtoPackageState pkg);
 
-                bool allReady = AreAllTasksAtAwaitSpawn(tasks, out bool anyAtAwaitSpawnOnDeck, out bool anyInReadyUpOnDeck);
+                bool allReady = AreAllTasksAtAwaitSpawn(tasks, __instance, out int deckTaskCount, out bool anyAtAwaitSpawnOnDeck, out bool anyInReadyUpOnDeck);
+                if (deckTaskCount == 0)
+                {
+                    AirOpsRuntimeState.RemoveHeldStrikeIdForAirbase(abUid, strikeId);
+                    continue;
+                }
+
                 bool targetInvalid = EvaluateTargetClusterInvalidOrOutOfRange(
                     strike, pkg, __instance._baseObject, tasks, out bool hasLiveTargetGeo, out GeoPosition refreshedTargetGeo);
 
@@ -401,6 +410,7 @@ namespace SPEAR.AirOps.Patches
                          action == AirOpsDeckBarrierAction.AbortTargetInvalid ||
                          action == AirOpsDeckBarrierAction.AbortTimeout)
                 {
+                    DecrementStrikeCountersForActiveHeldTasks(strike, tasks, __instance);
                     int abortedTasks = AirOpsRuntimeState.AbortDeckHeldTasks(strikeId, __instance);
                     if (abortedTasks > 0 || !AirOpsRuntimeState.HasDeckHeldTasks(strikeId))
                     {
@@ -1046,6 +1056,7 @@ namespace SPEAR.AirOps.Patches
                 supTag.IsMultiAxisPackage = leadTag.IsMultiAxisPackage;
                 supTag.AssignedTankerUid = pkg != null && pkg.ForwardTankerUid > 0 ? pkg.ForwardTankerUid : leadTag.AssignedTankerUid;
                 supTag.NeedsOutboundRefuelLeg = requiresTanker;
+                supTag.PlannedWeaponFlightSec = wepFlightSec;
             }
 
             leadStrike._supportingAirstrikes.Add(sup);
@@ -1148,30 +1159,38 @@ namespace SPEAR.AirOps.Patches
             return false;
         }
 
-        private static bool AreAllTasksAtAwaitSpawn(List<PendingLaunchTask> tasks, out bool anyAtAwaitSpawn, out bool anyInReadyUp)
+        private static bool AreAllTasksAtAwaitSpawn(
+            List<PendingLaunchTask> tasks,
+            FlightDeck deck,
+            out int deckTaskCount,
+            out bool anyAtAwaitSpawnOnDeck,
+            out bool anyInReadyUpOnDeck)
         {
-            anyAtAwaitSpawn = false;
-            anyInReadyUp = false;
-            if (tasks == null || tasks.Count == 0)
+            deckTaskCount = 0;
+            anyAtAwaitSpawnOnDeck = false;
+            anyInReadyUpOnDeck = false;
+            if (tasks == null || tasks.Count == 0 || deck == null)
                 return false;
 
             bool allReady = true;
             for (int i = 0; i < tasks.Count; i++)
             {
                 PendingLaunchTask plt = tasks[i];
-                if (plt == null)
+                if (plt == null || !ReferenceEquals(plt._flightDeck, deck))
                     continue;
+
+                deckTaskCount++;
                 IState state = plt._stateMachine?.CurrentState;
                 if (state is HandleAwaitSpawnTask)
-                    anyAtAwaitSpawn = true;
+                    anyAtAwaitSpawnOnDeck = true;
                 else
                 {
                     allReady = false;
                     if (state is HandleReadyUpTask)
-                        anyInReadyUp = true;
+                        anyInReadyUpOnDeck = true;
                 }
             }
-            return allReady;
+            return deckTaskCount > 0 && allReady;
         }
 
         private static bool EvaluateTargetClusterInvalidOrOutOfRange(
@@ -1235,10 +1254,12 @@ namespace SPEAR.AirOps.Patches
             if (hasRefreshedGeo && airbase != null && tasks != null && tasks.Count > 0)
             {
                 PendingLaunchTask sample = null;
+                FlightDeck airbaseDeck = airbase._obp?._flightDeck;
                 for (int t = 0; t < tasks.Count; t++)
                 {
                     PendingLaunchTask candidateTask = tasks[t];
-                    if (candidateTask?._ltp != null && candidateTask._ltp._missionType != FlightDeckTask.MissionType.CAP)
+                    if (candidateTask?._ltp != null && candidateTask._ltp._missionType != FlightDeckTask.MissionType.CAP &&
+                        (airbaseDeck == null || ReferenceEquals(candidateTask._flightDeck, airbaseDeck)))
                     {
                         sample = candidateTask;
                         break;
@@ -1272,7 +1293,11 @@ namespace SPEAR.AirOps.Patches
         private static void ReleaseTasksForStrikeOnDeck(int strikeId, FlightDeck deck, AirOpsStrikeTag tag)
         {
             if (!AirOpsRuntimeState.TryGetDeckHeldTasks(strikeId, out List<PendingLaunchTask> tasks))
+            {
+                if (deck?._baseObject != null)
+                    AirOpsRuntimeState.RemoveHeldStrikeIdForAirbase(deck._baseObject.UniqueID, strikeId);
                 return;
+            }
 
             bool anyOtherDeckRemaining = false;
             for (int i = tasks.Count - 1; i >= 0; i--)
@@ -1299,6 +1324,10 @@ namespace SPEAR.AirOps.Patches
                 if (tag != null)
                     tag.DeckReleased = true;
                 AirOpsRuntimeState.ReleaseDeckHeldTasks(strikeId);
+            }
+            else if (deck?._baseObject != null)
+            {
+                AirOpsRuntimeState.RemoveHeldStrikeIdForAirbase(deck._baseObject.UniqueID, strikeId);
             }
         }
 
@@ -1464,7 +1493,7 @@ namespace SPEAR.AirOps.Patches
             _abortedTailStrikeIds.Add(strike._id);
 
             if (AirOpsRuntimeState.TryGetDeckHeldTasks(strike._id, out List<PendingLaunchTask> tasks))
-                DecrementStrikeCountersForActiveHeldTasks(strike, tasks, targetDeck: null);
+                DecrementStrikeCountersForActiveHeldTasks(strike, tasks);
 
             AirOpsRuntimeState.AbortDeckHeldTasks(strike._id, null);
 
@@ -1475,7 +1504,7 @@ namespace SPEAR.AirOps.Patches
         private static void DecrementStrikeCountersForActiveHeldTasks(
             AirStrike strike,
             List<PendingLaunchTask> tasks,
-            FlightDeck targetDeck)
+            FlightDeck onlyDeck = null)
         {
             if (strike == null || tasks == null)
                 return;
@@ -1489,7 +1518,7 @@ namespace SPEAR.AirOps.Patches
                 FlightDeck taskDeck = plt._flightDeck;
                 if (taskDeck == null || (taskDeck._baseObject != null && taskDeck._baseObject.IsDestroyed))
                     continue;
-                if (targetDeck != null && !ReferenceEquals(taskDeck, targetDeck))
+                if (onlyDeck != null && !ReferenceEquals(taskDeck, onlyDeck))
                     continue;
 
                 // Only decrement counters for tasks actually present in FlightDeckTasks (and not already
@@ -1777,8 +1806,15 @@ namespace SPEAR.AirOps.Patches
 
         private static void HandleTransitionArrival(AirStrike strike, AirOpsStrikeTag tag, double now)
         {
+            double weaponFlightSec = (!float.IsNaN(tag.PlannedWeaponFlightSec) &&
+                                      !float.IsInfinity(tag.PlannedWeaponFlightSec) &&
+                                      tag.PlannedWeaponFlightSec > 0f)
+                ? tag.PlannedWeaponFlightSec
+                : 0.0;
+            double estimatedImpactSec = now + weaponFlightSec;
+
             if (AirOpsRuntimeState.HasValidStrikeId(strike) && !_elementArrivalTimeByStrikeId.ContainsKey(strike._id))
-                _elementArrivalTimeByStrikeId[strike._id] = now;
+                _elementArrivalTimeByStrikeId[strike._id] = estimatedImpactSec;
 
             if (strike._isSupportingAirstrike || tag.ElementKind != AirOpsPackageElementKind.MainStrike)
                 return;
@@ -1787,7 +1823,7 @@ namespace SPEAR.AirOps.Patches
 
             AirOpsRuntimeState.TryGetPackage(tag.PackageId, out AtoPackageState pkg);
             double lockedTot = (pkg != null && pkg.LockedTotSec > 0.0) ? pkg.LockedTotSec : tag.LockedTotSec;
-            float totErrorSec = lockedTot > 0.0 ? (float)Math.Abs(now - lockedTot) : float.NaN;
+            float totErrorSec = lockedTot > 0.0 ? (float)Math.Abs(estimatedImpactSec - lockedTot) : float.NaN;
 
             bool hasSeadElement = false;
             bool seadLeadCompliant = false;
@@ -1806,7 +1842,7 @@ namespace SPEAR.AirOps.Patches
                     {
                         hasSeadElement = true;
                         if (_elementArrivalTimeByStrikeId.TryGetValue(sid, out double supArr) &&
-                            (now - supArr) >= SupportLeadComplianceMinSec)
+                            (estimatedImpactSec - supArr) >= SupportLeadComplianceMinSec)
                         {
                             seadLeadCompliant = true;
                         }
@@ -1815,7 +1851,7 @@ namespace SPEAR.AirOps.Patches
                     {
                         hasJamElement = true;
                         if (_elementArrivalTimeByStrikeId.TryGetValue(sid, out double supArr) &&
-                            (now - supArr) >= SupportLeadComplianceMinSec)
+                            (estimatedImpactSec - supArr) >= SupportLeadComplianceMinSec)
                         {
                             jamLeadCompliant = true;
                         }

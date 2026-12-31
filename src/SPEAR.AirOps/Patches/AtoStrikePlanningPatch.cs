@@ -373,6 +373,8 @@ namespace SPEAR.AirOps.Patches
                         ini.writeValue(sectionName, "AirOpsDeckReleased", true);
                     ini.writeValue(sectionName, "AirOpsNeedsOutboundRefuel", tag.NeedsOutboundRefuelLeg);
                     ini.writeValue(sectionName, "AirOpsSamTier", tag.PlannedSamTier.ToString());
+                    if (tag.PlannedWeaponFlightSec > 0f && !float.IsNaN(tag.PlannedWeaponFlightSec) && !float.IsInfinity(tag.PlannedWeaponFlightSec))
+                        ini.writeValue(sectionName, "AirOpsWeaponFlightSec", tag.PlannedWeaponFlightSec);
                 }
             }
             if (requiresTanker)
@@ -420,6 +422,7 @@ namespace SPEAR.AirOps.Patches
             double maxHoldDeadline = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsMaxHoldDeadline", 0.0));
             bool deckReleased = ini.readValue(sectionName, "AirOpsDeckReleased", false);
             bool needsOutboundRefuel = ini.readValue(sectionName, "AirOpsNeedsOutboundRefuel", false);
+            float weaponFlightSec = (float)SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsWeaponFlightSec", 0f));
 
             string samTierRaw = ini.readValue(sectionName, "AirOpsSamTier", string.Empty);
             AirOpsSamThreatTier samTier = AirOpsSamThreatTier.None;
@@ -441,6 +444,7 @@ namespace SPEAR.AirOps.Patches
             tag.DeckReleased = deckReleased;
             tag.NeedsOutboundRefuelLeg = needsOutboundRefuel;
             tag.PlannedSamTier = samTier;
+            tag.PlannedWeaponFlightSec = weaponFlightSec;
 
             if (tag.PackageId > 0)
             {
@@ -609,7 +613,7 @@ namespace SPEAR.AirOps.Patches
         private static bool IsPreLaunchHoldState(AirStrike strike)
         {
             IState state = strike?.StateMachine?.CurrentState;
-            return state is AssigningAircraft || state is WaitForSupportStrike || state is Launch;
+            return state is AssigningAircraft || state is WaitForSupportStrike || state is Launch || state is AssembleAndDepart;
         }
 
         private static bool ListContainsInt(List<int> list, int value)

@@ -104,6 +104,12 @@ namespace SPEAR.Game
             _lastMissionTime = -1.0;
         }
 
+        public static void SyncMissionClockWithoutReset(double now)
+        {
+            if (IsFinite(now) && now >= 0.0)
+                _lastMissionTime = now;
+        }
+
         public static void RecordOperationalDecision(
             Taskforce? tf,
             string? actorName,

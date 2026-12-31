@@ -34,6 +34,7 @@ namespace SPEAR.AirOps
         public bool IsMultiAxisPackage;
         public int AssignedTankerUid;
         public bool OutboundRefuelCompleted;
+        public float PlannedWeaponFlightSec;
     }
 
     internal sealed class AtoPackageState
@@ -533,6 +534,16 @@ namespace SPEAR.AirOps
             return false;
         }
 
+        internal static void RemoveHeldStrikeIdForAirbase(int airbaseUid, int strikeId)
+        {
+            if (_heldStrikeIdsByAirbaseUid.TryGetValue(airbaseUid, out List<int> abStrikes))
+            {
+                abStrikes.Remove(strikeId);
+                if (abStrikes.Count == 0)
+                    _heldStrikeIdsByAirbaseUid.Remove(airbaseUid);
+            }
+        }
+
         internal static void ReleaseDeckHeldTasks(int strikeId)
         {
             if (strikeId < 0)
@@ -613,12 +624,8 @@ namespace SPEAR.AirOps
                         break;
                     }
                 }
-                if (!stillHasTaskOnDeck && _heldStrikeIdsByAirbaseUid.TryGetValue(abUid, out List<int> abStrikes))
-                {
-                    abStrikes.Remove(strikeId);
-                    if (abStrikes.Count == 0)
-                        _heldStrikeIdsByAirbaseUid.Remove(abUid);
-                }
+                if (!stillHasTaskOnDeck)
+                    RemoveHeldStrikeIdForAirbase(abUid, strikeId);
             }
 
             return aborted;

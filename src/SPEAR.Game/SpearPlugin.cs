@@ -38,6 +38,7 @@ namespace SPEAR.Game
         private static SpearPlugin? _instance;
         private SensorCatalog? _catalog;
         private Harmony? _harmony;
+        private Harmony? _saveLoadHarmony;
         private MethodInfo? _seekerLoadMethod;
         private ConfigEntry<bool> _rcsEnabled = null!;
         private ConfigEntry<bool> _irEnabled = null!;
@@ -80,6 +81,7 @@ namespace SPEAR.Game
             UnitReference.UnitReferencePlugin.BindConfig(Config);
             SpearOverlayUi.Install(Id + ".overlayui");
             InstallSettingsMenu();
+            InstallSaveLoadLifecycleHooks();
             StartCoroutine(StartPillarsAfterLoaders());
 
             bool enablePrototype = Config.Bind("Seeker", "EnablePrototype", false,
@@ -250,6 +252,43 @@ namespace SPEAR.Game
             AiEfficiencyTelemetry.Configure(Logger, _aiEfficiencyTelemetryEnabled.Value, _logAiDecisions.Value);
         }
 
+        private void InstallSaveLoadLifecycleHooks()
+        {
+            MethodInfo? loadMetadata = AccessTools.Method(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadMetadata));
+            MethodInfo? loadSensorAndDeck = AccessTools.Method(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadSensorAndFlightDeckData));
+            if (loadMetadata == null && loadSensorAndDeck == null)
+                return;
+
+            _saveLoadHarmony = new Harmony(Id + ".saveload");
+            if (loadMetadata != null)
+            {
+                _saveLoadHarmony.Patch(
+                    loadMetadata,
+                    prefix: new HarmonyMethod(typeof(SpearPlugin), nameof(OnSaveLoadMetadataPrefix)));
+            }
+            if (loadSensorAndDeck != null)
+            {
+                _saveLoadHarmony.Patch(
+                    loadSensorAndDeck,
+                    postfix: new HarmonyMethod(typeof(SpearPlugin), nameof(OnSaveLoadSensorAndFlightDeckDataPostfix)));
+            }
+        }
+
+        private static void OnSaveLoadMetadataPrefix()
+        {
+            SPEAR.Ai.Patches.AewAndTankerSupportPatch.Reset();
+            SPEAR.Ai.Patches.JammerAndStrikeFixesPatch.Reset();
+            AiEfficiencyTelemetry.Reset();
+        }
+
+        private static void OnSaveLoadSensorAndFlightDeckDataPostfix()
+        {
+            double now = GameTime.missionElapsedTime;
+            SPEAR.Ai.Patches.AewAndTankerSupportPatch.SyncMissionClockWithoutReset(now);
+            SPEAR.Ai.Patches.JammerAndStrikeFixesPatch.SyncMissionClockWithoutReset(now);
+            AiEfficiencyTelemetry.SyncMissionClockWithoutReset(now);
+        }
+
         private static void OnSceneUnloaded(Scene scene)
         {
             AiEfficiencyTelemetry.EmitMissionSummary();
@@ -286,6 +325,7 @@ namespace SPEAR.Game
             CecPlugin.Shutdown();
             DynamicIrPlugin.Shutdown();
             DynamicRcsPlugin.Shutdown();
+            _saveLoadHarmony?.UnpatchSelf();
             _settingsHarmony?.UnpatchSelf();
             SpearOverlayUi.Uninstall();
             _instance = null;

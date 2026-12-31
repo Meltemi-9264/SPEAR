@@ -492,3 +492,78 @@ class AirOpsContractTests(unittest.TestCase):
             self.assertNotIn("AmmunitionAmountDictionary", src, f"{rel} must use static SAM range helper")
             self.assertIn("ReadStaticSamMaxRangeNm", src, f"{rel} should delegate to ReadStaticSamMaxRangeNm")
 
+    def test_airops_mid_hold_reload_includes_assemble_and_depart(self):
+        ato_patch_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        body = _extract_method_body(
+            ato_patch_src,
+            r"private\s+static\s+bool\s+IsPreLaunchHoldState\s*\(",
+        )
+        self.assertIn("AssembleAndDepart", body)
+
+    def test_save_load_reset_covers_ai_patches_and_telemetry(self):
+        spear_plugin_src = (
+            self.ROOT / "src/SPEAR.Game/SpearPlugin.cs"
+        ).read_text(encoding="utf-8-sig")
+        install_body = _extract_method_body(
+            spear_plugin_src,
+            r"private\s+void\s+InstallSaveLoadLifecycleHooks\s*\(",
+        )
+        self.assertIn("LoadMetadata", install_body)
+        self.assertIn("LoadSensorAndFlightDeckData", install_body)
+
+        reset_body = _extract_method_body(
+            spear_plugin_src,
+            r"private\s+static\s+void\s+OnSaveLoadMetadataPrefix\s*\(",
+        )
+        self.assertIn("AewAndTankerSupportPatch.Reset();", reset_body)
+        self.assertIn("JammerAndStrikeFixesPatch.Reset();", reset_body)
+        self.assertIn("AiEfficiencyTelemetry.Reset();", reset_body)
+
+        sync_body = _extract_method_body(
+            spear_plugin_src,
+            r"private\s+static\s+void\s+OnSaveLoadSensorAndFlightDeckDataPostfix\s*\(",
+        )
+        self.assertIn("AewAndTankerSupportPatch.SyncMissionClockWithoutReset(", sync_body)
+        self.assertIn("JammerAndStrikeFixesPatch.SyncMissionClockWithoutReset(", sync_body)
+        self.assertIn("AiEfficiencyTelemetry.SyncMissionClockWithoutReset(", sync_body)
+
+    def test_multi_base_deck_flush_abort_and_standoff_tot_contracts(self):
+        csg_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/CsgPackageAndTotPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+
+        release_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+void\s+ReleaseTasksForStrikeOnDeck\s*\(",
+        )
+        self.assertIn("RemoveHeldStrikeIdForAirbase", release_body)
+
+        await_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+bool\s+AreAllTasksAtAwaitSpawn\s*\(",
+        )
+        self.assertIn("ReferenceEquals(plt._flightDeck, deck)", await_body)
+
+        barrier_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+void\s+FlightDeckOnUpdateBarrierPostfix\s*\(",
+        )
+        abort_idx = barrier_body.index("AbortDeckClosed")
+        abort_section = barrier_body[abort_idx:abort_idx + 500]
+        self.assertIn("DecrementStrikeCountersForActiveHeldTasks(strike, tasks, __instance);", abort_section)
+        self.assertLess(
+            abort_section.index("DecrementStrikeCountersForActiveHeldTasks(strike, tasks, __instance);"),
+            abort_section.index("AirOpsRuntimeState.AbortDeckHeldTasks(strikeId, __instance);"),
+        )
+
+        arrival_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+void\s+HandleTransitionArrival\s*\(",
+        )
+        self.assertIn("tag.PlannedWeaponFlightSec", arrival_body)
+        self.assertIn("estimatedImpactSec", arrival_body)
+        self.assertIn("Math.Abs(estimatedImpactSec - lockedTot)", arrival_body)
+        self.assertIn("(estimatedImpactSec - supArr) >= SupportLeadComplianceMinSec", arrival_body)
+

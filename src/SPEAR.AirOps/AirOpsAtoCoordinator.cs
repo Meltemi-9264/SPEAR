@@ -601,6 +601,7 @@ namespace SPEAR.AirOps
                     tag.RequestedJamAircraft = isPackageLead ? desiredJamCount : 0;
                     tag.IsMultiAxisPackage = isMultiAxis;
                     tag.AssignedTankerUid = assignedForwardTankerUid;
+                    tag.PlannedWeaponFlightSec = ev.ChosenWeaponFlightSec;
                 }
 
                 tf._airStrikes.Add(strike);

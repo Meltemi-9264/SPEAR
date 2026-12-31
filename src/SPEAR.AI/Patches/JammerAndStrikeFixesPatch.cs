@@ -99,6 +99,12 @@ namespace SPEAR.Ai.Patches
             _lastGlobalTime = -1.0;
         }
 
+        internal static void SyncMissionClockWithoutReset(double now)
+        {
+            if (!double.IsNaN(now) && !double.IsInfinity(now))
+                _lastGlobalTime = now;
+        }
+
         private static void CheckClockReset(double now)
         {
             if (now < _lastGlobalTime)
