@@ -9,7 +9,9 @@ using DynamicEwMod.Physics;
 using DynamicEwMod.State;
 using HarmonyLib;
 using SeaPower;
+using SPEAR.AirOps;
 using SPEAR.Core;
+using SPEAR.Game;
 using UnityEngine;
 
 namespace SPEAR.Ai.Patches
@@ -30,14 +32,15 @@ namespace SPEAR.Ai.Patches
         private const float JammerStandbyAltFt = 25000f;
         private const float MetersToNmiMagic = 0.0005399568f;
         private const float DefaultFallbackJammerMaxRangeNm = 60f;
-        private const float StandoffToleranceNm = 8.0f;
+        private const float MinFriendlyBearingDistNm = 0.5f;
+        private const int MaxFriendlyBearingSamples = 64;
 
         private static readonly AccessTools.FieldRef<JammerAttack, AirStrike> RefJammerAirStrike =
             CreateFieldRef<JammerAttack, AirStrike>("_airStrike");
-        private static readonly AccessTools.FieldRef<JammerAttack, float> RefJammerArcSize =
-            CreateFieldRef<JammerAttack, float>("_arcSize");
         private static readonly AccessTools.FieldRef<JammerAttack, float> RefJammerHeading =
             CreateFieldRef<JammerAttack, float>("_heading");
+        private static readonly AccessTools.FieldRef<JammerAttack, double> RefJammerEndTime =
+            CreateFieldRef<JammerAttack, double>("_endTime");
 
         private static readonly FieldInfo FieldAllObjects =
             AccessTools.Field(typeof(ObjectsManager), "_listOfAllObjects");
@@ -66,6 +69,16 @@ namespace SPEAR.Ai.Patches
         internal static int BombingDuplicateRemovedCount;
 
         private static readonly List<ObjectBase> _scratchPlottedObjects = new List<ObjectBase>(64);
+        private static readonly float[] _scratchFriendlyBearings = new float[MaxFriendlyBearingSamples];
+        private static readonly int[] _scratchFriendlyUids = new int[MaxFriendlyBearingSamples];
+        private static readonly List<int> _scratchProcessedGroupKeys = new List<int>(8);
+        private static readonly List<int> _scratchGroupAxisIndices = new List<int>(8);
+        private static readonly List<ObjectBase> _scratchGroupLeads = new List<ObjectBase>(8);
+        private static readonly List<ObjectBase> _scratchAxis0 = new List<ObjectBase>(8);
+        private static readonly List<ObjectBase> _scratchAxis1 = new List<ObjectBase>(8);
+        private static readonly List<Aircraft> _scratchGroupMembers = new List<Aircraft>(8);
+        private static readonly Dictionary<int, int> _unitAxisIndex = new Dictionary<int, int>(32);
+        private static double _lastGlobalTime = -1.0;
 
         private static AccessTools.FieldRef<T, TField> CreateFieldRef<T, TField>(string name)
         {
@@ -76,10 +89,125 @@ namespace SPEAR.Ai.Patches
         internal static void Reset()
         {
             _scratchPlottedObjects.Clear();
+            _scratchProcessedGroupKeys.Clear();
+            _scratchGroupAxisIndices.Clear();
+            _scratchGroupLeads.Clear();
+            _scratchAxis0.Clear();
+            _scratchAxis1.Clear();
+            _scratchGroupMembers.Clear();
+            _unitAxisIndex.Clear();
+            _lastGlobalTime = -1.0;
+        }
+
+        private static void CheckClockReset(double now)
+        {
+            if (now < _lastGlobalTime)
+                Reset();
+            _lastGlobalTime = now;
         }
 
         // -----------------------------------------------------------------
-        // 1. JammerAttack.UpdateAttack (standoff WEZ math + Count==1 fix)
+        // 1. JammerAttack.onEnter (axis-driven pairing, no blind Disband)
+        // -----------------------------------------------------------------
+        [HarmonyPatch(typeof(JammerAttack), nameof(JammerAttack.onEnter))]
+        [HarmonyPrefix]
+        private static bool JammerOnEnterPrefix(JammerAttack __instance)
+        {
+            if (!AiPlugin.IsActive || __instance == null || RefJammerAirStrike == null)
+                return true;
+
+            AirStrike strike = RefJammerAirStrike(__instance);
+            if (strike == null)
+                return true;
+
+            double now = GameTime.missionElapsedTime;
+            CheckClockReset(now);
+
+            List<ObjectBase> jammers = __instance._jammerAircraft;
+            if (jammers == null)
+            {
+                jammers = new List<ObjectBase>(4);
+                __instance._jammerAircraft = jammers;
+            }
+            jammers.Clear();
+            if (strike._attackAircraft != null)
+            {
+                for (int i = 0; i < strike._attackAircraft.Count; i++)
+                {
+                    ObjectBase obj = strike._attackAircraft[i];
+                    if (obj != null && !obj.IsDestroyed)
+                        jammers.Add(obj);
+                }
+            }
+
+            if (strike._loadedFromSave)
+            {
+                strike._loadedFromSave = false;
+                RestoreAxisAssignmentsFromLiveFormations(jammers);
+                return false;
+            }
+
+            if (RefJammerEndTime != null)
+                RefJammerEndTime(__instance) = now + strike._jamAttackDuration;
+
+            float heading = 0f;
+            if (strike._participatingAirBases != null && strike._participatingAirBases.Count > 0 && strike._participatingAirBases[0] != null)
+                heading = strike._participatingAirBases[0]._geoPosition.HeadingToPosition(strike._targetGeoPos);
+            else if (jammers.Count > 0)
+                heading = jammers[0]._geoPosition.HeadingToPosition(strike._targetGeoPos);
+
+            if (RefJammerHeading != null)
+                RefJammerHeading(__instance) = heading;
+
+            if (jammers.Count == 0)
+                return false;
+
+            if (strike._ownTaskforce == Globals._playerTaskforce)
+            {
+                if (strike._attackFormation != null && !strike._attackFormation._isDisbanded)
+                    strike._attackFormation.Disband();
+                return false;
+            }
+
+            bool isMultiAxisOrHeavySam = IsMultiAxisOrHeavySamStrike(strike);
+            AiSupportAndStrikeMath.ComputeEwAxisPairingLayout(
+                jammers.Count,
+                isMultiAxisOrHeavySam,
+                out int axisCount,
+                out int firstAxisSize,
+                out int secondAxisSize,
+                out bool firstAxisPaired,
+                out bool secondAxisPaired);
+
+            PartitionAndFormAxisGroups(
+                strike,
+                jammers,
+                axisCount,
+                firstAxisSize,
+                secondAxisSize,
+                firstAxisPaired,
+                secondAxisPaired);
+
+            float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(Globals._currentDificulty);
+            string actorName = jammers[0].DisplayNameShort ?? jammers[0].name ?? $"Strike_{strike._id}";
+            string code = axisCount >= 2
+                ? "EW_AXIS_SPLIT_PAIR"
+                : (firstAxisPaired ? "EW_AXIS_KEEP_PAIR" : "EW_AXIS_SOLO");
+            AiEfficiencyTelemetry.RecordOperationalDecision(
+                strike._ownTaskforce,
+                actorName,
+                AiDecisionDomain.EwPositioning,
+                code,
+                actualLatencySec: -1.0,
+                targetBudgetSec: cadenceSec,
+                Globals._currentDificulty,
+                $"count={jammers.Count}, axes={axisCount} ({firstAxisSize}+{secondAxisSize}), paired=({firstAxisPaired},{secondAxisPaired}), heavyOrMulti={isMultiAxisOrHeavySam}");
+
+            return false;
+        }
+
+        // -----------------------------------------------------------------
+        // 2. JammerAttack.UpdateAttack (single-authority friendly-span WEZ)
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(JammerAttack), "UpdateAttack")]
         [HarmonyPrefix]
@@ -93,10 +221,18 @@ namespace SPEAR.Ai.Patches
             if (strike == null || jammers == null)
                 return true;
 
+            double now = GameTime.missionElapsedTime;
+            CheckClockReset(now);
+
             for (int i = jammers.Count - 1; i >= 0; i--)
             {
-                if (jammers[i] == null || jammers[i].IsDestroyed)
+                ObjectBase j = jammers[i];
+                if (j == null || j.IsDestroyed)
+                {
+                    if (j != null)
+                        _unitAxisIndex.Remove(j.UniqueID);
                     jammers.RemoveAt(i);
+                }
             }
 
             if (jammers.Count == 0)
@@ -105,78 +241,253 @@ namespace SPEAR.Ai.Patches
                 return false;
             }
 
-            float arcSize = RefJammerArcSize != null ? RefJammerArcSize(__instance) : AiSupportAndStrikeMath.DefaultJammerArcWideDeg;
             float approachHeading = RefJammerHeading != null ? RefJammerHeading(__instance) : 0f;
 
             // Strict fog-of-war WEZ estimate from PlottingTable only.
             float estSamWezNm = EstimateWorstPlottedSamWezNm(strike, out bool hasLiveThreat, out ObjectBase closestThreat, out float threatDistFallbackNm);
-            int count = jammers.Count;
-
-            for (int i = 0; i < count; i++)
+            Vector3 closestThreatKnownPos = Vector3.zero;
+            bool hasClosestThreatPos = false;
+            if (closestThreat != null)
             {
-                ObjectBase jammer = jammers[i];
-                if (jammer == null || jammer.IsDestroyed || jammer._playerCommandOverride)
-                    continue;
-
-                float jammerMaxRangeNm = ReadPrimaryOffensiveEcmMaxRangeNm(jammer);
-                bool hasRwrLock = false;
-                if (jammer is Aircraft ac)
+                Vehicle threatPlot = closestThreat.GetMapVehicle(strike._ownTaskforce);
+                if (threatPlot != null && threatPlot.HasLiveTrack && threatPlot.KnownUnityPosition.HasValue)
                 {
-                    if (ac.StateMachine?.CurrentState is AircraftStates.AdvancedMissileEvasion)
-                        continue;
-                    hasRwrLock = HasActiveRwrLockOrLaunch(ac);
+                    closestThreatKnownPos = threatPlot.KnownUnityPosition.Value;
+                    hasClosestThreatPos = true;
                 }
+            }
 
-                float distToTargetNm = (float)jammer._geoPosition.GetDistance(strike._targetGeoPos) / UnityPerNmi;
-                float evalDistNm = hasLiveThreat ? threatDistFallbackNm : distToTargetNm;
-                if (closestThreat != null)
+            // Collect unique live axis groups so paired UnitFormations are positioned once on their lead.
+            _scratchProcessedGroupKeys.Clear();
+            _scratchGroupAxisIndices.Clear();
+            _scratchGroupLeads.Clear();
+
+            for (int i = 0; i < jammers.Count; i++)
+            {
+                ObjectBase obj = jammers[i];
+                int groupKey = GetJammerGroupKey(obj);
+                int existingIdx = FindIntIndex(_scratchProcessedGroupKeys, groupKey);
+                if (existingIdx < 0)
                 {
-                    Vehicle v = closestThreat.GetMapVehicle(strike._ownTaskforce);
-                    if (v != null && v.HasLiveTrack && v.KnownUnityPosition.HasValue)
+                    _scratchProcessedGroupKeys.Add(groupKey);
+                    int mappedAxis = _unitAxisIndex.TryGetValue(obj.UniqueID, out int storedAxis) ? storedAxis : -1;
+                    _scratchGroupAxisIndices.Add(mappedAxis);
+                    _scratchGroupLeads.Add(obj);
+                }
+                else
+                {
+                    ObjectBase curLead = _scratchGroupLeads[existingIdx];
+                    if (obj.Formation != null && !obj.Formation._isDisbanded &&
+                        obj.Formation.LeaderStation?.UnitObject == obj && curLead != obj)
                     {
-                        evalDistNm = Vector3.Distance(jammer.transform.position, v.KnownUnityPosition.Value) / UnityPerNmi;
+                        _scratchGroupLeads[existingIdx] = obj;
+                    }
+                    if (_scratchGroupAxisIndices[existingIdx] < 0 &&
+                        _unitAxisIndex.TryGetValue(obj.UniqueID, out int memberAxis))
+                    {
+                        _scratchGroupAxisIndices[existingIdx] = memberAxis;
                     }
                 }
+            }
 
+            int groupCount = _scratchProcessedGroupKeys.Count;
+            int axisCount = groupCount >= 2 ? 2 : 1;
+            ResolveGroupAxisIndices(groupCount);
+
+            // Live friendly-span azimuth calculation from strictly own-side positions (zero FoW leak, zero GC).
+            int friendlyCount = CollectLiveFriendlyBearingsFromTarget(strike, _scratchFriendlyBearings, _scratchFriendlyUids);
+            AiSupportAndStrikeMath.ComputeFriendlySpanAxisBearings(
+                new ReadOnlySpan<float>(_scratchFriendlyBearings, 0, friendlyCount),
+                approachHeading,
+                axisCount,
+                out float axis0BearingDeg,
+                out float axis1BearingDeg);
+
+            float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(Globals._currentDificulty);
+            bool hasValidTargetGeo = !strike._targetGeoPos.IsInvalid();
+
+            for (int g = 0; g < groupCount; g++)
+            {
+                int groupKey = _scratchProcessedGroupKeys[g];
+                int groupAxisIdx = _scratchGroupAxisIndices[g];
+                ObjectBase leadObj = _scratchGroupLeads[g];
+                if (leadObj == null || leadObj.IsDestroyed)
+                    continue;
+
+                if (leadObj._playerCommandOverride)
+                    continue;
+
+                bool leadEvading = leadObj is Aircraft leadEvAc &&
+                    leadEvAc.StateMachine?.CurrentState is AircraftStates.AdvancedMissileEvasion;
+                bool hasRwrLock = false;
+                float minEvalDistNm = float.MaxValue;
+
+                for (int i = 0; i < jammers.Count; i++)
+                {
+                    ObjectBase member = jammers[i];
+                    if (GetJammerGroupKey(member) != groupKey)
+                        continue;
+
+                    if (member is Aircraft memberAc && HasActiveRwrLockOrLaunch(memberAc))
+                        hasRwrLock = true;
+
+                    float memberDistNm = hasClosestThreatPos
+                        ? Vector3.Distance(member.transform.position, closestThreatKnownPos) / UnityPerNmi
+                        : (hasLiveThreat
+                            ? threatDistFallbackNm
+                            : (hasValidTargetGeo ? (float)member._geoPosition.GetDistance(strike._targetGeoPos) / UnityPerNmi : float.MaxValue));
+                    if (memberDistNm < minEvalDistNm)
+                        minEvalDistNm = memberDistNm;
+                }
+
+                float evalDistNm = minEvalDistNm < float.MaxValue ? minEvalDistNm : estSamWezNm;
+                AiEfficiencyTelemetry.RecordEwWezSample(strike._ownTaskforce, evalDistNm >= estSamWezNm);
+
+                if (leadEvading || !hasValidTargetGeo)
+                {
+                    ApplyJamOrderToGroup(jammers, groupKey, strike._targetGeoPos);
+                    continue;
+                }
+
+                float jammerMaxRangeNm = ReadPrimaryOffensiveEcmMaxRangeNm(leadObj);
                 EwStandoffDecision decision = AiSupportAndStrikeMath.ComputeJammerOrbitDecision(
                     hasRwrLock, evalDistNm, estSamWezNm, jammerMaxRangeNm);
 
-                // Coordinate cleanly with EwStandoffAndAntiArmPatch: if already in an active racetrack
-                // and safely outside WEZ (no emergency pullback), keep its racetrack undisturbed.
-                if (jammer is Aircraft jamAc)
+                float desiredBearingDeg = (axisCount >= 2 && groupAxisIdx == 1) ? axis1BearingDeg : axis0BearingDeg;
+                GeoPosition orbitPos = strike._targetGeoPos.GeoOffsetByDistanceOnHeading(
+                    decision.DesiredStandoffNm, desiredBearingDeg);
+                orbitPos._height = JammerStandbyAltFt * FeetToUnityY;
+
+                Vector3 desiredAnchorUnity = Utils.longLatToLocalV3(orbitPos, Globals._currentCenterTile);
+                desiredAnchorUnity.y = (float)orbitPos._height;
+
+                if (leadObj is Aircraft leadAc)
                 {
-                    if (EwRacetrackManager.TryGetConfig(jamAc, out RacetrackGroupConfig cfg) &&
-                        cfg != null && cfg.IsGroupActiveInRacetrack &&
-                        decision.Action == EwStandoffAction.Hold &&
-                        !hasRwrLock &&
-                        evalDistNm >= estSamWezNm + 4.0f)
+                    RacetrackGroupConfig cfg = EwRacetrackManager.GetOrCreateConfig(leadAc);
+                    bool isActiveInRacetrack = cfg != null && cfg.IsGroupActiveInRacetrack && cfg.HasLiveCenter;
+                    float currentCenterDistNm = 0f;
+                    float currentBearingErrorDeg = 0f;
+                    if (cfg != null && cfg.HasLiveCenter)
                     {
-                        jammer.CeaseFire(report: false);
-                        jammer.setOrder(Order.Type.Jam, strike._targetGeoPos, displayOrderText: true);
+                        float dx = cfg.CenterUnity.x - desiredAnchorUnity.x;
+                        float dz = cfg.CenterUnity.z - desiredAnchorUnity.z;
+                        currentCenterDistNm = Mathf.Sqrt(dx * dx + dz * dz) * RacetrackAndShotCallerMath.UnityToNmi;
+
+                        GeoPosition currentCenterGeo = Utils.worldPositionFromUnityToLongLat(cfg.CenterUnity, Globals._currentCenterTile);
+                        float currentBearingDeg = strike._targetGeoPos.HeadingToPosition(currentCenterGeo);
+                        currentBearingErrorDeg = AiSignatureAndDefenseMath.WrapDelta180(currentBearingDeg - desiredBearingDeg);
+                    }
+
+                    bool keepActiveRacetrack = AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(
+                        isActiveInRacetrack,
+                        hasRwrLock,
+                        evalDistNm,
+                        estSamWezNm,
+                        currentCenterDistNm,
+                        currentBearingErrorDeg);
+
+                    if (keepActiveRacetrack)
+                    {
+                        ApplyJamOrderToGroup(jammers, groupKey, strike._targetGeoPos);
                         continue;
+                    }
+
+                    // Preserve an in-progress transit waypoint when still within hysteresis so jets don't thrash en route.
+                    bool hadWaypoints = leadAc.GetNumberOfWaypoints() > 0;
+                    bool keepTransitWaypoint = !isActiveInRacetrack &&
+                        hadWaypoints &&
+                        cfg != null &&
+                        cfg.HasLiveCenter &&
+                        decision.Action != EwStandoffAction.EmergencyPullback &&
+                        AiSupportAndStrikeMath.ShouldKeepExistingEwRacetrack(
+                            isActiveInRacetrack: true,
+                            hasRwrLock,
+                            evalDistNm,
+                            estSamWezNm,
+                            currentCenterDistNm,
+                            currentBearingErrorDeg);
+
+                    if (keepTransitWaypoint)
+                    {
+                        ApplyJamOrderToGroup(jammers, groupKey, strike._targetGeoPos);
+                        continue;
+                    }
+
+                    bool wasActiveInRacetrack = cfg != null && cfg.IsGroupActiveInRacetrack;
+                    if (cfg != null)
+                    {
+                        cfg.EnabledAtLastWaypoint = true;
+                        cfg.AnchorMode = RacetrackAnchorMode.FixedMapPoint;
+                        cfg.FollowCarrierId = 0;
+                        cfg.IsStandoffAnchored = false;
+                        cfg.OrientationMode = RacetrackOrientationMode.AimPoint;
+                        cfg.AimPointGeo = strike._targetGeoPos;
+                        cfg.HasAimPoint = true;
+                        cfg.Preset = decision.UseTightPreset ? RacetrackSizePreset.Tight : RacetrackSizePreset.Standard;
+                        cfg.CenterUnity = desiredAnchorUnity;
+                        cfg.AnchorAltitudeUnity = desiredAnchorUnity.y;
+                        cfg.HasLiveCenter = true;
+                    }
+
+                    if (wasActiveInRacetrack)
+                    {
+                        EwRacetrackManager.CollectGroupMembers(leadAc, _scratchGroupMembers);
+                        for (int m = 0; m < _scratchGroupMembers.Count; m++)
+                            EwRacetrackManager.OnExitRacetrack(_scratchGroupMembers[m], isPermanentExit: false);
+                        _scratchGroupMembers.Clear();
+                        if (cfg != null)
+                        {
+                            cfg.IsGroupActiveInRacetrack = false;
+                            cfg.ActiveSlotCount = 0;
+                        }
+                    }
+
+                    leadAc.RemoveWaypoints();
+                    leadAc.setWaypointTask(orbitPos, "WP_Transition_JammerWP");
+                    EnsureGroupWingmenInFormation(leadAc);
+
+                    AiEfficiencyTelemetry.RecordOrderIssued(
+                        strike._ownTaskforce,
+                        leadAc.UniqueID,
+                        now,
+                        isReplacementOrCancel: wasActiveInRacetrack || hadWaypoints);
+
+                    if (wasActiveInRacetrack ||
+                        decision.Action == EwStandoffAction.EmergencyPullback ||
+                        currentCenterDistNm >= AiSupportAndStrikeMath.DefaultEwRacetrackMaxCenterDriftNm)
+                    {
+                        AiEfficiencyTelemetry.RecordOperationalDecision(
+                            strike._ownTaskforce,
+                            leadAc.DisplayNameShort ?? leadAc.name ?? $"Strike_{strike._id}",
+                            AiDecisionDomain.EwPositioning,
+                            decision.Action == EwStandoffAction.EmergencyPullback ? "EW_EMERGENCY_PULLBACK" : "EW_AXIS_REPOSITION",
+                            actualLatencySec: -1.0,
+                            targetBudgetSec: cadenceSec,
+                            Globals._currentDificulty,
+                            $"axis={groupAxisIdx}/{axisCount}, brg={desiredBearingDeg:0.#}, standoff={decision.DesiredStandoffNm:0.#}nm, drift={currentCenterDistNm:0.#}nm, brgErr={currentBearingErrorDeg:0.#}deg, rwr={hasRwrLock}");
+                    }
+                }
+                else
+                {
+                    bool hadWaypoints = leadObj.GetNumberOfWaypoints() > 0;
+                    if (!hadWaypoints || decision.Action == EwStandoffAction.EmergencyPullback)
+                    {
+                        leadObj.RemoveWaypoints();
+                        leadObj.setWaypointTask(orbitPos, "WP_Transition_JammerWP");
+                        AiEfficiencyTelemetry.RecordOrderIssued(
+                            strike._ownTaskforce,
+                            leadObj.UniqueID,
+                            now,
+                            isReplacementOrCancel: hadWaypoints);
                     }
                 }
 
-                // Safe bearing calculation (never divides by Count - 1 when Count == 1).
-                float orbitBearingDeg = AiSupportAndStrikeMath.ComputeJammerArcBearingDeg(i, count, approachHeading, arcSize);
-                GeoPosition orbitPos = strike._targetGeoPos.GeoOffsetByDistanceOnHeading(
-                    decision.DesiredStandoffNm, orbitBearingDeg);
-                orbitPos._height = JammerStandbyAltFt * FeetToUnityY;
-
-                // Only replace waypoints if none exist, under RWR threat, or outside the desired standoff band.
-                float distToOrbitNm = (float)jammer._geoPosition.GetDistance(orbitPos) / UnityPerNmi;
-                if (jammer.GetNumberOfWaypoints() == 0 ||
-                    decision.Action == EwStandoffAction.EmergencyPullback ||
-                    distToOrbitNm > StandoffToleranceNm)
-                {
-                    jammer.RemoveWaypoints();
-                    jammer.setWaypointTask(orbitPos, "WP_Transition_JammerWP");
-                }
-
-                jammer.CeaseFire(report: false);
-                jammer.setOrder(Order.Type.Jam, strike._targetGeoPos, displayOrderText: true);
+                ApplyJamOrderToGroup(jammers, groupKey, strike._targetGeoPos);
             }
 
+            _scratchProcessedGroupKeys.Clear();
+            _scratchGroupAxisIndices.Clear();
+            _scratchGroupLeads.Clear();
             return false;
         }
 
@@ -401,8 +712,478 @@ namespace SPEAR.Ai.Patches
         }
 
         // -----------------------------------------------------------------
-        // Helpers
+        // Helpers (zero-GC)
         // -----------------------------------------------------------------
+        private static int GetJammerGroupKey(ObjectBase obj)
+        {
+            if (obj is Aircraft ac)
+            {
+                int key = EwRacetrackManager.GetGroupKey(ac);
+                if (key != 0)
+                    return key;
+            }
+            return obj != null ? obj.UniqueID : 0;
+        }
+
+        private static int FindIntIndex(List<int> list, int value)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] == value)
+                    return i;
+            }
+            return -1;
+        }
+
+        private static bool IsMultiAxisOrHeavySamStrike(AirStrike strike)
+        {
+            if (strike == null)
+                return false;
+
+            AtoPackageState pkg = null;
+            if (AirOpsRuntimeState.HasValidStrikeId(strike))
+                AirOpsRuntimeState.TryGetPackageForStrike(strike, out pkg);
+
+            if (pkg == null && strike._parentAirStrike != null && AirOpsRuntimeState.HasValidStrikeId(strike._parentAirStrike))
+                AirOpsRuntimeState.TryGetPackageForStrike(strike._parentAirStrike, out pkg);
+
+            if (pkg != null)
+            {
+                if (pkg.SamTier == AirOpsSamThreatTier.HeavyAreaSam)
+                    return true;
+                if (pkg.MainWingStrikeIds.Count >= 2)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void PartitionAndFormAxisGroups(
+            AirStrike strike,
+            List<ObjectBase> jammers,
+            int axisCount,
+            int firstAxisSize,
+            int secondAxisSize,
+            bool firstAxisPaired,
+            bool secondAxisPaired)
+        {
+            _scratchAxis0.Clear();
+            _scratchAxis1.Clear();
+
+            if (axisCount == 1 && !firstAxisPaired)
+            {
+                if (jammers[0] is Aircraft soloAc)
+                    EwRacetrackManager.OnExitRacetrack(soloAc, isPermanentExit: false);
+                if (strike._attackFormation != null && !strike._attackFormation._isDisbanded)
+                    strike._attackFormation.Disband();
+                DetachFromAnyFormation(jammers[0]);
+                _unitAxisIndex[jammers[0].UniqueID] = 0;
+                if (jammers[0] is Aircraft soloCfgAc && EwRacetrackManager.TryGetConfig(soloCfgAc, out RacetrackGroupConfig soloCfg) && soloCfg != null)
+                    soloCfg.KeepPairedAxisFormation = false;
+                return;
+            }
+
+            if (axisCount == 2 && !firstAxisPaired && !secondAxisPaired)
+            {
+                for (int i = 0; i < jammers.Count; i++)
+                {
+                    if (jammers[i] is Aircraft ac)
+                        EwRacetrackManager.OnExitRacetrack(ac, isPermanentExit: false);
+                }
+                if (strike._attackFormation != null && !strike._attackFormation._isDisbanded)
+                    strike._attackFormation.Disband();
+                for (int i = 0; i < jammers.Count; i++)
+                {
+                    DetachFromAnyFormation(jammers[i]);
+                    _unitAxisIndex[jammers[i].UniqueID] = i == 0 ? 0 : 1;
+                    if (jammers[i] is Aircraft soloAc && EwRacetrackManager.TryGetConfig(soloAc, out RacetrackGroupConfig soloCfg) && soloCfg != null)
+                        soloCfg.KeepPairedAxisFormation = false;
+                }
+                return;
+            }
+
+            // Keep existing _attackFormation leader in axis 0 so splitting never forces a leader swap on axis 0.
+            ObjectBase preferredLead = strike._attackFormation != null && !strike._attackFormation._isDisbanded
+                ? strike._attackFormation.LeaderStation?.UnitObject
+                : null;
+            int preferredLeadIdx = -1;
+            if (preferredLead != null)
+            {
+                for (int i = 0; i < jammers.Count; i++)
+                {
+                    if (jammers[i] == preferredLead)
+                    {
+                        preferredLeadIdx = i;
+                        _scratchAxis0.Add(preferredLead);
+                        break;
+                    }
+                }
+            }
+
+            for (int i = 0; i < jammers.Count; i++)
+            {
+                if (i == preferredLeadIdx)
+                    continue;
+                if (_scratchAxis0.Count < firstAxisSize)
+                    _scratchAxis0.Add(jammers[i]);
+                else if (_scratchAxis1.Count < secondAxisSize)
+                    _scratchAxis1.Add(jammers[i]);
+            }
+
+            // Detach axis 1 members before modifying axis 0 so no stale relative waypoints survive.
+            for (int i = 0; i < _scratchAxis1.Count; i++)
+            {
+                ObjectBase jet = _scratchAxis1[i];
+                if (jet is Aircraft ac1)
+                    EwRacetrackManager.OnExitRacetrack(ac1, isPermanentExit: false);
+                DetachFromAnyFormation(jet);
+                jet.RemoveWaypoints();
+            }
+
+            UnitFormation axis0Form = EnsureAxisVicFormation(_scratchAxis0, strike._attackFormation);
+            if (axis0Form != null)
+                strike._attackFormation = axis0Form;
+
+            for (int i = 0; i < _scratchAxis0.Count; i++)
+                _unitAxisIndex[_scratchAxis0[i].UniqueID] = 0;
+
+            if (axis0Form?.LeaderStation?.UnitObject is Aircraft lead0)
+            {
+                RacetrackGroupConfig cfg0 = EwRacetrackManager.GetOrCreateConfig(lead0);
+                if (cfg0 != null)
+                    cfg0.KeepPairedAxisFormation = firstAxisPaired;
+            }
+
+            if (_scratchAxis1.Count == 1)
+            {
+                ObjectBase solo1Obj = _scratchAxis1[0];
+                _unitAxisIndex[solo1Obj.UniqueID] = 1;
+                if (solo1Obj is Aircraft solo1Ac)
+                {
+                    RacetrackGroupConfig cfg1 = EwRacetrackManager.GetOrCreateConfig(solo1Ac);
+                    if (cfg1 != null)
+                        cfg1.KeepPairedAxisFormation = false;
+                }
+            }
+            else if (_scratchAxis1.Count >= 2)
+            {
+                UnitFormation axis1Form = EnsureAxisVicFormation(_scratchAxis1, preferred: null);
+                for (int i = 0; i < _scratchAxis1.Count; i++)
+                    _unitAxisIndex[_scratchAxis1[i].UniqueID] = 1;
+
+                if (axis1Form?.LeaderStation?.UnitObject is Aircraft lead1)
+                {
+                    RacetrackGroupConfig cfg1 = EwRacetrackManager.GetOrCreateConfig(lead1);
+                    if (cfg1 != null)
+                        cfg1.KeepPairedAxisFormation = secondAxisPaired;
+                }
+            }
+
+            _scratchAxis0.Clear();
+            _scratchAxis1.Clear();
+        }
+
+        private static void DetachFromAnyFormation(ObjectBase unit)
+        {
+            if (unit?.Formation == null || unit.Formation._isDisbanded)
+                return;
+
+            if (unit.Formation.LeaderStation?.UnitObject == unit)
+                unit.Formation.Disband();
+            else
+                unit.Formation.DetachUnit(unit);
+        }
+
+        private static UnitFormation EnsureAxisVicFormation(List<ObjectBase> members, UnitFormation preferred)
+        {
+            if (members == null || members.Count == 0)
+                return null;
+
+            ObjectBase lead = members[0];
+            UnitFormation form;
+            if (preferred != null && !preferred._isDisbanded && preferred.LeaderStation?.UnitObject == lead)
+            {
+                form = preferred;
+            }
+            else
+            {
+                string callsign = lead.DisplayNameShort ?? lead.name ?? "EW";
+                string formName = Singleton<LanguageResourceHandler>.Instance != null
+                    ? Singleton<LanguageResourceHandler>.Instance.getText("Formation", "FormationName")
+                        .Replace("${Callsign}", callsign)
+                    : callsign;
+                form = new UnitFormation(new UnitFormationParameters(lead._type == ObjectBase.ObjectType.Aircraft)
+                {
+                    _name = formName,
+                    _leaderObject = lead,
+                    _pattern = UnitFormation.FormationPattern.Vic
+                });
+            }
+
+            for (int i = 1; i < members.Count; i++)
+            {
+                ObjectBase member = members[i];
+                if (member == null || member.IsDestroyed)
+                    continue;
+
+                Station existing = form.GetStationForUnit(member);
+                if (existing == null)
+                {
+                    form.AddUnit(member);
+                }
+                else if (existing != form.LeaderStation && existing.UnitActsIndependently.Value)
+                {
+                    form.ReturnToFormation(member, message: false);
+                }
+            }
+
+            return form;
+        }
+
+        private static void RestoreAxisAssignmentsFromLiveFormations(List<ObjectBase> jammers)
+        {
+            _scratchProcessedGroupKeys.Clear();
+            _scratchGroupAxisIndices.Clear();
+
+            for (int i = 0; i < jammers.Count; i++)
+            {
+                ObjectBase obj = jammers[i];
+                if (obj == null || obj.IsDestroyed)
+                    continue;
+
+                int groupKey = GetJammerGroupKey(obj);
+                int idx = FindIntIndex(_scratchProcessedGroupKeys, groupKey);
+                if (idx < 0)
+                {
+                    idx = _scratchProcessedGroupKeys.Count;
+                    _scratchProcessedGroupKeys.Add(groupKey);
+                    _scratchGroupAxisIndices.Add(1);
+                }
+                else
+                {
+                    _scratchGroupAxisIndices[idx] = _scratchGroupAxisIndices[idx] + 1;
+                }
+
+                _unitAxisIndex[obj.UniqueID] = idx >= 2 ? (idx & 1) : idx;
+            }
+
+            for (int i = 0; i < jammers.Count; i++)
+            {
+                if (jammers[i] is Aircraft ac && !ac.IsDestroyed)
+                {
+                    int groupKey = GetJammerGroupKey(ac);
+                    int idx = FindIntIndex(_scratchProcessedGroupKeys, groupKey);
+                    if (idx >= 0)
+                    {
+                        RacetrackGroupConfig cfg = EwRacetrackManager.GetOrCreateConfig(ac);
+                        if (cfg != null)
+                            cfg.KeepPairedAxisFormation = _scratchGroupAxisIndices[idx] >= 2;
+                    }
+                }
+            }
+
+            _scratchProcessedGroupKeys.Clear();
+            _scratchGroupAxisIndices.Clear();
+        }
+
+        private static void ResolveGroupAxisIndices(int groupCount)
+        {
+            if (groupCount <= 0)
+                return;
+
+            if (groupCount == 1)
+            {
+                _scratchGroupAxisIndices[0] = 0;
+                return;
+            }
+
+            int a0 = _scratchGroupAxisIndices[0];
+            int a1 = _scratchGroupAxisIndices[1];
+            if (a0 < 0 && a1 < 0)
+            {
+                _scratchGroupAxisIndices[0] = 0;
+                _scratchGroupAxisIndices[1] = 1;
+            }
+            else if (a0 < 0)
+            {
+                _scratchGroupAxisIndices[0] = a1 == 0 ? 1 : 0;
+                _scratchGroupAxisIndices[1] = a1 == 0 ? 0 : 1;
+            }
+            else if (a1 < 0)
+            {
+                _scratchGroupAxisIndices[0] = a0 == 1 ? 1 : 0;
+                _scratchGroupAxisIndices[1] = a0 == 1 ? 0 : 1;
+            }
+            else if (a0 == a1)
+            {
+                int first = a0 == 1 ? 1 : 0;
+                _scratchGroupAxisIndices[0] = first;
+                _scratchGroupAxisIndices[1] = 1 - first;
+            }
+
+            for (int g = 2; g < groupCount; g++)
+            {
+                int stored = _scratchGroupAxisIndices[g];
+                _scratchGroupAxisIndices[g] = (stored == 0 || stored == 1) ? stored : (g & 1);
+            }
+        }
+
+        private static void EnsureGroupWingmenInFormation(Aircraft leadAc)
+        {
+            if (leadAc?.Formation == null || leadAc.Formation._isDisbanded ||
+                leadAc.Formation.LeaderStation?.UnitObject != leadAc)
+                return;
+
+            var stations = leadAc.Formation.Stations;
+            if (stations == null)
+                return;
+
+            for (int i = 0; i < stations.Count; i++)
+            {
+                Station st = stations[i];
+                if (st == null || st == leadAc.Formation.LeaderStation)
+                    continue;
+                if (st.UnitObject is Aircraft wing && !wing.IsDestroyed && wing._isInFlight &&
+                    st.UnitActsIndependently.Value)
+                {
+                    leadAc.Formation.ReturnToFormation(wing, message: false);
+                }
+            }
+        }
+
+        private static void ApplyJamOrderToGroup(List<ObjectBase> jammers, int groupKey, GeoPosition targetGeoPos)
+        {
+            for (int i = 0; i < jammers.Count; i++)
+            {
+                ObjectBase member = jammers[i];
+                if (member == null || member.IsDestroyed || member._playerCommandOverride)
+                    continue;
+                if (GetJammerGroupKey(member) != groupKey)
+                    continue;
+                if (member is Aircraft ac && ac.StateMachine?.CurrentState is AircraftStates.AdvancedMissileEvasion)
+                    continue;
+
+                member.CeaseFire(report: false);
+                member.setOrder(Order.Type.Jam, targetGeoPos, displayOrderText: true);
+            }
+        }
+
+        /// <summary>
+        /// Collects own-side friendly bearings relative to targetGeoPos from the parent strike,
+        /// linked sibling package main wings, sibling SEAD strikes, and escort fighters.
+        /// Strictly own-side only: never reads _listOfAllObjects or unplotted enemy positions.
+        /// </summary>
+        private static int CollectLiveFriendlyBearingsFromTarget(AirStrike strike, float[] outBearings, int[] outUids)
+        {
+            if (strike == null || strike._ownTaskforce == null || strike._targetGeoPos.IsInvalid())
+                return 0;
+
+            int count = 0;
+            Taskforce ownTf = strike._ownTaskforce;
+            GeoPosition targetGeo = strike._targetGeoPos;
+
+            AppendFriendlyListBearings(strike._escortFighters, ownTf, targetGeo, outBearings, outUids, ref count);
+
+            AirStrike parent = strike._parentAirStrike;
+            if (parent != null && !parent._isFinished)
+            {
+                AppendFriendlyListBearings(parent._attackAircraft, ownTf, targetGeo, outBearings, outUids, ref count);
+                AppendFriendlyListBearings(parent._escortFighters, ownTf, targetGeo, outBearings, outUids, ref count);
+                if (parent._supportingAirstrikes != null)
+                {
+                    for (int i = 0; i < parent._supportingAirstrikes.Count; i++)
+                    {
+                        AirStrike sup = parent._supportingAirstrikes[i];
+                        if (sup == null || sup._isFinished || sup == strike || sup._type != AirStrike.Type.SEAD)
+                            continue;
+                        AppendFriendlyListBearings(sup._attackAircraft, ownTf, targetGeo, outBearings, outUids, ref count);
+                        AppendFriendlyListBearings(sup._escortFighters, ownTf, targetGeo, outBearings, outUids, ref count);
+                    }
+                }
+            }
+
+            AtoPackageState pkg = null;
+            if (AirOpsRuntimeState.HasValidStrikeId(strike))
+                AirOpsRuntimeState.TryGetPackageForStrike(strike, out pkg);
+            if (pkg == null && parent != null && AirOpsRuntimeState.HasValidStrikeId(parent))
+                AirOpsRuntimeState.TryGetPackageForStrike(parent, out pkg);
+
+            if (pkg != null)
+            {
+                for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
+                {
+                    int wingId = pkg.MainWingStrikeIds[i];
+                    if (AirOpsRuntimeState.TryGetStrikeById(wingId, out AirStrike wing) && wing != null && !wing._isFinished)
+                    {
+                        AppendFriendlyListBearings(wing._attackAircraft, ownTf, targetGeo, outBearings, outUids, ref count);
+                        AppendFriendlyListBearings(wing._escortFighters, ownTf, targetGeo, outBearings, outUids, ref count);
+                    }
+                }
+
+                for (int i = 0; i < pkg.SupportStrikeIds.Count; i++)
+                {
+                    int supId = pkg.SupportStrikeIds[i];
+                    if (AirOpsRuntimeState.TryGetStrikeById(supId, out AirStrike sup) &&
+                        sup != null && !sup._isFinished && sup != strike && sup._type == AirStrike.Type.SEAD)
+                    {
+                        AppendFriendlyListBearings(sup._attackAircraft, ownTf, targetGeo, outBearings, outUids, ref count);
+                        AppendFriendlyListBearings(sup._escortFighters, ownTf, targetGeo, outBearings, outUids, ref count);
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        private static void AppendFriendlyListBearings(
+            List<ObjectBase> units,
+            Taskforce ownTf,
+            GeoPosition targetGeo,
+            float[] outBearings,
+            int[] outUids,
+            ref int count)
+        {
+            if (units == null || count >= outBearings.Length)
+                return;
+
+            for (int i = 0; i < units.Count && count < outBearings.Length; i++)
+            {
+                ObjectBase unit = units[i];
+                if (unit == null || unit.IsDestroyed || unit._taskforce != ownTf)
+                    continue;
+                if (unit is Aircraft ac && !ac._isInFlight)
+                    continue;
+                var order = unit.CurrentOrder?.Value;
+                if (order != null && order.OrderType == Order.Type.ReturnToBase)
+                    continue;
+
+                int uid = unit.UniqueID;
+                bool duplicate = false;
+                for (int j = 0; j < count; j++)
+                {
+                    if (outUids[j] == uid)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate)
+                    continue;
+
+                float distNm = (float)targetGeo.GetDistance(unit._geoPosition) / UnityPerNmi;
+                if (!float.IsFinite(distNm) || distNm < MinFriendlyBearingDistNm)
+                    continue;
+
+                float bearingDeg = targetGeo.HeadingToPosition(unit._geoPosition);
+                if (!float.IsFinite(bearingDeg))
+                    continue;
+
+                outUids[count] = uid;
+                outBearings[count] = bearingDeg;
+                count++;
+            }
+        }
+
         private static float EstimateWorstPlottedSamWezNm(
             AirStrike strike,
             out bool hasLiveThreat,

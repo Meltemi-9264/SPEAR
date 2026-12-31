@@ -87,8 +87,9 @@ namespace SPEAR.Ai.Patches
             if (!(owner is Aircraft ac) || !ac._isInFlight || !owner.HasRole(ObjectBaseParameters.UnitRoles.EW))
                 return true;
 
-            // Do not hijack strike waypoints while a Jam support flight is still assembling or transiting.
-            if (EwRacetrackManager.IsInAirStrikeAssemblyOrTransition(ac))
+            // Do not hijack strike waypoints while a Jam support flight is assembling, transiting, or executing JammerAttack.
+            if (EwRacetrackManager.IsInAirStrikeAssemblyOrTransition(ac) ||
+                EwRacetrackManager.IsInAirStrikeJammerAttack(ac))
                 return false;
 
             SensorSystemECM primaryEcm = FindPrimaryOffensiveEcm(owner);
