@@ -816,9 +816,68 @@ internal static class AirOpsTests
         int detCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
             0f, 0f, 0f, 220f, bubbles, 1, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
             allowGoalInsideBubble: false, wpX, wpZ, 4);
-        Expect(detCount >= 1, $"Expected detour waypoint around 90 nmi bubble, got {detCount}");
+        Expect(detCount >= 1 && detCount <= 2, $"Expected 1-2 sweeping detour waypoints around 90 nmi bubble, got {detCount}");
         float wpDist = (float)Math.Sqrt(wpX[0] * wpX[0] + (wpZ[0] - 100f) * (wpZ[0] - 100f));
         Expect(wpDist >= 105f, $"Detour waypoint must clear 90+15=105 nmi margin, got {wpDist:0.0} nmi");
+
+        // Regression 1: Near-side WP_Transition_End bearing (target -> base side, never far side).
+        float baseToTarget = 225f;
+        float targetToBase = 45f; // exact inverse (NE of target)
+        float nearLeft = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(targetToBase, -45f);
+        float nearRight = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(targetToBase, 45f);
+        float nearZero = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(targetToBase, 0f);
+        Expect(Math.Abs(nearZero - 45f) < 0.01f && Math.Abs(nearZero - baseToTarget) > 170f,
+            $"Near-side approach bearing must stay on NE side (45 deg), never far SW (225 deg); got {nearZero}");
+        Expect(Math.Abs(nearLeft - 0f) < 0.01f && Math.Abs(nearRight - 90f) < 0.01f,
+            $"Near-side flank offsets must fan around 45 deg (0/90 deg); got {nearLeft}/{nearRight}");
+
+        // Regression 2: Multi-overlapping SAM cluster (Bunker Hill 90 + Kidd 25 + Knox 4.5 + Forrestal 4.5)
+        // must collapse to a clean monotonic 1-2 waypoint arc outside +15 nmi with zero hairpin doubling-back.
+        var overlapping = new[]
+        {
+            new ThreatBubble2D(0f, 120f, 90f),      // Bunker Hill
+            new ThreatBubble2D(12f, 129f, 25f),     // Kidd
+            new ThreatBubble2D(10f, 115f, 4.5f),    // Knox
+            new ThreatBubble2D(-58f, 54f, 4.5f)     // Forrestal (SW)
+        };
+        int ovCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+            0f, 0f, 0f, 260f, overlapping, overlapping.Length, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+            allowGoalInsideBubble: false, wpX, wpZ, 4);
+        Expect(ovCount >= 1 && ovCount <= 2,
+            $"Overlapping SAM cluster must produce 1-2 clean sweeping waypoints, got {ovCount}");
+        float prevX = 0f, prevZ = 0f;
+        for (int i = 0; i < ovCount; i++)
+        {
+            float dx = wpX[i] - prevX;
+            float dz = wpZ[i] - prevZ;
+            float gdx = 0f - prevX;
+            float gdz = 260f - prevZ;
+            Expect(dx * gdx + dz * gdz > 0f,
+                $"Detour waypoint {i} ({wpX[i]:0.0},{wpZ[i]:0.0}) doubled back (non-monotonic)!");
+            prevX = wpX[i];
+            prevZ = wpZ[i];
+        }
+        // Penetrating striker (allowGoalInsideBubble=true) into Bunker Hill near-side release point
+        // must fly straight in with 0 hairpin detour loops.
+        int penCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+            120f, 140f, 25f, 145f, overlapping, overlapping.Length, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+            allowGoalInsideBubble: true, wpX, wpZ, 4);
+        Expect(penCount == 0,
+            $"Penetrating Ko-45 approaching its near-side release corridor inside Bunker Hill must take 0 detours, got {penCount}");
+
+        // Regression 3: Same-side / closest-axis Jam base selection (NE carriers ahead of distant SW land airbase).
+        int cmpCarrierVsLand = AirOpsThreatRoutingMath.CompareSupportBasePriority(
+            distANm: 255f, targetToBaseABearingDeg: 35f,   // Vilnius NE
+            distBNm: 390f, targetToBaseBBearingDeg: 245f,  // Olenya/Cam Ranh SW
+            preferredTargetToStrikerBearingDeg: 35f, hasPreferredBearing: true);
+        Expect(cmpCarrierVsLand < 0,
+            $"NE carrier Ko-45E EW must sort ahead of distant SW Tu-16P airbase (got {cmpCarrierVsLand}).");
+        int cmpSameSideCloser = AirOpsThreatRoutingMath.CompareSupportBasePriority(
+            distANm: 250f, targetToBaseABearingDeg: 25f,   // closer NE carrier
+            distBNm: 280f, targetToBaseBBearingDeg: 35f,   // slightly farther NE carrier
+            preferredTargetToStrikerBearingDeg: 35f, hasPreferredBearing: true);
+        Expect(cmpSameSideCloser < 0,
+            $"Closer same-side carrier must sort ahead (got {cmpSameSideCloser}).");
 
         // Verify PushPointOutsideBubbles pushes an orbit inside bubble out beyond r+15 nmi.
         float ox = 0f, oz = 150f;

@@ -240,6 +240,24 @@ namespace SPEAR.AirOps.Patches
             };
             template._waypoints.Add(assembleWp);
 
+            int totalRequestedForBalance = strike._airstrikeVehiclesToLaunch;
+            int eligibleEwBaseCount = 0;
+            if (isAtoPlanned && tag != null && tag.ElementKind == AirOpsPackageElementKind.Jam &&
+                strike._participatingAirBases.Count > 1 && totalRequestedForBalance > 1)
+            {
+                for (int eb = 0; eb < strike._participatingAirBases.Count; eb++)
+                {
+                    ObjectBase eBase = strike._participatingAirBases[eb];
+                    if (eBase == null || eBase.IsDestroyed || eBase._obp?._flightDeck == null)
+                        continue;
+                    if (HasAvailableLoadoutOnBase(eBase, strike._airstrikeChosenLoadout))
+                        eligibleEwBaseCount++;
+                }
+            }
+            int perBaseJamCap = eligibleEwBaseCount > 1
+                ? Math.Max(1, (totalRequestedForBalance + eligibleEwBaseCount - 1) / eligibleEwBaseCount)
+                : int.MaxValue;
+
             for (int b = 0; b < strike._participatingAirBases.Count && strike._airstrikeVehiclesToLaunch > 0; b++)
             {
                 ObjectBase airbase = strike._participatingAirBases[b];
@@ -247,13 +265,15 @@ namespace SPEAR.AirOps.Patches
                     continue;
 
                 FlightDeck deck = airbase._obp._flightDeck;
-                for (int t = 0; t < strike._airstrikeVehicleTypesToLaunch.Count && strike._airstrikeVehiclesToLaunch > 0; t++)
+                int launchedFromThisBase = 0;
+                for (int t = 0; t < strike._airstrikeVehicleTypesToLaunch.Count && strike._airstrikeVehiclesToLaunch > 0 && launchedFromThisBase < perBaseJamCap; t++)
                 {
                     string fileName = strike._airstrikeVehicleTypesToLaunch[t];
-                    while (strike._airstrikeVehiclesToLaunch > 0)
+                    while (strike._airstrikeVehiclesToLaunch > 0 && launchedFromThisBase < perBaseJamCap)
                     {
+                        int remainingAllowed = Math.Min(strike._airstrikeVehiclesToLaunch, perBaseJamCap - launchedFromThisBase);
                         int desiredCount = isDynamicAi
-                            ? ComputeSectionSizeForDeck(deck, fileName, strike._airstrikeChosenLoadout, strike._airstrikeVehiclesToLaunch)
+                            ? ComputeSectionSizeForDeck(deck, fileName, strike._airstrikeChosenLoadout, remainingAllowed)
                             : 1;
                         if (desiredCount < 1)
                             break;
@@ -269,6 +289,7 @@ namespace SPEAR.AirOps.Patches
                                 {
                                     strike._attackAircraftToLaunch += 1;
                                     strike._airstrikeVehiclesToLaunch -= 1;
+                                    launchedFromThisBase += 1;
                                     continue;
                                 }
                             }
@@ -277,6 +298,7 @@ namespace SPEAR.AirOps.Patches
 
                         strike._attackAircraftToLaunch += desiredCount;
                         strike._airstrikeVehiclesToLaunch -= desiredCount;
+                        launchedFromThisBase += desiredCount;
                     }
                 }
             }
@@ -377,6 +399,30 @@ namespace SPEAR.AirOps.Patches
 
                     if (holdOnDeck)
                         AirOpsRuntimeState.RegisterDeckHeldTask(strikeId, task);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool HasAvailableLoadoutOnBase(ObjectBase airbase, string loadoutName)
+        {
+            FlightDeck deck = airbase?._obp?._flightDeck;
+            if (deck?._vehiclesOnBoard == null)
+                return false;
+
+            for (int i = 0; i < deck._vehiclesOnBoard.Count; i++)
+            {
+                VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[i];
+                if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                    vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                {
+                    continue;
+                }
+                Loadout ld = SelectLoadoutForStrike(vtob, loadoutName);
+                if (ld != null && ld.Available.Value >= 1 &&
+                    string.Equals(ld.Name, loadoutName, StringComparison.OrdinalIgnoreCase))
+                {
                     return true;
                 }
             }

@@ -1114,6 +1114,18 @@ namespace SPEAR.AirOps.Patches
             float cadenceSec,
             int difficulty)
         {
+            // Prefer closer / same-side bases that match the supported main striker's approach axis
+            // so Jam/SEAD launch alongside the strikers they screen instead of draining a distant
+            // opposite-side airbase (e.g. Ko-45E EW NE ahead of Tu-16P SW on 01B).
+            GeoPosition targetGeo = leadStrike._targetGeoPos;
+            bool hasPreferredBearing = false;
+            float preferredTargetToStrikerBearing = 0f;
+            if (elementKind == AirOpsPackageElementKind.Jam || elementKind == AirOpsPackageElementKind.Sead)
+            {
+                hasPreferredBearing = TryFindClosestMainWingBearing(pkg, leadStrike, targetGeo, out preferredTargetToStrikerBearing);
+                SortPackageBasesForSupport(packageBases, targetGeo, preferredTargetToStrikerBearing, hasPreferredBearing);
+            }
+
             ObjectBase refBase = packageBases[0];
             float distNm = (float)refBase._geoPosition.GetDistance(leadStrike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
             if (!float.IsFinite(distNm) || distNm <= 0f || distNm > 3000f || leadStrike._targetGeoPos.IsInvalid())
@@ -2224,6 +2236,102 @@ namespace SPEAR.AirOps.Patches
                     if (t != null && t.LockedTotSec < newLockedTotSec)
                         t.LockedTotSec = newLockedTotSec;
                 }
+            }
+        }
+
+        private static bool TryFindClosestMainWingBearing(
+            AtoPackageState pkg,
+            AirStrike leadStrike,
+            GeoPosition targetGeo,
+            out float targetToStrikerBearing)
+        {
+            targetToStrikerBearing = 0f;
+            float bestDistNm = float.MaxValue;
+            bool found = false;
+
+            if (pkg != null)
+            {
+                for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
+                {
+                    if (!AirOpsRuntimeState.TryGetStrikeById(pkg.MainWingStrikeIds[i], out AirStrike main) ||
+                        main == null || main._participatingAirBases == null)
+                    {
+                        continue;
+                    }
+                    for (int b = 0; b < main._participatingAirBases.Count; b++)
+                    {
+                        ObjectBase ab = main._participatingAirBases[b];
+                        if (ab == null || ab.IsDestroyed)
+                            continue;
+                        float dNm = (float)ab._geoPosition.GetDistance(targetGeo) * AirOpsReachMath.NmiPerUnity;
+                        if (float.IsFinite(dNm) && dNm < bestDistNm)
+                        {
+                            bestDistNm = dNm;
+                            targetToStrikerBearing = targetGeo.HeadingToPosition(ab._geoPosition);
+                            found = true;
+                        }
+                    }
+                }
+            }
+
+            if (!found && leadStrike?._participatingAirBases != null)
+            {
+                for (int b = 0; b < leadStrike._participatingAirBases.Count; b++)
+                {
+                    ObjectBase ab = leadStrike._participatingAirBases[b];
+                    if (ab == null || ab.IsDestroyed)
+                        continue;
+                    float dNm = (float)ab._geoPosition.GetDistance(targetGeo) * AirOpsReachMath.NmiPerUnity;
+                    if (float.IsFinite(dNm) && dNm < bestDistNm)
+                    {
+                        bestDistNm = dNm;
+                        targetToStrikerBearing = targetGeo.HeadingToPosition(ab._geoPosition);
+                        found = true;
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        private static void SortPackageBasesForSupport(
+            List<ObjectBase> bases,
+            GeoPosition targetGeo,
+            float preferredTargetToStrikerBearing,
+            bool hasPreferredBearing)
+        {
+            if (bases == null || bases.Count < 2)
+                return;
+
+            // Zero-GC insertion sort preferring same-side / closest carriers/bases ahead of
+            // distant opposite-side land airbases.
+            for (int i = 1; i < bases.Count; i++)
+            {
+                ObjectBase cur = bases[i];
+                if (cur == null)
+                    continue;
+                float curDist = (float)cur._geoPosition.GetDistance(targetGeo) * AirOpsReachMath.NmiPerUnity;
+                float curBrg = targetGeo.HeadingToPosition(cur._geoPosition);
+
+                int j = i - 1;
+                while (j >= 0 && bases[j] != null)
+                {
+                    ObjectBase prev = bases[j];
+                    float prevDist = (float)prev._geoPosition.GetDistance(targetGeo) * AirOpsReachMath.NmiPerUnity;
+                    float prevBrg = targetGeo.HeadingToPosition(prev._geoPosition);
+
+                    if (AirOpsThreatRoutingMath.CompareSupportBasePriority(
+                        curDist, curBrg, prevDist, prevBrg, preferredTargetToStrikerBearing, hasPreferredBearing) < 0)
+                    {
+                        bases[j + 1] = bases[j];
+                        j--;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+                bases[j + 1] = cur;
             }
         }
 

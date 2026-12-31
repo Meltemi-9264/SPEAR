@@ -126,12 +126,84 @@ namespace SPEAR.Core
         }
 
         /// <summary>
-        /// Computes up to <paramref name="maxWaypoints"/> intermediate lateral detour waypoints
-        /// (excluding start A and goal B) that route around known SAM bubbles inflated by
-        /// <paramref name="marginNm"/>. Zero allocations; writes into caller buffers.
+        /// Computes the near-side approach bearing (pointing FROM target BACK toward launch base),
+        /// offset by <paramref name="bearingOffsetDeg"/>. Fixes vanilla AirStrike.cs:446 which
+        /// mistakenly offset from the base-to-target heading and placed WP_Transition_End on the
+        /// far/opposite side of the target.
+        /// </summary>
+        public static float ComputeNearSideApproachBearingDeg(
+            float targetToBaseHeadingDeg,
+            float bearingOffsetDeg)
+        {
+            float baseBrg = IsFinite(targetToBaseHeadingDeg) ? targetToBaseHeadingDeg : 0f;
+            float off = IsFinite(bearingOffsetDeg) ? bearingOffsetDeg : 0f;
+            return Wrap360(baseBrg + off);
+        }
+
+        /// <summary>
+        /// Compares two candidate support (Jam/SEAD) bases so closer / same-side bases that share
+        /// the supported main striker's approach axis sort ahead of distant opposite-side bases
+        /// (e.g., carrier Ko-45E EW NE of target ahead of distant land airbase Tu-16P SW of target).
+        /// Returns &lt; 0 if A should be preferred over B, &gt; 0 if B preferred over A.
+        /// </summary>
+        public static int CompareSupportBasePriority(
+            float distANm, float targetToBaseABearingDeg,
+            float distBNm, float targetToBaseBBearingDeg,
+            float preferredTargetToStrikerBearingDeg,
+            bool hasPreferredBearing)
+        {
+            float dA = IsFinite(distANm) && distANm >= 0f ? distANm : float.MaxValue;
+            float dB = IsFinite(distBNm) && distBNm >= 0f ? distBNm : float.MaxValue;
+
+            // Strongly prefer bases within +/-70 deg of the supported striker's approach axis
+            // when a preferred axis exists; otherwise prefer the closer base.
+            if (hasPreferredBearing && IsFinite(preferredTargetToStrikerBearingDeg))
+            {
+                float angA = IsFinite(targetToBaseABearingDeg)
+                    ? Math.Abs(DeltaAngleDeg(targetToBaseABearingDeg, preferredTargetToStrikerBearingDeg))
+                    : 180f;
+                float angB = IsFinite(targetToBaseBBearingDeg)
+                    ? Math.Abs(DeltaAngleDeg(targetToBaseBBearingDeg, preferredTargetToStrikerBearingDeg))
+                    : 180f;
+                bool sameSideA = angA <= 75f;
+                bool sameSideB = angB <= 75f;
+                if (sameSideA != sameSideB)
+                    return sameSideA ? -1 : 1;
+            }
+
+            if (Math.Abs(dA - dB) > 1f)
+                return dA < dB ? -1 : 1;
+
+            if (hasPreferredBearing && IsFinite(preferredTargetToStrikerBearingDeg))
+            {
+                float angA = IsFinite(targetToBaseABearingDeg)
+                    ? Math.Abs(DeltaAngleDeg(targetToBaseABearingDeg, preferredTargetToStrikerBearingDeg))
+                    : 180f;
+                float angB = IsFinite(targetToBaseBBearingDeg)
+                    ? Math.Abs(DeltaAngleDeg(targetToBaseBBearingDeg, preferredTargetToStrikerBearingDeg))
+                    : 180f;
+                if (Math.Abs(angA - angB) > 1f)
+                    return angA < angB ? -1 : 1;
+            }
+
+            return 0;
+        }
+
+        private static float DeltaAngleDeg(float a, float b)
+        {
+            float d = (a - b) % 360f;
+            if (d > 180f) d -= 360f;
+            if (d < -180f) d += 360f;
+            return d;
+        }
+
+        /// <summary>
+        /// Computes 0-2 clean sweeping intermediate lateral detour waypoints (excluding start A and
+        /// goal B) that route monotonically around the merged outer enclosing hull of any blocking
+        /// known SAM bubbles inflated by <paramref name="marginNm"/>.
+        /// Zero allocations (stackalloc only, thread-safe).
         /// When <paramref name="allowGoalInsideBubble"/> is true, bubbles containing goal B are
-        /// skipped once they are the terminal threat (so a legitimate release leg can enter the
-        /// outer edge while still routing around intervening screen ships).
+        /// excluded so penetrating strikers fly a direct near-side approach without hairpin loops.
         /// </summary>
         public static int ComputeDetourWaypointsNm(
             float startX, float startZ,
@@ -150,144 +222,271 @@ namespace SPEAR.Core
             if (!IsFinite(startX) || !IsFinite(startZ) || !IsFinite(goalX) || !IsFinite(goalZ))
                 return 0;
 
+            float segX = goalX - startX;
+            float segZ = goalZ - startZ;
+            float segLen = (float)Math.Sqrt(segX * segX + segZ * segZ);
+            if (segLen <= 1e-4f)
+                return 0;
+
             float safeMargin = IsFinite(marginNm) && marginNm >= 0f ? marginNm : DefaultThreatMarginNm;
-            int count = Math.Min(bubbleCount, bubbles.Length);
-            int limit = Math.Min(maxWaypoints, Math.Min(outWpX.Length, outWpZ.Length));
+            int rawCount = Math.Min(bubbleCount, Math.Min(bubbles.Length, 32));
+            int limit = Math.Min(2, Math.Min(maxWaypoints, Math.Min(outWpX.Length, outWpZ.Length)));
 
-            float curX = startX;
-            float curZ = startZ;
-            int written = 0;
+            // 1. Collect active blocking bubbles (excluding bubbles containing goal when penetrating).
+            Span<float> hx = stackalloc float[32];
+            Span<float> hz = stackalloc float[32];
+            Span<float> hr = stackalloc float[32];
+            int hullCount = 0;
 
-            for (int iter = 0; iter < limit; iter++)
+            for (int i = 0; i < rawCount; i++)
             {
-                int blockIdx = -1;
-                float bestT = float.MaxValue;
-                float blockEffR = 0f;
+                ThreatBubble2D b = bubbles[i];
+                if (!IsFinite(b.XNm) || !IsFinite(b.ZNm) || !IsFinite(b.RadiusNm) || b.RadiusNm <= 0f)
+                    continue;
 
-                for (int i = 0; i < count; i++)
+                float effR = b.RadiusNm + safeMargin;
+                if (allowGoalInsideBubble)
                 {
-                    ThreatBubble2D b = bubbles[i];
-                    if (!IsFinite(b.XNm) || !IsFinite(b.ZNm) || !IsFinite(b.RadiusNm) || b.RadiusNm <= 0f)
-                        continue;
-
-                    float effR = b.RadiusNm + safeMargin;
                     float gdx = goalX - b.XNm;
                     float gdz = goalZ - b.ZNm;
-                    float goalDistSq = gdx * gdx + gdz * gdz;
-                    if (allowGoalInsideBubble && goalDistSq < effR * effR)
+                    if (gdx * gdx + gdz * gdz < effR * effR)
                         continue;
-
-                    float sdx = curX - b.XNm;
-                    float sdz = curZ - b.ZNm;
-                    float startDistSq = sdx * sdx + sdz * sdz;
-                    // If already inside this bubble, skip blocking on iter > 0 to prevent oscillation.
-                    if (startDistSq < effR * effR)
-                    {
-                        if (iter == 0 && !allowGoalInsideBubble)
-                        {
-                            // First step when starting inside a non-goal bubble: exit radially perpendicular
-                            // toward the goal side before continuing normal detour routing.
-                            float exitX = curX - b.XNm;
-                            float exitZ = curZ - b.ZNm;
-                            float exitLen = (float)Math.Sqrt(exitX * exitX + exitZ * exitZ);
-                            if (exitLen <= 1e-4f)
-                            {
-                                exitX = goalX - curX;
-                                exitZ = goalZ - curZ;
-                                exitLen = (float)Math.Sqrt(exitX * exitX + exitZ * exitZ);
-                            }
-                            if (exitLen > 1e-4f)
-                            {
-                                float pushR = effR + DetourClearanceBufferNm;
-                                float wpX = b.XNm + (exitX / exitLen) * pushR;
-                                float wpZ = b.ZNm + (exitZ / exitLen) * pushR;
-                                outWpX[written] = wpX;
-                                outWpZ[written] = wpZ;
-                                written++;
-                                curX = wpX;
-                                curZ = wpZ;
-                                blockIdx = -2;
-                                break;
-                            }
-                        }
-                        continue;
-                    }
-
-                    if (SegmentIntersectsBubble(curX, curZ, goalX, goalZ, b.XNm, b.ZNm, effR, out float t, out _))
-                    {
-                        if (t < bestT)
-                        {
-                            bestT = t;
-                            blockIdx = i;
-                            blockEffR = effR;
-                        }
-                    }
                 }
 
-                if (blockIdx == -2)
+                // Skip bubbles that do not intersect the direct segment A -> B.
+                if (!SegmentIntersectsBubble(startX, startZ, goalX, goalZ, b.XNm, b.ZNm, effR, out _, out _))
                     continue;
-                if (blockIdx < 0)
-                    break;
 
-                ThreatBubble2D blk = bubbles[blockIdx];
-                float segX = goalX - curX;
-                float segZ = goalZ - curZ;
-                float segLen = (float)Math.Sqrt(segX * segX + segZ * segZ);
-                if (segLen <= 1e-4f)
-                    break;
-
-                float dirX = segX / segLen;
-                float dirZ = segZ / segLen;
-                float perpX = -dirZ;
-                float perpZ = dirX;
-
-                // Push tangent point outside the inflated bubble so straight legs clear the margin cleanly.
-                float proj = (blk.XNm - curX) * dirX + (blk.ZNm - curZ) * dirZ;
-                float detR = blockEffR + DetourClearanceBufferNm;
-                // Add slight arc padding proportional to how squarely the segment hits the center.
-                float footX = curX + dirX * proj;
-                float footZ = curZ + dirZ * proj;
-                float centerOff = (blk.XNm - footX) * perpX + (blk.ZNm - footZ) * perpZ;
-                float wpRadius = detR + Math.Max(2f, blockEffR * 0.06f);
-
-                float candAX = blk.XNm + perpX * wpRadius;
-                float candAZ = blk.ZNm + perpZ * wpRadius;
-                float candBX = blk.XNm - perpX * wpRadius;
-                float candBZ = blk.ZNm - perpZ * wpRadius;
-
-                float lenA = Distance(curX, curZ, candAX, candAZ) + Distance(candAX, candAZ, goalX, goalZ);
-                float lenB = Distance(curX, curZ, candBX, candBZ) + Distance(candBX, candBZ, goalX, goalZ);
-
-                int hitsA = CountBubbleHits(curX, curZ, candAX, candAZ, bubbles, count, safeMargin, allowGoalInsideBubble, goalX, goalZ, blockIdx)
-                          + CountBubbleHits(candAX, candAZ, goalX, goalZ, bubbles, count, safeMargin, allowGoalInsideBubble, goalX, goalZ, blockIdx);
-                int hitsB = CountBubbleHits(curX, curZ, candBX, candBZ, bubbles, count, safeMargin, allowGoalInsideBubble, goalX, goalZ, blockIdx)
-                          + CountBubbleHits(candBX, candBZ, goalX, goalZ, bubbles, count, safeMargin, allowGoalInsideBubble, goalX, goalZ, blockIdx);
-
-                bool pickA;
-                if (hitsA != hitsB)
-                    pickA = hitsA < hitsB;
-                else if (Math.Abs(lenA - lenB) > 0.25f)
-                    pickA = lenA < lenB;
-                else
-                    pickA = centerOff <= 0f;
-
-                float chosenX = pickA ? candAX : candBX;
-                float chosenZ = pickA ? candAZ : candBZ;
-
-                // Ensure the chosen waypoint itself isn't buried inside another non-goal bubble by sliding slightly outward.
-                PushOutsideOtherBubbles(ref chosenX, ref chosenZ, bubbles, count, safeMargin, blockIdx);
-
-                if (Distance(curX, curZ, chosenX, chosenZ) < 1.0f)
-                    break;
-
-                outWpX[written] = chosenX;
-                outWpZ[written] = chosenZ;
-                written++;
-                curX = chosenX;
-                curZ = chosenZ;
+                hx[hullCount] = b.XNm;
+                hz[hullCount] = b.ZNm;
+                hr[hullCount] = effR;
+                hullCount++;
             }
 
-            return written;
+            // Straight path is already clear of all non-goal SAM bubbles.
+            if (hullCount == 0)
+                return 0;
+
+            // 2. Transitively collapse any overlapping/near-overlapping blocking bubbles into their
+            //    exact minimal enclosing circle so overlapping screen circles never cause zigzag loops.
+            //    Also pull in any other non-goal bubble overlapping a growing hull (unless it would swallow goal).
+            const float MergeGapNm = 10f;
+            bool mergedAny = true;
+            while (mergedAny && hullCount > 1)
+            {
+                mergedAny = false;
+                for (int i = 0; i < hullCount && !mergedAny; i++)
+                {
+                    for (int j = i + 1; j < hullCount; j++)
+                    {
+                        float d = Distance(hx[i], hz[i], hx[j], hz[j]);
+                        if (d > hr[i] + hr[j] + MergeGapNm)
+                            continue;
+
+                        MergeTwoCircles(
+                            hx[i], hz[i], hr[i],
+                            hx[j], hz[j], hr[j],
+                            out float mx, out float mz, out float mr);
+
+                        hx[i] = mx;
+                        hz[i] = mz;
+                        hr[i] = mr;
+                        hullCount--;
+                        hx[j] = hx[hullCount];
+                        hz[j] = hz[hullCount];
+                        hr[j] = hr[hullCount];
+                        mergedAny = true;
+                        break;
+                    }
+                }
+            }
+
+            // Pick the single combined blocking hull nearest along A -> B.
+            int primaryIdx = 0;
+            float bestT = float.MaxValue;
+            for (int i = 0; i < hullCount; i++)
+            {
+                if (SegmentIntersectsBubble(startX, startZ, goalX, goalZ, hx[i], hz[i], hr[i], out float t, out _))
+                {
+                    if (t < bestT)
+                    {
+                        bestT = t;
+                        primaryIdx = i;
+                    }
+                }
+            }
+
+            float cx = hx[primaryIdx];
+            float cz = hz[primaryIdx];
+            float rBlock = hr[primaryIdx];
+            float detR = rBlock + DetourClearanceBufferNm + Math.Max(2f, rBlock * 0.04f);
+
+            float dirX = segX / segLen;
+            float dirZ = segZ / segLen;
+            float perpX = -dirZ;
+            float perpZ = dirX;
+
+            // If start itself is already inside the blocking hull (e.g. skimming the +15 nmi margin),
+            // pick the shorter forward lateral exit shoulder outside the hull (never behind start).
+            float startDist = Distance(startX, startZ, cx, cz);
+            if (startDist < rBlock)
+            {
+                float proj = (startX - cx) * perpX + (startZ - cz) * perpZ;
+                float side = proj >= 0f ? 1f : -1f;
+                float wpX = cx + (perpX * side * 0.94f + dirX * 0.34f) * detR;
+                float wpZ = cz + (perpZ * side * 0.94f + dirZ * 0.34f) * detR;
+                if (IsMonotonicForward(startX, startZ, goalX, goalZ, wpX, wpZ))
+                {
+                    outWpX[0] = wpX;
+                    outWpZ[0] = wpZ;
+                    return 1;
+                }
+                wpX = cx + perpX * (side * detR);
+                wpZ = cz + perpZ * (side * detR);
+                if (IsMonotonicForward(startX, startZ, goalX, goalZ, wpX, wpZ))
+                {
+                    outWpX[0] = wpX;
+                    outWpZ[0] = wpZ;
+                    return 1;
+                }
+                return 0;
+            }
+
+            // 3. Evaluate both consistent sweeping sides (+1 left, -1 right) around the outer hull.
+            //    Try a single clean apex waypoint first; if either leg still clips the hull, expand to
+            //    2 clean forward shoulder waypoints on that SAME consistent side.
+            float bestCost = float.MaxValue;
+            int bestCount = 0;
+            float bestX0 = 0f, bestZ0 = 0f, bestX1 = 0f, bestZ1 = 0f;
+
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++)
+            {
+                float side = sideIdx == 0 ? 1f : -1f;
+                float apexX = cx + perpX * (side * detR);
+                float apexZ = cz + perpZ * (side * detR);
+
+                bool apexForward = IsMonotonicForward(startX, startZ, goalX, goalZ, apexX, apexZ);
+                bool apexClear = apexForward &&
+                                 !SegmentIntersectsBubble(startX, startZ, apexX, apexZ, cx, cz, rBlock, out _, out _) &&
+                                 !SegmentIntersectsBubble(apexX, apexZ, goalX, goalZ, cx, cz, rBlock, out _, out _);
+
+                if (apexClear)
+                {
+                    float cost = Distance(startX, startZ, apexX, apexZ) + Distance(apexX, apexZ, goalX, goalZ);
+                    if (cost < bestCost)
+                    {
+                        bestCost = cost;
+                        bestCount = 1;
+                        bestX0 = apexX;
+                        bestZ0 = apexZ;
+                    }
+                    continue;
+                }
+
+                // Need 2 sweeping shoulder waypoints along the same side of the outer hull.
+                if (limit >= 2)
+                {
+                    // Entry shoulder (-28 deg backward along arc) and exit shoulder (+28 deg forward).
+                    const float cosA = 0.8829476f; // cos(28°)
+                    const float sinA = 0.4694716f; // sin(28°)
+                    float s1X = cx + (perpX * side * cosA - dirX * sinA) * detR;
+                    float s1Z = cz + (perpZ * side * cosA - dirZ * sinA) * detR;
+                    float s2X = cx + (perpX * side * cosA + dirX * sinA) * detR;
+                    float s2Z = cz + (perpZ * side * cosA + dirZ * sinA) * detR;
+
+                    bool monotonic = IsMonotonicForward(startX, startZ, goalX, goalZ, s1X, s1Z) &&
+                                     IsMonotonicForward(s1X, s1Z, goalX, goalZ, s2X, s2Z) &&
+                                     Distance(s1X, s1Z, goalX, goalZ) >= Distance(s2X, s2Z, goalX, goalZ);
+                    if (!monotonic)
+                        continue;
+
+                    bool clips = SegmentIntersectsBubble(startX, startZ, s1X, s1Z, cx, cz, rBlock, out _, out _) ||
+                                 SegmentIntersectsBubble(s1X, s1Z, s2X, s2Z, cx, cz, rBlock, out _, out _) ||
+                                 SegmentIntersectsBubble(s2X, s2Z, goalX, goalZ, cx, cz, rBlock, out _, out _);
+
+                    float cost = Distance(startX, startZ, s1X, s1Z) +
+                                 Distance(s1X, s1Z, s2X, s2Z) +
+                                 Distance(s2X, s2Z, goalX, goalZ) +
+                                 (clips ? 500f : 0f);
+                    if (cost < bestCost)
+                    {
+                        bestCost = cost;
+                        bestCount = 2;
+                        bestX0 = s1X;
+                        bestZ0 = s1Z;
+                        bestX1 = s2X;
+                        bestZ1 = s2Z;
+                    }
+                }
+                else if (apexForward)
+                {
+                    float cost = Distance(startX, startZ, apexX, apexZ) + Distance(apexX, apexZ, goalX, goalZ) + 500f;
+                    if (cost < bestCost)
+                    {
+                        bestCost = cost;
+                        bestCount = 1;
+                        bestX0 = apexX;
+                        bestZ0 = apexZ;
+                    }
+                }
+            }
+
+            if (bestCount >= 1)
+            {
+                outWpX[0] = bestX0;
+                outWpZ[0] = bestZ0;
+            }
+            if (bestCount >= 2)
+            {
+                outWpX[1] = bestX1;
+                outWpZ[1] = bestZ1;
+            }
+            return bestCount;
+        }
+
+        private static bool IsMonotonicForward(
+            float fromX, float fromZ,
+            float goalX, float goalZ,
+            float wpX, float wpZ)
+        {
+            float toGoalX = goalX - fromX;
+            float toGoalZ = goalZ - fromZ;
+            float toWpX = wpX - fromX;
+            float toWpZ = wpZ - fromZ;
+            float dot = toWpX * toGoalX + toWpZ * toGoalZ;
+            if (dot <= 0f)
+                return false;
+
+            float wpDistToGoal = Distance(wpX, wpZ, goalX, goalZ);
+            float origDist = Distance(fromX, fromZ, goalX, goalZ);
+            if (wpDistToGoal > origDist * 1.15f + 5f)
+                return false;
+
+            return Distance(fromX, fromZ, wpX, wpZ) >= 1.0f && wpDistToGoal >= 1.0f;
+        }
+
+        private static void MergeTwoCircles(
+            float x1, float z1, float r1,
+            float x2, float z2, float r2,
+            out float mx, out float mz, out float mr)
+        {
+            float dx = x2 - x1;
+            float dz = z2 - z1;
+            float d = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (d + r2 <= r1)
+            {
+                mx = x1; mz = z1; mr = r1;
+                return;
+            }
+            if (d + r1 <= r2)
+            {
+                mx = x2; mz = z2; mr = r2;
+                return;
+            }
+            mr = 0.5f * (d + r1 + r2);
+            float t = (mr - r1) / d;
+            mx = x1 + dx * t;
+            mz = z1 + dz * t;
         }
 
         /// <summary>
@@ -530,56 +729,6 @@ namespace SPEAR.Core
                 return 0.5f * (maxVelocityKt + terminalVelocityKt);
 
             return maxVelocityKt * 0.85f;
-        }
-
-        private static int CountBubbleHits(
-            float ax, float az, float bx, float bz,
-            ThreatBubble2D[] bubbles, int count, float marginNm,
-            bool allowGoalInsideBubble, float goalX, float goalZ, int ignoreIdx)
-        {
-            int hits = 0;
-            for (int i = 0; i < count; i++)
-            {
-                if (i == ignoreIdx)
-                    continue;
-                ThreatBubble2D b = bubbles[i];
-                if (!IsFinite(b.XNm) || !IsFinite(b.ZNm) || !IsFinite(b.RadiusNm) || b.RadiusNm <= 0f)
-                    continue;
-                float effR = b.RadiusNm + marginNm;
-                if (allowGoalInsideBubble)
-                {
-                    float gdx = goalX - b.XNm;
-                    float gdz = goalZ - b.ZNm;
-                    if (gdx * gdx + gdz * gdz < effR * effR)
-                        continue;
-                }
-                if (SegmentIntersectsBubble(ax, az, bx, bz, b.XNm, b.ZNm, effR, out _, out _))
-                    hits++;
-            }
-            return hits;
-        }
-
-        private static void PushOutsideOtherBubbles(
-            ref float ptX, ref float ptZ,
-            ThreatBubble2D[] bubbles, int count, float marginNm, int ignoreIdx)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                if (i == ignoreIdx)
-                    continue;
-                ThreatBubble2D b = bubbles[i];
-                if (!IsFinite(b.XNm) || !IsFinite(b.ZNm) || !IsFinite(b.RadiusNm) || b.RadiusNm <= 0f)
-                    continue;
-                float effR = b.RadiusNm + marginNm;
-                float dx = ptX - b.XNm;
-                float dz = ptZ - b.ZNm;
-                float d = (float)Math.Sqrt(dx * dx + dz * dz);
-                if (d < effR && d > 1e-4f)
-                {
-                    ptX = b.XNm + (dx / d) * (effR + DetourClearanceBufferNm);
-                    ptZ = b.ZNm + (dz / d) * (effR + DetourClearanceBufferNm);
-                }
-            }
         }
 
         private static float Distance(float ax, float az, float bx, float bz)

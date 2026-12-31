@@ -133,6 +133,8 @@ namespace SPEAR.AirOps.Patches
                 Vehicle track = kv.Value;
                 if (candidate == null || candidate.IsDestroyed || track == null || track.IsDormant.Value || !track.IsClassified)
                     continue;
+                if (!(candidate is Vessel) && !(candidate is LandUnit))
+                    continue;
                 if (candidate._taskforce == null || candidate._taskforce == __instance._ownTaskforce ||
                     __instance._ownTaskforce.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
                     continue;
@@ -773,6 +775,8 @@ namespace SPEAR.AirOps.Patches
                 Vehicle track = kv.Value;
                 if (candidate == null || candidate.IsDestroyed || track == null || track.IsDormant.Value || !track.IsClassified ||
                     !track.KnownUnityPosition.HasValue)
+                    continue;
+                if (!(candidate is Vessel) && !(candidate is LandUnit))
                     continue;
                 if (candidate._taskforce == null || candidate._taskforce == strike._ownTaskforce ||
                     strike._ownTaskforce.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)

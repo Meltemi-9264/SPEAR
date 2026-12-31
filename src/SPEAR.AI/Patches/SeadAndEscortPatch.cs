@@ -1243,7 +1243,7 @@ namespace SPEAR.Ai.Patches
 
         internal static float ReadStaticSamMaxRangeNm(ObjectBase identifiedTarget)
         {
-            if (identifiedTarget == null)
+            if (identifiedTarget == null || (!(identifiedTarget is Vessel) && !(identifiedTarget is LandUnit)))
                 return 0f;
 
             float maxNm = 0f;

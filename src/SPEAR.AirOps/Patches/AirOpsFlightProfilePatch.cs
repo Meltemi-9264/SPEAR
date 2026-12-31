@@ -261,8 +261,12 @@ namespace SPEAR.AirOps.Patches
                 __instance._targetGeoPos = liveTargetGeo;
 
             GeoPosition targetGeo = __instance._targetGeoPos;
-            float baseHeading = startGeopos.HeadingToPosition(targetGeo);
-            float approachHeading = baseHeading + __instance._airstrikeBearingOffset;
+            // Near-side bearing points FROM target BACK toward launch base (exact inverse of base->target).
+            // Fixes vanilla AirStrike.cs:446 which offset from base->target and placed WP_Transition_End
+            // on the far/opposite side of the target.
+            float targetToBaseHeading = targetGeo.HeadingToPosition(startGeopos);
+            float approachHeading = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(
+                targetToBaseHeading, __instance._airstrikeBearingOffset);
 
             InspectStrikeWeaponEnvelope(
                 __instance, out float maxWepRangeNm, out float minLaunchAltFt, out float maxLaunchAltFt, out float typicalFiringAltFt);
@@ -301,7 +305,10 @@ namespace SPEAR.AirOps.Patches
             GeoPosition endGeo;
             if (__instance._type == AirStrike.Type.Jam)
             {
-                endGeo = targetGeo.GeoOffsetByDistanceOnHeading(endDistNm, baseHeading + 180f);
+                // Orient jammer station along the supported striker's near-side approach corridor
+                // (between the target's radars and incoming strikers), never opposite them.
+                float jamCorridorBearing = ResolveJammerCorridorBearing(__instance, targetGeo, targetToBaseHeading);
+                endGeo = targetGeo.GeoOffsetByDistanceOnHeading(endDistNm, jamCorridorBearing);
                 endGeo = ProjectPointOutsideKnownSamBubbles(
                     __instance._ownTaskforce, endGeo, startGeopos, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
             }
@@ -966,6 +973,55 @@ namespace SPEAR.AirOps.Patches
             }
         }
 
+        private static float ResolveJammerCorridorBearing(
+            AirStrike jamStrike,
+            GeoPosition targetGeo,
+            float fallbackTargetToBaseBearing)
+        {
+            if (jamStrike == null)
+                return fallbackTargetToBaseBearing;
+
+            // Prefer the parent strike's base bearing if valid so Jam screens its exact approach corridor.
+            AirStrike parent = jamStrike._parentAirStrike;
+            if (parent?._participatingAirBases != null && parent._participatingAirBases.Count > 0 &&
+                parent._participatingAirBases[0] != null && !parent._participatingAirBases[0].IsDestroyed)
+            {
+                // If this jammer itself belongs to a package with closer main-wing bases matching the
+                // jammer's own launch side, align with the nearest same-side main wing.
+                if (AirOpsRuntimeState.TryGetPackageForStrike(jamStrike, out AtoPackageState pkg) && pkg != null)
+                {
+                    float bestDiff = float.MaxValue;
+                    float bestBrg = fallbackTargetToBaseBearing;
+                    bool found = false;
+                    for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
+                    {
+                        if (!AirOpsRuntimeState.TryGetStrikeById(pkg.MainWingStrikeIds[i], out AirStrike main) ||
+                            main?._participatingAirBases == null || main._participatingAirBases.Count == 0)
+                        {
+                            continue;
+                        }
+                        ObjectBase mb = main._participatingAirBases[0];
+                        if (mb == null || mb.IsDestroyed)
+                            continue;
+                        float brg = targetGeo.HeadingToPosition(mb._geoPosition);
+                        float diff = Math.Abs(Mathf.DeltaAngle(brg, fallbackTargetToBaseBearing));
+                        if (diff < bestDiff)
+                        {
+                            bestDiff = diff;
+                            bestBrg = brg;
+                            found = true;
+                        }
+                    }
+                    if (found)
+                        return bestBrg;
+                }
+
+                return targetGeo.HeadingToPosition(parent._participatingAirBases[0]._geoPosition);
+            }
+
+            return fallbackTargetToBaseBearing;
+        }
+
         private static bool IsWingCriticalFuel(Aircraft ac)
         {
             if (ac == null || ac.IsDestroyed || ac._unlimitedFuel || ac.Ap == null)
@@ -1034,6 +1090,8 @@ namespace SPEAR.AirOps.Patches
                 {
                     continue;
                 }
+                if (!(candidate is Vessel) && !(candidate is LandUnit))
+                    continue;
                 if (candidate._taskforce == null || candidate._taskforce == ownTf ||
                     ownTf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
                 {
@@ -1161,6 +1219,8 @@ namespace SPEAR.AirOps.Patches
                 {
                     continue;
                 }
+                if (!(candidate is Vessel) && !(candidate is LandUnit))
+                    continue;
                 if (candidate._taskforce == null || candidate._taskforce == ownTf ||
                     ownTf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
                 {
