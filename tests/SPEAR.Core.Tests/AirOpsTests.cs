@@ -9,6 +9,7 @@ internal static class AirOpsTests
         CheckReachMath();
         CheckStrikePlanMath();
         CheckCapAndAlertMath();
+        CheckTotAndMarshalMath();
         CheckZeroGcAllocations();
     }
 
@@ -347,6 +348,231 @@ internal static class AirOpsTests
         Console.WriteLine("PASS: AirOpsCapAndAlertMath launch counts, Alert-5 quotas, AShM CAP bug fix, sections, kinematics");
     }
 
+    private static void CheckTotAndMarshalMath()
+    {
+        // Operational difficulty cadence (Globals._currentDificulty 0..4 => 480..120s)
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(4) == 120f, "Difficulty 4 must map to 120s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(3) == 210f, "Difficulty 3 must map to 210s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(2) == 300f, "Difficulty 2 must map to 300s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(1) == 390f, "Difficulty 1 must map to 390s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(0) == 480f, "Difficulty 0 must map to 480s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(-2) == 480f, "Difficulty below 0 must clamp to 480s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(9) == 120f, "Difficulty above 4 must clamp to 120s.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(120f, 2) == 300f, "Floor must raise 120s to 300s at difficulty 2.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(180f, 4) == 180f, "Floor must preserve 180s at difficulty 4.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(float.NaN, 2) == 300f, "NaN base cooldown must fall back to floor.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(float.PositiveInfinity, 1) == 390f, "Infinity base cooldown must fall back to floor.");
+
+        // Support wait timeout scaling (clamped 180..1200s)
+        float realisticSmallDeck = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, 1.0f, 2, 2, 1);
+        Expect(realisticSmallDeck >= 180f && realisticSmallDeck <= 1200f,
+            $"Realistic 4-aircraft small-deck timeout must be in [180, 1200], got {realisticSmallDeck}.");
+        float cheaterTimeout = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, 10.0f, 2, 2, 1);
+        Expect(cheaterTimeout == 180f, $"Cheater (>=10x) timeout must clamp to 180s, got {cheaterTimeout}.");
+        float hugeSlowQueue = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(24, 1.0f, 1, 1, 1);
+        Expect(hugeSlowQueue == 1200f, $"Huge slow queue timeout must clamp to 1200s, got {hugeSlowQueue}.");
+        float zeroAndNan = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(0, float.NaN, 0, 0, 0);
+        Expect(!float.IsNaN(zeroAndNan) && !float.IsInfinity(zeroAndNan) && zeroAndNan == 180f,
+            $"Zero/NaN support wait inputs must yield 180s without NaN, got {zeroAndNan}.");
+        float nanWithQueue = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, float.NaN, 0, 0, 0);
+        Expect(!float.IsNaN(nanWithQueue) && nanWithQueue >= 180f && nanWithQueue <= 1200f,
+            $"NaN multiplier with queued aircraft must sanitize safely, got {nanWithQueue}.");
+        float casualTimeout = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(8, 2.0f, 2, 2, 1);
+        Expect(casualTimeout >= 180f && casualTimeout < AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(8, 1.0f, 2, 2, 1),
+            "Higher timings multiplier (2x vs 1x) must reduce support wait timeout.");
+
+        // CSG 20-minute package delta (1200s)
+        Expect(AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 2199f), "Delta 1199s must be inside 1200s window.");
+        Expect(AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(2199f, 1000f), "Symmetric delta 1199s must be inside 1200s window.");
+        Expect(AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 2200f), "Exact boundary delta 1200s must be inside window.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 2201f), "Delta 1201s must be outside 1200s window.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(-10f, 100f), "Negative anchor must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(100f, -10f), "Negative candidate must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(100f, 200f, -1f), "Negative maxDelta must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(float.NaN, 100f), "NaN anchor must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(100f, float.PositiveInfinity), "Infinity candidate must return false.");
+
+        // Multi-axis flank bearings
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 1) == 0f, "Single main wing must use 0 deg.");
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 2) == -45f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(1, 2) == 45f,
+            "Two main wings must use -45/+45 deg.");
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 3) == -50f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(1, 3) == 0f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(2, 3) == 50f,
+            "Three main wings must use -50/0/+50 deg.");
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 4) == -55f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(1, 4) == -35f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(2, 4) == 35f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(3, 4) == 55f,
+            "Four main wings must use -55/-35/+35/+55 deg.");
+        for (int i = 0; i < 6; i++)
+        {
+            float absDeg = Math.Abs(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(i, 6));
+            Expect(absDeg >= 35f && absDeg <= 60f, $"Six-wing flank {i} offset {absDeg} must stay in [35, 60].");
+        }
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(2, 5) == 0f, "Middle of 5 main wings must be 0 deg.");
+
+        // Locked TOT schedule synchronization
+        const double lockedTot = 7200.0;
+        var jamSched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.Jam, 180f, 360f, 0f, 0f, 240f);
+        var seadSched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.Sead, 180f, 450f, 60f, 0f, 240f);
+        var wingA = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.MainStrike, 200f, 400f, 120f, 300f, 300f);
+        var wingB = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.MainStrike, 240f, 480f, 90f, 0f, 360f);
+        Expect(Math.Abs(jamSched.ArrivalTimeSec - (lockedTot - 210.0)) < 0.001, "Jam must arrive at TOT - 210s.");
+        Expect(Math.Abs(seadSched.ArrivalTimeSec - (lockedTot - 150.0)) < 0.001, "SEAD must arrive at TOT - 150s.");
+        Expect(Math.Abs(wingA.ArrivalTimeSec - lockedTot) < 0.001
+            && Math.Abs(wingB.ArrivalTimeSec - lockedTot) < 0.001
+            && Math.Abs(wingA.ArrivalTimeSec - wingB.ArrivalTimeSec) < 1.0,
+            "Sibling MainStrike wings at different ranges/speeds must synchronize arrival at TOT.");
+        Expect(Math.Abs(wingA.DeckReleaseTimeSec - (wingA.PushTimeSec - 300.0)) < 0.001,
+            "DeckReleaseTimeSec must equal PushTimeSec - deckSpotAndAssembleSec.");
+        Expect(Math.Abs(wingA.PushTimeSec - (lockedTot - 1800.0 - 120.0 - 300.0)) < 0.001,
+            "Wing A PushTimeSec must subtract transit, weapon flight, and outbound refuel time.");
+        Expect(Math.Abs(wingB.DeckReleaseTimeSec - (wingB.PushTimeSec - 360.0)) < 0.001,
+            "Wing B DeckReleaseTimeSec must equal PushTimeSec - deckSpotAndAssembleSec.");
+        var nanSched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            double.NaN, AirOpsPackageElementKind.MainStrike, float.NaN, 0f, -10f, float.PositiveInfinity, float.NaN);
+        Expect(!double.IsNaN(nanSched.PushTimeSec) && !double.IsNaN(nanSched.DeckReleaseTimeSec) && !double.IsNaN(nanSched.ArrivalTimeSec),
+            "Schedule math must sanitize NaN/Infinity/zero-speed inputs.");
+
+        // Spotted deck barrier (including small-deck deadlock flush)
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: true, targetInvalidOrOutOfRange: true, elementAllReady: true,
+            nowSec: 5000.0, elementDeckReleaseSec: 4000.0, maxHoldDeadlineSec: 4500.0,
+            freeDeckParkSlots: 1, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.AbortDeckClosed,
+            "Closed deck must take highest priority and return AbortDeckClosed.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: true, elementAllReady: true,
+            nowSec: 5000.0, elementDeckReleaseSec: 4000.0, maxHoldDeadlineSec: 4500.0,
+            freeDeckParkSlots: 1, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.AbortTargetInvalid,
+            "Invalid/out-of-range target must return AbortTargetInvalid.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 5000.0, elementDeckReleaseSec: 4000.0, maxHoldDeadlineSec: 4900.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.AbortTimeout,
+            "Past maxHoldDeadlineSec must return AbortTimeout.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 2, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.FlushEarliestReady,
+            "Small deck with freeDeckParkSlots=2 <= minReserve=4 and elementAllReady=false must flush to break deadlock.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 5, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.FlushEarliestReady,
+            "Urgent recovery with freeDeckParkSlots=5 <= minReserve+1=5 must trigger FlushEarliestReady.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
+            nowSec: 1500.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.ReleaseElement,
+            "Ready element at elementDeckReleaseSec must release.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
+            nowSec: 1200.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.ReleaseElement,
+            "Ready element within 300s short alignment window must release.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
+            nowSec: 1199.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.Hold,
+            "Ready element earlier than elementDeckReleaseSec - 300s must hold on deck.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 6, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.Hold,
+            "Incomplete element with ample free deck slots (6 > minReserve+1=5) must keep holding.");
+
+        // Marshal fuel bailout & support-failure rules
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.MediumAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 5000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortSupportFailed,
+            "Bomb vs MediumAreaSam with failed support must AbortSupportFailed.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 5000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortSupportFailed,
+            "Bomb vs HeavyAreaSam with failed support must AbortSupportFailed.");
+        var missileSolo2 = AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 4000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 2, requestedStrikers: 4);
+        Expect(missileSolo2 == AirOpsMarshalAction.PushOnSchedule || missileSolo2 == AirOpsMarshalAction.ForceEarlyPush,
+            $"2-ship Missile vs HeavyAreaSam with failed support and safe fuel must push solo, got {missileSolo2}.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 4000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 1, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortToRtb,
+            "Solo 1-ship Missile vs HeavyAreaSam with failed support must AbortToRtb.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 1050f, requiredDepartureFuelKg: 1000f, airborneStrikers: 2, requestedStrikers: 4)
+            == AirOpsMarshalAction.ForceEarlyPush,
+            "5% fuel floor with 2/4 airborne (50%) must ForceEarlyPush.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 1040f, requiredDepartureFuelKg: 1000f, airborneStrikers: 1, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortToRtb,
+            "5% fuel floor with 1/4 airborne (<50% and <2) must AbortToRtb.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: false,
+            nowSec: 200.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 999f, requiredDepartureFuelKg: 1000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortToRtb,
+            "Fuel strictly below requiredDepartureFuelKg must AbortToRtb even with full strike count.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 200.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 2000f, requiredDepartureFuelKg: 1000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.PushOnSchedule,
+            "Healthy strike at scheduledPushSec must PushOnSchedule.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 2000f, requiredDepartureFuelKg: 1000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.Hold,
+            "Healthy strike before scheduledPushSec must Hold.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 2000f, requiredDepartureFuelKg: 1000f, airborneStrikers: 2, requestedStrikers: 2)
+            == AirOpsMarshalAction.Hold,
+            "PointDefense target must not abort on failed support when fuel is safe.");
+
+        // Outbound refuel split & lone tanker guard
+        Expect(AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(true, 420f, 350f, 5000f, 4000f),
+            "Tanker-required leg exceeding usable combat radius must need outbound refuel.");
+        Expect(AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(false, 250f, 350f, 3500f, 4000f),
+            "Short-fuel aircraft below release+recovery fuel must need outbound refuel.");
+        Expect(!AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(false, 250f, 350f, 5000f, 4000f),
+            "Organic reach with sufficient fuel must not need outbound refuel.");
+        Expect(!AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(true, 250f, 350f, 5000f, 4000f),
+            "Within usable radius with sufficient fuel must not need outbound refuel even if requiresTanker flag is set.");
+        Expect(!AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(false, float.NaN, 350f, float.NaN, 4000f),
+            "NaN inputs to NeedsOutboundRefuelLeg must return false.");
+
+        Expect(AirOpsTotAndMarshalMath.CanPushLoneTankerForward(2, true),
+            "Two or more compatible tankers may push forward even with CAP/recovery near Joker.");
+        Expect(AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, false),
+            "Single tanker may push forward when no CAP/recovery is near Joker.");
+        Expect(!AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, true),
+            "Single tanker must NOT push forward when CAP/recovery is near Joker.");
+        Expect(!AirOpsTotAndMarshalMath.CanPushLoneTankerForward(0, false),
+            "Zero compatible tankers must never push forward.");
+
+        Console.WriteLine("PASS: AirOpsTotAndMarshalMath cadence, timeout, CSG delta, flanks, TOT, barrier, marshal, refuel");
+    }
+
     private static void CheckZeroGcAllocations()
     {
         const int iterations = 100_000;
@@ -377,6 +603,26 @@ internal static class AirOpsTests
                 sum += AirOpsCapAndAlertMath.ComputeDesiredCap(2, 3, 8, true);
                 sum += AirOpsCapAndAlertMath.ComputeStrikeSectionSize(6, 4, 4);
                 if (AirOpsCapAndAlertMath.IsKinematicsThreatInbound(1200f, 2000f, 800f, 30f))
+                    sum += 1f;
+                sum += AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(i & 3);
+                sum += AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(150f, i & 3);
+                sum += AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, 1f, 2, 2, 1);
+                if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 1800f))
+                    sum += 1f;
+                sum += AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(i & 3, 4);
+                var sched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+                    7200.0, AirOpsPackageElementKind.MainStrike, 200f, 400f, 90f, 0f, 240f);
+                sum += (float)(sched.ArrivalTimeSec - sched.DeckReleaseTimeSec);
+                if (AirOpsTotAndMarshalMath.EvaluateDeckBarrier(false, false, true, 1500.0, 1500.0, 2000.0, 8, 2, false)
+                    == AirOpsDeckBarrierAction.ReleaseElement)
+                    sum += 1f;
+                if (AirOpsTotAndMarshalMath.EvaluateMarshalState(
+                    AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, false,
+                    150.0, 200.0, 400.0, 2000f, 1000f, 4, 4) == AirOpsMarshalAction.Hold)
+                    sum += 1f;
+                if (AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(true, 400f, 350f, 5000f, 4000f))
+                    sum += 1f;
+                if (AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, false))
                     sum += 1f;
             }
             return sum;
