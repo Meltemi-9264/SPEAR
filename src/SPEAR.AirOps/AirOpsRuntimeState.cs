@@ -105,6 +105,7 @@ namespace SPEAR.AirOps
         private static readonly ConditionalWeakTable<LaunchTaskParameters, PairedSectionMemberBox> _pairedByLtp =
             new ConditionalWeakTable<LaunchTaskParameters, PairedSectionMemberBox>();
         private static double _lastMissionTime = -1.0;
+        internal static bool NeedsSaveLoadReset = true;
 
         private sealed class PairedSectionMemberBox
         {
@@ -132,6 +133,19 @@ namespace SPEAR.AirOps
             _clusterFirstSeenTimes.Clear();
             _pairedByUnitUid.Clear();
             _lastMissionTime = -1.0;
+            NeedsSaveLoadReset = true;
+        }
+
+        internal static void SyncMissionClockWithoutReset(double now)
+        {
+            _lastMissionTime = now;
+        }
+
+        internal static bool HasValidStrikeId(AirStrike strike)
+        {
+            // Globals._airStrikeUID starts at 0 in Sea Power; distinguish uninitialized default (id=0, no taskforce)
+            // from the first initialized/reloaded strike (id=0, taskforce assigned).
+            return strike != null && strike._id >= 0 && (strike._id > 0 || strike._ownTaskforce != null);
         }
 
         internal static int GetTaskforceId(Taskforce tf)
@@ -267,7 +281,7 @@ namespace SPEAR.AirOps
 
             if (!_strikeTags.TryGetValue(strike, out AirOpsStrikeTag tag))
             {
-                if (strike._id > 0 && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
+                if (HasValidStrikeId(strike) && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
                 {
                     tag = byId;
                 }
@@ -277,7 +291,7 @@ namespace SPEAR.AirOps
                 }
                 _strikeTags.Add(strike, tag);
             }
-            if (strike._id > 0)
+            if (HasValidStrikeId(strike))
             {
                 _strikeTagsById[strike._id] = tag;
                 _strikesById[strike._id] = strike;
@@ -287,7 +301,7 @@ namespace SPEAR.AirOps
 
         internal static bool TryGetStrikeById(int strikeId, out AirStrike strike)
         {
-            if (strikeId > 0 && _strikesById.TryGetValue(strikeId, out strike) && strike != null)
+            if (strikeId >= 0 && _strikesById.TryGetValue(strikeId, out strike) && strike != null)
                 return true;
 
             strike = null;
@@ -403,7 +417,7 @@ namespace SPEAR.AirOps
             if (tag.PlannedSamTier < pkg.SamTier)
                 tag.PlannedSamTier = pkg.SamTier;
 
-            if (strike._id > 0)
+            if (HasValidStrikeId(strike))
             {
                 bool isMainWing = !strike._isSupportingAirstrike &&
                                   (elementKind == AirOpsPackageElementKind.MainStrike || isPackageLead);
@@ -433,10 +447,11 @@ namespace SPEAR.AirOps
             if (!TryGetPackageForStrike(finishingStrike, out AtoPackageState pkg) || pkg == null)
                 return false;
 
+            bool finishingHasValidId = HasValidStrikeId(finishingStrike);
             for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
             {
                 int id = pkg.MainWingStrikeIds[i];
-                if (id == finishingStrike._id)
+                if (finishingHasValidId && id == finishingStrike._id)
                     continue;
                 if (IsStrikeActiveInPackage(pkg, id))
                     return true;
@@ -449,19 +464,18 @@ namespace SPEAR.AirOps
             if (strike == null)
                 return;
 
-            if (strike._id > 0)
+            if (HasValidStrikeId(strike))
             {
                 _strikesById[strike._id] = strike;
                 AbortDeckHeldTasks(strike._id, null);
+                if (TryGetPackageForStrike(strike, out AtoPackageState pkg) && pkg != null)
+                    pkg.FinishedStrikeIds.Add(strike._id);
             }
-
-            if (TryGetPackageForStrike(strike, out AtoPackageState pkg) && pkg != null && strike._id > 0)
-                pkg.FinishedStrikeIds.Add(strike._id);
         }
 
         internal static void RegisterDeckHeldTask(int strikeId, PendingLaunchTask task)
         {
-            if (strikeId <= 0 || task == null)
+            if (strikeId < 0 || task == null)
                 return;
 
             if (!_heldTasksByStrikeId.TryGetValue(strikeId, out List<PendingLaunchTask> tasks))
@@ -498,12 +512,12 @@ namespace SPEAR.AirOps
 
         internal static bool HasDeckHeldTasks(int strikeId)
         {
-            return strikeId > 0 && _heldTasksByStrikeId.TryGetValue(strikeId, out List<PendingLaunchTask> tasks) && tasks.Count > 0;
+            return strikeId >= 0 && _heldTasksByStrikeId.TryGetValue(strikeId, out List<PendingLaunchTask> tasks) && tasks.Count > 0;
         }
 
         internal static bool TryGetDeckHeldTasks(int strikeId, out List<PendingLaunchTask> tasks)
         {
-            if (strikeId > 0 && _heldTasksByStrikeId.TryGetValue(strikeId, out tasks) && tasks.Count > 0)
+            if (strikeId >= 0 && _heldTasksByStrikeId.TryGetValue(strikeId, out tasks) && tasks.Count > 0)
                 return true;
 
             tasks = null;
@@ -521,7 +535,7 @@ namespace SPEAR.AirOps
 
         internal static void ReleaseDeckHeldTasks(int strikeId)
         {
-            if (strikeId <= 0)
+            if (strikeId < 0)
                 return;
 
             if (_strikeTagsById.TryGetValue(strikeId, out AirOpsStrikeTag tag) && tag != null)
@@ -543,7 +557,7 @@ namespace SPEAR.AirOps
 
         internal static int AbortDeckHeldTasks(int strikeId, FlightDeck deck)
         {
-            if (strikeId <= 0)
+            if (strikeId < 0)
                 return 0;
 
             if (!_heldTasksByStrikeId.TryGetValue(strikeId, out List<PendingLaunchTask> tasks))
@@ -563,10 +577,21 @@ namespace SPEAR.AirOps
                 if (deck != null && taskDeck != null && !ReferenceEquals(taskDeck, deck))
                     continue;
 
-                if (!task.launchAllowed && taskDeck != null)
+                if (!task.launchAllowed && taskDeck != null && (taskDeck._baseObject == null || !taskDeck._baseObject.IsDestroyed))
                 {
-                    taskDeck.abortLaunchTask(task._uid, delayed: true);
-                    aborted++;
+                    bool inActiveTasks = ContainsTask(taskDeck.FlightDeckTasks, task);
+                    if (inActiveTasks)
+                    {
+                        taskDeck.abortLaunchTask(task._uid, delayed: true);
+                        aborted++;
+                        tasks.RemoveAt(i);
+                        continue;
+                    }
+
+                    // FlightDeck.abortLaunchTask only searches FlightDeckTasks; keep tasks still queued in
+                    // _flightDeckTasksToAdd tracked so they can be aborted once drained on the next deck tick.
+                    if (ContainsTask(taskDeck._flightDeckTasksToAdd, task))
+                        continue;
                 }
                 tasks.RemoveAt(i);
             }
@@ -599,9 +624,22 @@ namespace SPEAR.AirOps
             return aborted;
         }
 
+        private static bool ContainsTask(IList<FlightDeckTask> list, PendingLaunchTask target)
+        {
+            if (list == null || target == null)
+                return false;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (ReferenceEquals(list[i], target))
+                    return true;
+            }
+            return false;
+        }
+
         private static bool IsStrikeActiveInPackage(AtoPackageState pkg, int strikeId)
         {
-            if (pkg == null || strikeId <= 0 || pkg.FinishedStrikeIds.Contains(strikeId))
+            if (pkg == null || strikeId < 0 || pkg.FinishedStrikeIds.Contains(strikeId))
                 return false;
 
             if (!_strikesById.TryGetValue(strikeId, out AirStrike strike) || strike == null || strike._isFinished)
@@ -631,7 +669,7 @@ namespace SPEAR.AirOps
 
             if (_strikeTags.TryGetValue(strike, out AirOpsStrikeTag tag))
                 return tag;
-            if (strike._id > 0 && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
+            if (HasValidStrikeId(strike) && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
                 return byId;
 
             return null;
@@ -701,7 +739,7 @@ namespace SPEAR.AirOps
                 requestedCount = tag.RequestedSeadAircraft;
                 return true;
             }
-            if (strike._id > 0 && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId) && byId.RequestedSeadAircraft > 0)
+            if (HasValidStrikeId(strike) && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId) && byId.RequestedSeadAircraft > 0)
             {
                 requestedCount = byId.RequestedSeadAircraft;
                 return true;
@@ -723,7 +761,7 @@ namespace SPEAR.AirOps
 
             if (_strikeTags.TryGetValue(strike, out AirOpsStrikeTag tag) && tag.IsScripted)
                 return true;
-            if (strike._id > 0 && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId) && byId.IsScripted)
+            if (HasValidStrikeId(strike) && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId) && byId.IsScripted)
                 return true;
 
             return false;
@@ -736,7 +774,7 @@ namespace SPEAR.AirOps
 
             if (_strikeTags.TryGetValue(strike, out AirOpsStrikeTag tag))
                 return tag.IsAtoPlanned;
-            if (strike._id > 0 && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
+            if (HasValidStrikeId(strike) && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
                 return byId.IsAtoPlanned;
 
             return false;
@@ -749,7 +787,7 @@ namespace SPEAR.AirOps
 
             if (_strikeTags.TryGetValue(strike, out AirOpsStrikeTag tag))
                 return tag.RequiresTanker;
-            if (strike._id > 0 && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
+            if (HasValidStrikeId(strike) && _strikeTagsById.TryGetValue(strike._id, out AirOpsStrikeTag byId))
                 return byId.RequiresTanker;
 
             return false;

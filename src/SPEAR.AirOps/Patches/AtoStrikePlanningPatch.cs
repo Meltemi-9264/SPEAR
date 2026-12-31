@@ -29,7 +29,10 @@ namespace SPEAR.AirOps.Patches
         private static readonly AccessTools.FieldRef<WaitForSupportStrike, AirStrike> RefWaitSupportAirStrike =
             CreateFieldRef<WaitForSupportStrike, AirStrike>("_airStrike");
 
+        private const double MaxPlausibleReloadHoldAheadSec = 3600.0;
+
         private static bool _inScriptedTriggerCreate;
+        private static readonly List<ObjectBase> _scratchPreservedTargets = new List<ObjectBase>(8);
 
         private static AccessTools.FieldRef<T, TField> CreateFieldRef<T, TField>(string name)
         {
@@ -233,6 +236,7 @@ namespace SPEAR.AirOps.Patches
         private static bool AirStrikeFinishPrefix(AirStrike __instance, out bool __state)
         {
             __state = false;
+            _scratchPreservedTargets.Clear();
             if (!AirOpsPlugin.IsActive || __instance == null || __instance._ownTaskforce == null ||
                 __instance._ownTaskforce == Globals._playerTaskforce)
             {
@@ -242,16 +246,21 @@ namespace SPEAR.AirOps.Patches
             if (AirOpsRuntimeState.IsScriptedStrike(__instance))
                 return true;
 
-            if (!AirOpsRuntimeState.HasOtherActiveSiblingWing(__instance))
-                return true;
+            if (AirOpsRuntimeState.HasOtherActiveSiblingWing(__instance))
+            {
+                // Keep shared _taskforceAirstrikeTargets and package SEAD/Jam support alive while a sibling wing remains active.
+                __state = true;
+                __instance._retreating = true;
+                __instance._isFinished = true;
+                __instance.CancelUnlimitedFuel();
+                AirOpsRuntimeState.NotifyWingFinished(__instance);
+                return false;
+            }
 
-            // Keep shared _taskforceAirstrikeTargets and package SEAD/Jam support alive while a sibling wing remains active.
-            __state = true;
-            __instance._retreating = true;
-            __instance._isFinished = true;
-            __instance.CancelUnlimitedFuel();
-            AirOpsRuntimeState.NotifyWingFinished(__instance);
-            return false;
+            // Snapshot targets still claimed by other active strikes/packages so vanilla Finish() cannot strip them.
+            CollectPreservedTargets(__instance._ownTaskforce._taskforceAirstrikeTargets, __instance._ownTaskforce._airStrikes, __instance, __instance._initialTargets);
+            CollectPreservedTargets(__instance._ownTaskforce._taskforceAirstrikeTargets, __instance._ownTaskforce._airStrikes, __instance, __instance._currentTargets);
+            return true;
         }
 
         [HarmonyPatch(typeof(AirStrike), nameof(AirStrike.Finish))]
@@ -259,7 +268,23 @@ namespace SPEAR.AirOps.Patches
         private static void AirStrikeFinishPostfix(AirStrike __instance, bool __state)
         {
             if (__state || !AirOpsPlugin.IsActive || __instance == null)
+            {
+                _scratchPreservedTargets.Clear();
                 return;
+            }
+
+            // Restore any cross-package target vanilla Finish() removed while another active strike still claims it.
+            List<ObjectBase> tfTargets = __instance._ownTaskforce?._taskforceAirstrikeTargets;
+            if (tfTargets != null && _scratchPreservedTargets.Count > 0)
+            {
+                for (int i = 0; i < _scratchPreservedTargets.Count; i++)
+                {
+                    ObjectBase target = _scratchPreservedTargets[i];
+                    if (target != null && !target.IsDestroyed && !tfTargets.Contains(target))
+                        tfTargets.Add(target);
+                }
+            }
+            _scratchPreservedTargets.Clear();
 
             AirOpsRuntimeState.NotifyWingFinished(__instance);
 
@@ -275,15 +300,18 @@ namespace SPEAR.AirOps.Patches
             if (AirOpsRuntimeState.HasOtherActiveSiblingWing(__instance))
                 return;
 
-            // Last active main wing finished: retreat shared package support strikes and release unreferenced cluster targets.
+            // Last active main wing finished: retreat shared package support strikes, abort any unlaunched
+            // support deck holds, and release unreferenced cluster targets.
             for (int i = 0; i < pkg.SupportStrikeIds.Count; i++)
             {
                 int supportId = pkg.SupportStrikeIds[i];
                 if (AirOpsRuntimeState.TryGetStrikeById(supportId, out AirStrike support) && !support._isFinished)
+                {
                     support._retreating = true;
+                    AirOpsRuntimeState.AbortDeckHeldTasks(supportId, null);
+                }
             }
 
-            List<ObjectBase> tfTargets = __instance._ownTaskforce._taskforceAirstrikeTargets;
             List<AirStrike> allStrikes = __instance._ownTaskforce._airStrikes;
             if (tfTargets != null && tfTargets.Count > 0 && pkg.TargetClusterUids.Count > 0)
             {
@@ -435,9 +463,27 @@ namespace SPEAR.AirOps.Patches
         }
 
         /// <summary>
+        /// Clears stale prior-mission AirOps state once before the first taskforce loads during a save reload
+        /// (including quick-loads where SceneManager.sceneUnloaded may not have fired).
+        /// </summary>
+        [HarmonyPatch(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadTaskforceData))]
+        [HarmonyPrefix]
+        private static void LoadTaskforceDataPrefix(Taskforce taskforce)
+        {
+            if (!AirOpsPlugin.IsActive || taskforce == null)
+                return;
+
+            if (AirOpsRuntimeState.NeedsSaveLoadReset)
+            {
+                AirOpsRuntimeState.Reset();
+                AirOpsRuntimeState.NeedsSaveLoadReset = false;
+            }
+        }
+
+        /// <summary>
         /// Runs after SceneCreator finishes loading GameTime, Taskforce._airStrikes, and all FlightDecks.
-        /// Re-links valid held PendingLaunchTasks into AirOpsRuntimeState and releases any stale or expired
-        /// launchAllowed=false tasks so reloaded decks can never freeze permanently.
+        /// Syncs the mission clock without wiping freshly reloaded packages, re-links valid held PendingLaunchTasks
+        /// into AirOpsRuntimeState, and releases any stale, expired, or clock-skewed launchAllowed=false tasks.
         /// </summary>
         [HarmonyPatch(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadSensorAndFlightDeckData))]
         [HarmonyPostfix]
@@ -447,7 +493,8 @@ namespace SPEAR.AirOps.Patches
                 return;
 
             double now = GameTime.missionElapsedTime;
-            AirOpsRuntimeState.CheckClockReset(now);
+            AirOpsRuntimeState.SyncMissionClockWithoutReset(now);
+            AirOpsRuntimeState.NeedsSaveLoadReset = true;
 
             SceneCreator sc = Singleton<SceneCreator>.Instance;
             if (sc?.ObjectsByPvKey != null)
@@ -511,25 +558,47 @@ namespace SPEAR.AirOps.Patches
                 bool alreadySpawned = (strike._attackAircraft != null && strike._attackAircraft.Count > 0) ||
                                       (strike._escortFighters != null && strike._escortFighters.Count > 0);
                 bool pastDeadline = tag.MaxHoldDeadlineSec > 0.0 && now >= tag.MaxHoldDeadlineSec;
+                bool clockResetSkew = tag.MaxHoldDeadlineSec > now + MaxPlausibleReloadHoldAheadSec;
                 bool inReleaseWindow = tag.ScheduledDeckReleaseSec > 0.0 &&
                                        now >= tag.ScheduledDeckReleaseSec - AirOpsTotAndMarshalMath.DeckReleaseAdvanceWindowSec;
-                bool noValidBarrier = tag.PackageId <= 0 || tag.MaxHoldDeadlineSec <= 0.0;
+                bool noValidBarrier = tag.PackageId <= 0 || tag.MaxHoldDeadlineSec <= 0.0 || !AirOpsRuntimeState.HasValidStrikeId(strike);
 
                 bool shouldRelease = tag.DeckReleased || strike._isFinished || strike._retreating ||
                                      alreadySpawned || !IsPreLaunchHoldState(strike) ||
-                                     pastDeadline || inReleaseWindow || noValidBarrier;
+                                     pastDeadline || clockResetSkew || inReleaseWindow || noValidBarrier;
 
                 if (shouldRelease)
                 {
                     tag.DeckReleased = true;
                     plt.launchAllowed = true;
                     AirOpsPlugin.Log?.LogInfo(
-                        $"[AirOps] Reload safety released PendingLaunchTask {plt._uid} for AirStrike {strike._id} (pkg={tag.PackageId}, finished={strike._isFinished}, pastDeadline={pastDeadline}).");
+                        $"[AirOps] Reload safety released PendingLaunchTask {plt._uid} for AirStrike {strike._id} (pkg={tag.PackageId}, finished={strike._isFinished}, pastDeadline={pastDeadline}, clockSkew={clockResetSkew}).");
                 }
                 else
                 {
                     AirOpsRuntimeState.RegisterDeckHeldTask(strike._id, plt);
                 }
+            }
+        }
+
+        private static void CollectPreservedTargets(
+            List<ObjectBase> tfTargets,
+            List<AirStrike> allStrikes,
+            AirStrike finishingStrike,
+            List<ObjectBase> strikeTargets)
+        {
+            if (tfTargets == null || allStrikes == null || strikeTargets == null)
+                return;
+
+            for (int i = 0; i < strikeTargets.Count; i++)
+            {
+                ObjectBase target = strikeTargets[i];
+                if (target == null || target.IsDestroyed || !tfTargets.Contains(target))
+                    continue;
+                if (_scratchPreservedTargets.Contains(target))
+                    continue;
+                if (IsTargetClaimedByAnotherActiveStrike(allStrikes, finishingStrike, target))
+                    _scratchPreservedTargets.Add(target);
             }
         }
 
@@ -557,7 +626,7 @@ namespace SPEAR.AirOps.Patches
             for (int i = 0; i < allStrikes.Count; i++)
             {
                 AirStrike other = allStrikes[i];
-                if (other == null || other == finishingStrike || other._isFinished)
+                if (other == null || other == finishingStrike || other._isFinished || other._isSupportingAirstrike)
                     continue;
                 if (other._initialTargets != null && other._initialTargets.Contains(target))
                     return true;
