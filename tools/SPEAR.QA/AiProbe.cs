@@ -70,6 +70,7 @@ namespace SPEAR.QA
         public int? MaxVehicles { get; set; }
         public bool? SkipReadyUp { get; set; }
         public bool? AllowPartial { get; set; }
+        public bool MarkAsScripted { get; set; }
     }
 
     internal sealed class SetAircraftFuelPayload
@@ -867,16 +868,82 @@ namespace SPEAR.QA
             if (centerObj is UnityEngine.Vector3 v)
                 center = new[] { v.x, v.y, v.z };
 
+            bool isInJammerAttack = false;
+            MethodInfo isJamAttackMi = ProbeHelpers.FindStaticMethod(rtMgr, "IsInAirStrikeJammerAttack", 1);
+            if (isJamAttackMi != null)
+            {
+                try { isInJammerAttack = isJamAttackMi.Invoke(null, new object[] { ac }) is bool jb && jb; } catch { }
+            }
+
+            object runtimeInfo = null;
+            MethodInfo tryGetRt = ProbeHelpers.FindStaticMethod(rtMgr, "TryGetRuntime", 2);
+            if (tryGetRt != null)
+            {
+                object[] rtArgs = new object[] { ac, null };
+                bool rtFound = false;
+                try { rtFound = tryGetRt.Invoke(null, rtArgs) is bool rb && rb; } catch { }
+                if (rtFound && rtArgs[1] != null)
+                {
+                    object rt = rtArgs[1];
+                    runtimeInfo = new
+                    {
+                        isInRacetrack = ProbeHelpers.GetBool(rt, "IsInRacetrack"),
+                        isInOrbitState = ProbeHelpers.GetBool(rt, "IsInOrbitState"),
+                        isPairedWingman = ProbeHelpers.GetBool(rt, "IsPairedWingman"),
+                        pairedLeaderId = ProbeHelpers.GetInt(rt, "PairedLeaderId"),
+                        orbitCw = ProbeHelpers.GetBool(rt, "OrbitCw"),
+                        slotIndex = ProbeHelpers.GetInt(rt, "SlotIndex"),
+                        groupKey = ProbeHelpers.GetInt(rt, "GroupKey")
+                    };
+                }
+            }
+
+            int? unitAxisIndex = null;
+            Type jamPatch = game.GetType("SPEAR.Ai.Patches.JammerAndStrikeFixesPatch", false);
+            if (ProbeHelpers.GetStaticMember(jamPatch, "_unitAxisIndex") is IDictionary axisDict && axisDict.Contains(ac.UniqueID))
+                unitAxisIndex = Convert.ToInt32(axisDict[ac.UniqueID]);
+
+            var memberIds = new List<int>();
+            bool? unitActsIndependently = null;
+            if (ac.Formation?.Stations != null)
+            {
+                for (int i = 0; i < ac.Formation.Stations.Count; i++)
+                {
+                    Station st = ac.Formation.Stations[i];
+                    if (st?.UnitObject == null || st.UnitObject.IsDestroyed) continue;
+                    memberIds.Add(st.UnitObject.UniqueID);
+                    if (ReferenceEquals(st.UnitObject, ac))
+                        unitActsIndependently = st.UnitActsIndependently?.Value;
+                }
+            }
+
             return new
             {
                 hasConfig = true,
                 enabledAtLastWaypoint = ProbeHelpers.GetBool(cfg, "EnabledAtLastWaypoint"),
                 isGroupActiveInRacetrack = ProbeHelpers.GetBool(cfg, "IsGroupActiveInRacetrack"),
                 hasLiveCenter = ProbeHelpers.GetBool(cfg, "HasLiveCenter"),
+                keepPairedAxisFormation = ProbeHelpers.GetBool(cfg, "KeepPairedAxisFormation"),
+                activeSlotCount = ProbeHelpers.GetInt(cfg, "ActiveSlotCount"),
+                isInAirStrikeJammerAttack = isInJammerAttack,
+                unitAxisIndex,
                 preset = ProbeHelpers.GetString(cfg, "Preset"),
                 orientationMode = ProbeHelpers.GetString(cfg, "OrientationMode"),
                 centerUnity = center,
-                waypointCount = ac.GetNumberOfWaypoints()
+                activeWaypointName = ac.GetNumberOfWaypoints() > 0 ? (ac.GetCurrentActiveWaypointName() ?? string.Empty) : string.Empty,
+                waypointCount = ac.GetNumberOfWaypoints(),
+                runtime = runtimeInfo,
+                formation = new
+                {
+                    hasFormation = ac.Formation != null,
+                    name = ac.Formation?.Name ?? string.Empty,
+                    isDisbanded = ac.Formation != null && ac.Formation._isDisbanded,
+                    isLeader = ac.Formation?.LeaderStation != null && ReferenceEquals(ac.Formation.LeaderStation.UnitObject, ac),
+                    isWingman = ac.IsFormationWingman,
+                    memberCount = memberIds.Count,
+                    memberIds,
+                    unitActsIndependently
+                }
             };
         }
 
@@ -960,6 +1027,7 @@ namespace SPEAR.QA
             Type buddy = game.GetType("SPEAR.Ai.Patches.LaserGuardAndBuddyPatch", false);
             Type sead = game.GetType("SPEAR.Ai.Patches.SeadAndEscortPatch", false);
             Type tanker = game.GetType("SPEAR.Ai.Patches.AewAndTankerSupportPatch", false);
+            Type jam = game.GetType("SPEAR.Ai.Patches.JammerAndStrikeFixesPatch", false);
             return new
             {
                 signatureLastCheck = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(sig, "_lastCheckTime")),
@@ -971,7 +1039,10 @@ namespace SPEAR.QA
                 plannedEscorts = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(sead, "_plannedEscortCounts")),
                 escortStaging = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(sead, "_escortStagingStrikes")),
                 preBingoCheckCache = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(tanker, "_lastPreBingoCheckTime")),
-                preBingoOrderCache = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(tanker, "_lastPreBingoOrderTime"))
+                preBingoOrderCache = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(tanker, "_lastPreBingoOrderTime")),
+                forwardTankerAssignments = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(tanker, "_forwardTankerAssignments")),
+                pendingForwardTankers = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(tanker, "_pendingForwardTankers")),
+                jammerUnitAxisIndex = ProbeHelpers.CountEnumerable(ProbeHelpers.GetStaticMember(jam, "_unitAxisIndex"))
             };
         }
 
@@ -1367,6 +1438,19 @@ namespace SPEAR.QA
             if (req?.AllowPartial.HasValue == true)
                 strike._allowPartial = req.AllowPartial.Value;
 
+            bool markedScripted = false;
+            if (req != null && req.MarkAsScripted)
+            {
+                Assembly game = ProbeHelpers.FindSpearGameAssembly();
+                Type airOpsState = game?.GetType("SPEAR.AirOps.AirOpsRuntimeState", false);
+                MethodInfo markScripted = ProbeHelpers.FindStaticMethod(airOpsState, "MarkScripted", 1);
+                if (markScripted != null)
+                {
+                    markScripted.Invoke(null, new object[] { strike });
+                    markedScripted = true;
+                }
+            }
+
             strike.init();
             airbase._taskforce?._airStrikes?.Add(strike);
             return new
@@ -1374,6 +1458,7 @@ namespace SPEAR.QA
                 id = strike._id,
                 type = strike._type.ToString(),
                 isFinished = strike._isFinished,
+                isScripted = markedScripted,
                 chosenLoadout = strike._airstrikeChosenLoadout ?? string.Empty,
                 loadoutsPool = strike._airstrikeLoadoutsPool != null ? new List<string>(strike._airstrikeLoadoutsPool) : new List<string>(),
                 state = strike.StateMachine?.CurrentState?.GetType().Name ?? string.Empty
@@ -1432,8 +1517,20 @@ namespace SPEAR.QA
             {
                 bool canTank = ac._obp?._aerialRefuelingEquipment != null && ac._obp._aerialRefuelingEquipment.CanTanker;
                 bool canReceive = ac._obp?._aerialRefuelingEquipment != null && ac._obp._aerialRefuelingEquipment.CanReceive;
+                float? unclaimedTankerFuelKg = null;
+                if (canTank)
+                {
+                    try
+                    {
+                        var refuelSys = SupplySystem.FindAerialRefuelSystem(ac);
+                        if (refuelSys?.Budget != null)
+                            unclaimedTankerFuelKg = refuelSys.Budget.UnclaimedKg;
+                    }
+                    catch { }
+                }
                 fuel = new
                 {
+                    unlimitedFuel = ac._unlimitedFuel,
                     currentFuelKg = ac.Ap._currentFuelMass,
                     maxFuelKg = ac.Ap._maxFuel,
                     reserveFuelKg = ac.ReserveFuelKg,
@@ -1441,6 +1538,7 @@ namespace SPEAR.QA
                     fuelFraction = ac.Ap._maxFuel > 0f ? ac.Ap._currentFuelMass / ac.Ap._maxFuel : 0f,
                     canTank,
                     canReceive,
+                    unclaimedTankerFuelKg,
                     isTankerRefueling = ac.IsTankerRefueling,
                     tankerHasInbound = ac.TankerHasInbound,
                     hasActiveRefuelTask = ProbeHelpers.GetMember(ac, "ActiveRefuelTask") != null,

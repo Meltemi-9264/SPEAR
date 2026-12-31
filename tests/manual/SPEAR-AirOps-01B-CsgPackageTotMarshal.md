@@ -48,8 +48,12 @@
 
 ## `SeaPowerAgyMCP` Probe Notes
 
-- Currently registered `invoke_mod_probe` commands in `tools/SPEAR.QA/SpearQaProbeEntry.cs`:
-  - `get_airops_report` → `SPEAR.AirOps.AirOpsPlugin.GetQaSnapshotJson()` (includes `active`, `missionTime`, `airbases[]`, `packages[]` with `packageId`, `lockedTot`, `activeWings`, `deckAborts`, `marshalBailouts`, `ewAxisCount`)
-  - `get_airops_details` → per-airbase & active `AirStrike` state details
-  - `trigger_airops_eval` → triggers immediate ATO evaluation
-- `SPEAR.Game.AiEfficiencyTelemetry.GetReportJson()` is exposed as a `public static` reflection-callable method on `SPEAR.Game.dll` (not yet wrapped as a dedicated `SpearQaProbeEntry` switch case; invoke via log inspection `[AI-DECISION]` / `[AI-EFFICIENCY]` or reflection during live automation).
+- Registered `invoke_mod_probe` commands in `tools/SPEAR.QA/SpearQaProbeEntry.cs` (all 12 test rows are 100% automatable):
+  - `get_airops_report` → `SPEAR.AirOps.AirOpsPlugin.GetQaSnapshotJson()` (`active`, `missionTime`, `airbases[]`, `packages[]`)
+  - `get_airops_details` → full operational state: `difficulty`, `operationalCadenceSec`, `flightDeckTimingsMode`/`Multiplier`, `saveLoadLifecycleHooked`, `aiEfficiencyTelemetry`, full 23-key `cleanupCounts`, `packages[]` (`AtoPackageState`), `airbases[]` (`deckParkSlots`/`assignedDeckParkSlots`/`freeDeckParkSlots`, `heldStrikeIds`, `pendingTasks[]` with `launchAllowed`/`taskState`/`queueSource`, `plottedHostiles[]` with `samStaticMaxRangeNm` vs `liveSamAmmoRemaining`), `strikes[]` (full `AirOpsStrikeTag`, `waitForSupportTimeLimit`, `outboundRefuelTrack`, `elementArrivalSec`, `isTailAborted`, `attackUnits[]`/`escortUnits[]` with `unlimitedFuel`, fuel, waypoints, formation), and `tankers[]` (`unclaimedFuelKg`, `isAssignedForward`, `forwardAssignment`, `anyCapOrRecoveryNearJoker`)
+  - `trigger_airops_eval` → triggers immediate ATO / CAP / AirDefence / Player CAP evaluation
+  - `set_airops_test_state` → QA-only state controls: `difficulty` (`0..4`), `flightDeckTimingsMode`, `deckParkSlots` (small-deck flush test), `depleteSams` (static SAM catalog FoW test), `forcePlotTargetIds`/`Names` (deterministic cadence onset), `strikeId` + `markRequiredSupportFailed` (marshal support-failure bailout test)
+  - `get_ai_efficiency_report` → `SPEAR.Game.AiEfficiencyTelemetry.GetReportJson()` (5-axis scores, raw counters, `recentDecisions` ring buffer)
+  - `control_ai_efficiency_telemetry` → QA-only `emitSummary`, `reset`, and live `enabled`/`logDecisions` toggles
+  - `get_ai_report` → includes `#123` `ewRacetrack` (`keepPairedAxisFormation`, `activeSlotCount`, `isInAirStrikeJammerAttack`, `unitAxisIndex`, `runtime` with `isPairedWingman`/`pairedLeaderId`/`orbitCw`/`isInOrbitState`, `formation`, `activeWaypointName`) and `fuel.unlimitedFuel` / `unclaimedTankerFuelKg`
+  - `spawn_test_airstrike` → supports `markAsScripted: true` (tags via `AirOpsRuntimeState.MarkScripted` before `init()` to exercise scripted `Trigger.CreateAirStrike` preservation on any mission)
