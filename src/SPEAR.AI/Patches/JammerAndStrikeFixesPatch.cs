@@ -363,6 +363,16 @@ namespace SPEAR.Ai.Patches
 
                 if (leadObj is Aircraft leadAc)
                 {
+                    if (EwRacetrackManager.TryGetRuntime(leadAc, out AircraftRacetrackRuntime leadRt) &&
+                        leadRt != null && leadRt.IsPairedWingman)
+                    {
+                        leadRt.IsPairedWingman = false;
+                        leadRt.PairedLeaderId = 0;
+                        if (!leadRt.IsInOrbitState)
+                            leadRt.IsInRacetrack = false;
+                        EwRacetrackManager.RefreshGroupActiveFlag(leadRt.GroupKey);
+                    }
+
                     RacetrackGroupConfig cfg = EwRacetrackManager.GetOrCreateConfig(leadAc);
                     bool isActiveInRacetrack = cfg != null && cfg.IsGroupActiveInRacetrack && cfg.HasLiveCenter;
                     float currentCenterDistNm = 0f;
@@ -778,8 +788,8 @@ namespace SPEAR.Ai.Patches
                     strike._attackFormation.Disband();
                 DetachFromAnyFormation(jammers[0]);
                 _unitAxisIndex[jammers[0].UniqueID] = 0;
-                if (jammers[0] is Aircraft soloCfgAc && EwRacetrackManager.TryGetConfig(soloCfgAc, out RacetrackGroupConfig soloCfg) && soloCfg != null)
-                    soloCfg.KeepPairedAxisFormation = false;
+                if (jammers[0] is Aircraft soloCfgAc)
+                    PrepareAxisConfigForFirstUpdate(soloCfgAc, strike._targetGeoPos, keepPaired: false);
                 return;
             }
 
@@ -796,8 +806,8 @@ namespace SPEAR.Ai.Patches
                 {
                     DetachFromAnyFormation(jammers[i]);
                     _unitAxisIndex[jammers[i].UniqueID] = i == 0 ? 0 : 1;
-                    if (jammers[i] is Aircraft soloAc && EwRacetrackManager.TryGetConfig(soloAc, out RacetrackGroupConfig soloCfg) && soloCfg != null)
-                        soloCfg.KeepPairedAxisFormation = false;
+                    if (jammers[i] is Aircraft soloAc)
+                        PrepareAxisConfigForFirstUpdate(soloAc, strike._targetGeoPos, keepPaired: false);
                 }
                 return;
             }
@@ -849,9 +859,7 @@ namespace SPEAR.Ai.Patches
 
             if (axis0Form?.LeaderStation?.UnitObject is Aircraft lead0)
             {
-                RacetrackGroupConfig cfg0 = EwRacetrackManager.GetOrCreateConfig(lead0);
-                if (cfg0 != null)
-                    cfg0.KeepPairedAxisFormation = firstAxisPaired;
+                PrepareAxisConfigForFirstUpdate(lead0, strike._targetGeoPos, keepPaired: firstAxisPaired);
             }
 
             if (_scratchAxis1.Count == 1)
@@ -860,9 +868,7 @@ namespace SPEAR.Ai.Patches
                 _unitAxisIndex[solo1Obj.UniqueID] = 1;
                 if (solo1Obj is Aircraft solo1Ac)
                 {
-                    RacetrackGroupConfig cfg1 = EwRacetrackManager.GetOrCreateConfig(solo1Ac);
-                    if (cfg1 != null)
-                        cfg1.KeepPairedAxisFormation = false;
+                    PrepareAxisConfigForFirstUpdate(solo1Ac, strike._targetGeoPos, keepPaired: false);
                 }
             }
             else if (_scratchAxis1.Count >= 2)
@@ -873,14 +879,32 @@ namespace SPEAR.Ai.Patches
 
                 if (axis1Form?.LeaderStation?.UnitObject is Aircraft lead1)
                 {
-                    RacetrackGroupConfig cfg1 = EwRacetrackManager.GetOrCreateConfig(lead1);
-                    if (cfg1 != null)
-                        cfg1.KeepPairedAxisFormation = secondAxisPaired;
+                    PrepareAxisConfigForFirstUpdate(lead1, strike._targetGeoPos, keepPaired: secondAxisPaired);
                 }
             }
 
             _scratchAxis0.Clear();
             _scratchAxis1.Clear();
+        }
+
+        private static void PrepareAxisConfigForFirstUpdate(Aircraft lead, GeoPosition targetGeoPos, bool keepPaired)
+        {
+            if (lead == null || lead.IsDestroyed)
+                return;
+
+            RacetrackGroupConfig cfg = EwRacetrackManager.GetOrCreateConfig(lead);
+            if (cfg == null)
+                return;
+
+            cfg.KeepPairedAxisFormation = keepPaired;
+            cfg.AnchorMode = RacetrackAnchorMode.FixedMapPoint;
+            cfg.FollowCarrierId = 0;
+            cfg.IsStandoffAnchored = false;
+            cfg.OrientationMode = RacetrackOrientationMode.AimPoint;
+            cfg.AimPointGeo = targetGeoPos;
+            cfg.HasAimPoint = !targetGeoPos.IsInvalid();
+            cfg.HasLiveCenter = false;
+            cfg.EnabledAtLastWaypoint = false;
         }
 
         private static void DetachFromAnyFormation(ObjectBase unit)
@@ -931,7 +955,8 @@ namespace SPEAR.Ai.Patches
                 {
                     form.AddUnit(member);
                 }
-                else if (existing != form.LeaderStation && existing.UnitActsIndependently.Value)
+                else if (existing != form.LeaderStation && existing.UnitActsIndependently.Value &&
+                         member is Aircraft memberAc && EwRacetrackManager.CanSafelyReturnToFormation(memberAc))
                 {
                     form.ReturnToFormation(member, message: false);
                 }
@@ -1043,8 +1068,8 @@ namespace SPEAR.Ai.Patches
                 Station st = stations[i];
                 if (st == null || st == leadAc.Formation.LeaderStation)
                     continue;
-                if (st.UnitObject is Aircraft wing && !wing.IsDestroyed && wing._isInFlight &&
-                    st.UnitActsIndependently.Value)
+                if (st.UnitObject is Aircraft wing && st.UnitActsIndependently.Value &&
+                    EwRacetrackManager.CanSafelyReturnToFormation(wing))
                 {
                     leadAc.Formation.ReturnToFormation(wing, message: false);
                 }

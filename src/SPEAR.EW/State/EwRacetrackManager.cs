@@ -1506,6 +1506,30 @@ namespace DynamicEwMod.State
             }
         }
 
+        public static bool CanSafelyReturnToFormation(Aircraft wing)
+        {
+            if (wing == null || wing.IsDestroyed || !wing._isInFlight || wing._playerCommandOverride || wing.isLanding)
+                return false;
+
+            if (wing.ActiveRefuelTask != null)
+                return false;
+
+            IState state = wing.StateMachine?.CurrentState;
+            if (state is AircraftStates.AdvancedMissileEvasion || state is AircraftStates.BingoFuel)
+                return false;
+
+            var order = wing.CurrentOrder?.Value;
+            if (order != null &&
+                (order.OrderType == Order.Type.ReturnToBase ||
+                 order.OrderType == Order.Type.Refuel ||
+                 order.OrderType == Order.Type.Land))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
         public static void OnUnitDestroyed(ObjectBase unit)
         {
             if (unit == null)
@@ -1517,6 +1541,27 @@ namespace DynamicEwMod.State
             {
                 groupKey = removedRt.GroupKey;
                 _runtimes.Remove(uid);
+            }
+
+            // Promote any surviving wingmen paired to the destroyed leader so RefreshGroupActiveFlag
+            // clears IsGroupActiveInRacetrack and ShouldEnterRacetrack can re-enter on the survivor.
+            _scratchKeysToRemove.Clear();
+            foreach (KeyValuePair<int, AircraftRacetrackRuntime> kv in _runtimes)
+            {
+                AircraftRacetrackRuntime rt = kv.Value;
+                if (rt != null && rt.PairedLeaderId == uid)
+                {
+                    rt.IsPairedWingman = false;
+                    rt.PairedLeaderId = 0;
+                    if (!rt.IsInOrbitState)
+                        rt.IsInRacetrack = false;
+                    if (rt.GroupKey != 0 && rt.GroupKey != groupKey && !_scratchKeysToRemove.Contains(rt.GroupKey))
+                        _scratchKeysToRemove.Add(rt.GroupKey);
+                }
+            }
+            for (int i = 0; i < _scratchKeysToRemove.Count; i++)
+            {
+                RefreshGroupActiveFlag(_scratchKeysToRemove[i]);
             }
 
             _scratchKeysToRemove.Clear();
@@ -1546,7 +1591,7 @@ namespace DynamicEwMod.State
                 RefreshGroupActiveFlag(groupKey);
         }
 
-        private static void RefreshGroupActiveFlag(int groupKey)
+        internal static void RefreshGroupActiveFlag(int groupKey)
         {
             if (groupKey == 0 || !_groupConfigs.TryGetValue(groupKey, out RacetrackGroupConfig cfg))
                 return;
@@ -1734,7 +1779,8 @@ namespace DynamicEwMod.State
                         if (m.Formation != null && !m.Formation._isDisbanded && m.Formation.LeaderStation != null)
                         {
                             Station st = m.Formation.GetStationForUnit(m);
-                            if (st != null && st != m.Formation.LeaderStation && st.UnitActsIndependently.Value)
+                            if (st != null && st != m.Formation.LeaderStation && st.UnitActsIndependently.Value &&
+                                CanSafelyReturnToFormation(m))
                             {
                                 m.Formation.ReturnToFormation(m, message: false);
                             }
