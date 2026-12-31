@@ -40,6 +40,7 @@ namespace DynamicEwMod.State
         public RacetrackCornerPoints Corners;
         public bool IsGroupActiveInRacetrack;
         public int ActiveSlotCount;
+        public bool KeepPairedAxisFormation;
     }
 
     internal sealed class AircraftRacetrackRuntime
@@ -126,7 +127,7 @@ namespace DynamicEwMod.State
             if (ac == null)
                 return 0;
 
-            if (ac.Formation != null)
+            if (ac.Formation != null && !ac.Formation._isDisbanded)
             {
                 int h = ac.Formation.GetHashCode() & 0x7FFFFFFF;
                 return h == 0 ? -1 : -h;
@@ -223,7 +224,7 @@ namespace DynamicEwMod.State
             if (ac == null || ac.IsDestroyed)
                 return;
 
-            if (ac.Formation != null && ac.Formation.Stations != null && ac.Formation.Stations.Count > 0)
+            if (ac.Formation != null && !ac.Formation._isDisbanded && ac.Formation.Stations != null && ac.Formation.Stations.Count > 0)
             {
                 for (int i = 0; i < ac.Formation.Stations.Count; i++)
                 {
@@ -1125,6 +1126,28 @@ namespace DynamicEwMod.State
             return false;
         }
 
+        public static bool IsInAirStrikeJammerAttack(Aircraft ac)
+        {
+            if (ac == null)
+                return false;
+
+            var strikes = ac._taskforce?._airStrikes;
+            if (strikes == null)
+                return false;
+
+            for (int i = 0; i < strikes.Count; i++)
+            {
+                AirStrike s = strikes[i];
+                if (s == null || s._isFinished || s._retreating || s._attackAircraft == null)
+                    continue;
+                if (!s._attackAircraft.Contains(ac))
+                    continue;
+                if (s.StateMachine?.CurrentState is AirStrikeStates.JammerAttack)
+                    return true;
+            }
+            return false;
+        }
+
         public static bool ShouldEnterRacetrack(Aircraft ac)
         {
             if (!EwConfig.EnableMod || !EwConfig.EnableRacetrackOrbit || ac == null || ac.IsDestroyed || !ac._isInFlight || !ac.HasControl)
@@ -1483,6 +1506,30 @@ namespace DynamicEwMod.State
             }
         }
 
+        public static bool CanSafelyReturnToFormation(Aircraft wing)
+        {
+            if (wing == null || wing.IsDestroyed || !wing._isInFlight || wing._playerCommandOverride || wing.isLanding)
+                return false;
+
+            if (wing.ActiveRefuelTask != null)
+                return false;
+
+            IState state = wing.StateMachine?.CurrentState;
+            if (state is AircraftStates.AdvancedMissileEvasion || state is AircraftStates.BingoFuel)
+                return false;
+
+            var order = wing.CurrentOrder?.Value;
+            if (order != null &&
+                (order.OrderType == Order.Type.ReturnToBase ||
+                 order.OrderType == Order.Type.Refuel ||
+                 order.OrderType == Order.Type.Land))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
         public static void OnUnitDestroyed(ObjectBase unit)
         {
             if (unit == null)
@@ -1494,6 +1541,27 @@ namespace DynamicEwMod.State
             {
                 groupKey = removedRt.GroupKey;
                 _runtimes.Remove(uid);
+            }
+
+            // Promote any surviving wingmen paired to the destroyed leader so RefreshGroupActiveFlag
+            // clears IsGroupActiveInRacetrack and ShouldEnterRacetrack can re-enter on the survivor.
+            _scratchKeysToRemove.Clear();
+            foreach (KeyValuePair<int, AircraftRacetrackRuntime> kv in _runtimes)
+            {
+                AircraftRacetrackRuntime rt = kv.Value;
+                if (rt != null && rt.PairedLeaderId == uid)
+                {
+                    rt.IsPairedWingman = false;
+                    rt.PairedLeaderId = 0;
+                    if (!rt.IsInOrbitState)
+                        rt.IsInRacetrack = false;
+                    if (rt.GroupKey != 0 && rt.GroupKey != groupKey && !_scratchKeysToRemove.Contains(rt.GroupKey))
+                        _scratchKeysToRemove.Add(rt.GroupKey);
+                }
+            }
+            for (int i = 0; i < _scratchKeysToRemove.Count; i++)
+            {
+                RefreshGroupActiveFlag(_scratchKeysToRemove[i]);
             }
 
             _scratchKeysToRemove.Clear();
@@ -1523,7 +1591,7 @@ namespace DynamicEwMod.State
                 RefreshGroupActiveFlag(groupKey);
         }
 
-        private static void RefreshGroupActiveFlag(int groupKey)
+        internal static void RefreshGroupActiveFlag(int groupKey)
         {
             if (groupKey == 0 || !_groupConfigs.TryGetValue(groupKey, out RacetrackGroupConfig cfg))
                 return;
@@ -1667,6 +1735,63 @@ namespace DynamicEwMod.State
             }
 
             Aircraft groupLeader = GetGroupLeader(_scratchMembers, rep);
+            if (cfg.KeepPairedAxisFormation && count >= 2)
+            {
+                float clampedAltFt = Mathf.Clamp(baseAltFt, 1500f, maxAltFt);
+                float slotAltUnity = clampedAltFt * RacetrackAndShotCallerMath.FeetToUnityY;
+                Aircraft lead = groupLeader != null ? groupLeader : _scratchMembers[0];
+
+                for (int i = 0; i < count; i++)
+                {
+                    Aircraft m = _scratchMembers[i];
+                    AircraftRacetrackRuntime rt = GetOrCreateRuntime(m, cfg.GroupKey);
+                    if (!rt.HasBaseAltitude)
+                    {
+                        rt.BaseAltitudeUnity = m.DesiredAltitude.Value;
+                        rt.HasBaseAltitude = true;
+                    }
+
+                    bool isLeader = m == lead;
+                    bool keepCorner = preserveLiveCorner && rt.IsInRacetrack && isLeader && !rt.IsPairedWingman && !rt.OrbitCw;
+                    if (keepCorner)
+                        SyncFrontCornerIndexFromQueue(m, rt);
+
+                    rt.IsPairedWingman = !isLeader;
+                    rt.OrbitCw = false;
+                    if (!keepCorner)
+                    {
+                        rt.CornerIndex = 0;
+                        rt.NextCornerToAppend = 0;
+                    }
+                    rt.SlotAltitudeUnity = slotAltUnity;
+                    m.DesiredAltitude.Value = slotAltUnity;
+                    if (m.ActiveRefuelTask == null)
+                        m.ClearTemporaryFormationReference();
+
+                    if (isLeader)
+                    {
+                        rt.PairedLeaderId = 0;
+                    }
+                    else
+                    {
+                        rt.PairedLeaderId = lead.UniqueID;
+                        rt.IsInRacetrack = true;
+                        if (m.Formation != null && !m.Formation._isDisbanded && m.Formation.LeaderStation != null)
+                        {
+                            Station st = m.Formation.GetStationForUnit(m);
+                            if (st != null && st != m.Formation.LeaderStation && st.UnitActsIndependently.Value &&
+                                CanSafelyReturnToFormation(m))
+                            {
+                                m.Formation.ReturnToFormation(m, message: false);
+                            }
+                        }
+                    }
+                }
+
+                cfg.ActiveSlotCount = 1;
+                return;
+            }
+
             int maxElemCount = 1;
 
             for (int i = 0; i < count; i++)
@@ -1713,7 +1838,8 @@ namespace DynamicEwMod.State
                 else
                 {
                     rt.PairedLeaderId = 0;
-                    m.ClearTemporaryFormationReference();
+                    if (m.ActiveRefuelTask == null)
+                        m.ClearTemporaryFormationReference();
                     if (m.Formation != null && m.Formation.LeaderStation != null)
                     {
                         Station st = m.Formation.GetStationForUnit(m);

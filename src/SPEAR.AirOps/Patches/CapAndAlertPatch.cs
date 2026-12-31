@@ -5,6 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 using SeaPower;
 using SPEAR.Core;
+using SPEAR.Game;
 using UnityEngine;
 
 namespace SPEAR.AirOps.Patches
@@ -45,10 +46,23 @@ namespace SPEAR.AirOps.Patches
         private static readonly List<ObjectBase> _scratchRtb = new List<ObjectBase>(16);
         private static readonly List<ObjectBase> _scratchAirThreats = new List<ObjectBase>(16);
         private static readonly List<ObjectBase> _scratchMissileThreats = new List<ObjectBase>(16);
+        private static readonly Dictionary<int, double> _capEscalationFirstSeen = new Dictionary<int, double>(16);
+        private static readonly Dictionary<int, double> _capReduceFirstSeen = new Dictionary<int, double>(16);
+        private static double _lastCapClock = -1.0;
 
         private static int _requestedCapLaunchCount = 1;
         private static int _requestedInterceptLaunchCount = 1;
         private static int _lastCapOrInterceptTaskLaunchedCount;
+
+        internal static void Reset()
+        {
+            _capEscalationFirstSeen.Clear();
+            _capReduceFirstSeen.Clear();
+            _lastCapClock = -1.0;
+            _requestedCapLaunchCount = 1;
+            _requestedInterceptLaunchCount = 1;
+            _lastCapOrInterceptTaskLaunchedCount = 0;
+        }
 
         private static AccessTools.FieldRef<T, TField> CreateFieldRef<T, TField>(string name)
         {
@@ -94,6 +108,12 @@ namespace SPEAR.AirOps.Patches
 
             int hostileAir = 0;
             int inboundMissiles = 0;
+            bool hasCloseHostileAir = false;
+            float emergencyRadius = deck._defenceZoneRadius > CloseThreatRadiusUnity
+                ? deck._defenceZoneRadius
+                : CloseThreatRadiusUnity;
+            float emergencyRadiusSq = emergencyRadius * emergencyRadius;
+            Vector3 basePos = airbase.transform.position;
             PlottingTable table = airbase._taskforce.PlottingTable;
             if (table?.LocalVehicles != null)
             {
@@ -106,8 +126,16 @@ namespace SPEAR.AirOps.Patches
 
                     if (key._type == ObjectBase.ObjectType.Aircraft || key._type == ObjectBase.ObjectType.Helicopter)
                     {
-                        if (airbase._taskforce.RelationshipTo(key._taskforce) == RelationsState.Hostile)
+                        if (airbase._taskforce.RelationshipTo(key._taskforce) == RelationsState.Hostile &&
+                            !IsNonRaiderAirContact(key, track))
+                        {
                             hostileAir++;
+                            if (!isPlayer && track.KnownUnityPosition.HasValue &&
+                                (track.KnownUnityPosition.Value - basePos).sqrMagnitude <= emergencyRadiusSq)
+                            {
+                                hasCloseHostileAir = true;
+                            }
+                        }
                     }
                     else if (key is Missile m && m._taskforce != airbase._taskforce && m._ap != null &&
                              (m._ap._targetType == Ammunition.Target.ASuW || m._ap._secondaryTargetType == Ammunition.Target.ASuW))
@@ -160,17 +188,115 @@ namespace SPEAR.AirOps.Patches
                 return false;
             }
 
+            if (now < _lastCapClock)
+            {
+                _capEscalationFirstSeen.Clear();
+                _capReduceFirstSeen.Clear();
+            }
+            _lastCapClock = now;
+
             CountFighterInventory(airbase, deck, out int totalFighters, out int deckFighters, out int airborneFighters);
             AirbaseAirOpsState state = AirOpsRuntimeState.GetOrCreateAirbaseState(airbase, now);
             AirOpsRuntimeState.TickAlert5Replenishment(state, now, totalFighters, deckFighters);
+            bool hasBaseline = state.LastCapPostureUpdateTime >= 0.0;
+            if (!hasBaseline)
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                _capReduceFirstSeen.Remove(airbase.UniqueID);
+            }
 
             int sustainableNonAlert5 = Mathf.Max(0, totalFighters - state.Alert5Quota);
             int basePeacetime = totalFighters >= 12 ? 4 : 2;
             bool deckHasNightFighter = !isDark || HasNightCapableFighterOnDeck(deck);
 
-            desiredCap = AirOpsCapAndAlertMath.ComputeDesiredCap(
+            int targetDesiredCap = AirOpsCapAndAlertMath.ComputeDesiredCap(
                 hostileAir, inboundMissiles, sustainableNonAlert5, deckHasNightFighter, basePeacetime);
-            state.DesiredCapCount = desiredCap;
+
+            int difficulty = Globals._currentDificulty;
+            float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(difficulty);
+            bool hasInboundMissile = inboundMissiles > 0;
+            int previousDesiredCap = state.DesiredCapCount;
+            string actorName = airbase.DisplayNameShort ?? airbase.name;
+
+            double incFirstSeen = -1.0;
+            double redFirstSeen = -1.0;
+            if (hasBaseline && targetDesiredCap > previousDesiredCap)
+            {
+                _capReduceFirstSeen.Remove(airbase.UniqueID);
+                if (!_capEscalationFirstSeen.TryGetValue(airbase.UniqueID, out incFirstSeen))
+                {
+                    incFirstSeen = now;
+                    _capEscalationFirstSeen[airbase.UniqueID] = incFirstSeen;
+                }
+            }
+            else if (hasBaseline && targetDesiredCap < previousDesiredCap)
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                if (!_capReduceFirstSeen.TryGetValue(airbase.UniqueID, out redFirstSeen))
+                {
+                    redFirstSeen = now;
+                    _capReduceFirstSeen[airbase.UniqueID] = redFirstSeen;
+                }
+            }
+            else
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                _capReduceFirstSeen.Remove(airbase.UniqueID);
+            }
+
+            CapPostureAction capAction = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+                hasBaseline,
+                previousDesiredCap,
+                targetDesiredCap,
+                hasInboundMissile,
+                hasCloseHostileAir,
+                now,
+                state.LastCapPostureUpdateTime,
+                incFirstSeen,
+                redFirstSeen,
+                cadenceSec,
+                out desiredCap);
+
+            if (capAction == CapPostureAction.Baseline)
+            {
+                state.DesiredCapCount = desiredCap;
+                state.LastCapPostureUpdateTime = now;
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                    "CAP_BASELINE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                    $"Initial CAP posture {desiredCap} (hostileAir={hostileAir}, inboundMissiles={inboundMissiles})");
+            }
+            else if (capAction == CapPostureAction.EmergencyEscalate)
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                state.DesiredCapCount = desiredCap;
+                state.LastCapPostureUpdateTime = now;
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                    "CAP_EMERGENCY_ESCALATE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                    $"Immediate bypass {previousDesiredCap}->{desiredCap} (inboundMissiles={inboundMissiles}, closeAir={hasCloseHostileAir})");
+            }
+            else if (capAction == CapPostureAction.ScheduledIncrease)
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                double waitElapsed = incFirstSeen >= 0.0 ? now - incFirstSeen : -1.0;
+                state.DesiredCapCount = desiredCap;
+                state.LastCapPostureUpdateTime = now;
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                    "CAP_POSTURE_INCREASE", waitElapsed, cadenceSec, difficulty,
+                    $"Scaled CAP {previousDesiredCap}->{desiredCap} (hostileAir={hostileAir})");
+            }
+            else if (capAction == CapPostureAction.ScheduledReduce)
+            {
+                _capReduceFirstSeen.Remove(airbase.UniqueID);
+                state.DesiredCapCount = desiredCap;
+                state.LastCapPostureUpdateTime = now;
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                    "CAP_POSTURE_REDUCE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                    $"Reduced CAP {previousDesiredCap}->{desiredCap} (hostileAir={hostileAir})");
+            }
 
             int needed = desiredCap - currentCap;
             if (needed > 0 && AirOpsDeckGateService.Evaluate(deck).CanLaunchFixedWing)
@@ -288,12 +414,17 @@ namespace SPEAR.AirOps.Patches
 
                 if (key._type == ObjectBase.ObjectType.Aircraft || key._type == ObjectBase.ObjectType.Helicopter)
                 {
-                    if (airbase._taskforce.RelationshipTo(key._taskforce) != RelationsState.Hostile)
-                        continue;
-
+                    bool isHostile = airbase._taskforce.RelationshipTo(key._taskforce) == RelationsState.Hostile;
+                    bool isHelo = key._type == ObjectBase.ObjectType.Helicopter;
+                    bool isSupport = IsSupportAirRole(key, track);
+                    bool isRecon = IsReconLoadout(key, track);
                     float noseAngle = Vector3.Angle(toBase, key.transform.forward);
-                    if (AirOpsCapAndAlertMath.IsKinematicsThreatInbound(dist, defenseRadius, CloseThreatRadiusUnity, noseAngle, 60f))
+                    if (AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(
+                        isHostile, isHelo, isSupport, isRecon,
+                        dist, defenseRadius, CloseThreatRadiusUnity, noseAngle, 60f))
+                    {
                         _scratchAirThreats.Add(key);
+                    }
                 }
                 else if (key is Missile missile && missile._taskforce != airbase._taskforce && missile._ap != null &&
                          (missile._ap._targetType == Ammunition.Target.ASuW || missile._ap._secondaryTargetType == Ammunition.Target.ASuW))
@@ -380,31 +511,51 @@ namespace SPEAR.AirOps.Patches
 
             if (threatScore > 0f)
             {
+                // Taskforce-shared defense accounting: pool airborne + queued CAP/Intercept fighters
+                // across ALL sibling carriers/bases so Vilnius & Riga never double-scramble against the same raid.
                 float friendlyScore = 0f;
-                if (airbase.Formation?.Stations != null)
+                int sharedDefenders = 0;
+                if (isPlayer)
                 {
-                    for (int i = 0; i < airbase.Formation.Stations.Count; i++)
+                    if (airbase.Formation?.Stations != null)
                     {
-                        Station st = airbase.Formation.Stations[i];
-                        if (st?.UnitObject != null && !st.UnitObject.IsDestroyed &&
-                            (st.Role == StationRole.CAP || st.Role == StationRole.Intercept) &&
-                            (!isDark || SensorUtils.HasNightCapableSensors(st.UnitObject, airTargets: true)))
+                        for (int i = 0; i < airbase.Formation.Stations.Count; i++)
                         {
-                            friendlyScore += GetAirCombatScore(st.UnitObject);
+                            Station st = airbase.Formation.Stations[i];
+                            if (st?.UnitObject != null && !st.UnitObject.IsDestroyed &&
+                                (st.Role == StationRole.CAP || st.Role == StationRole.Intercept) &&
+                                (!isDark || SensorUtils.HasNightCapableSensors(st.UnitObject, airTargets: true)))
+                            {
+                                friendlyScore += GetAirCombatScore(st.UnitObject);
+                                sharedDefenders++;
+                            }
                         }
                     }
+                    friendlyScore += SumPendingTaskAirCombatScore(airbase, deck);
+                    sharedDefenders = Math.Max(sharedDefenders, assignedCAP) + interceptCount;
+                }
+                else
+                {
+                    ComputeTaskforceAirDefenseBudget(
+                        airbase._taskforce, isDark, out sharedDefenders, out friendlyScore);
                 }
 
-                // Scale pending task air combat score by LaunchCount (skipping already-stationed LaunchTasks).
-                friendlyScore += SumPendingTaskAirCombatScore(airbase, deck);
-
+                CountFighterInventory(airbase, deck, out _, out int deckFighters, out _);
                 int minDefenders = (threats.Count + 1) / 2;
+                int unmatched = Math.Max(0, threats.Count - sharedDefenders);
+                int burstCap = isPlayer
+                    ? 4
+                    : AirOpsCapAndAlertMath.ComputeInterceptBurstCap(
+                        Math.Max(unmatched, friendlyScore < threatScore ? 2 : 0),
+                        deckFighters,
+                        AirOpsCapAndAlertMath.DefaultMaxInterceptBurstPerTrigger);
+
                 int launchedThisPass = 0;
-                while ((friendlyScore < threatScore || assignedCAP + interceptCount < minDefenders) &&
-                       assignedCAP + interceptCount < threats.Count * 2 &&
-                       launchedThisPass < 4)
+                while ((friendlyScore < threatScore || sharedDefenders < minDefenders) &&
+                       sharedDefenders < threats.Count * 2 &&
+                       launchedThisPass < burstCap)
                 {
-                    int needed = Mathf.Max(2, (threats.Count * 2) - (assignedCAP + interceptCount));
+                    int needed = Mathf.Max(1, Math.Min(burstCap - launchedThisPass, (threats.Count * 2) - sharedDefenders));
                     _requestedInterceptLaunchCount = isPlayer ? 1 : (needed >= 2 ? 2 : 1);
                     _lastCapOrInterceptTaskLaunchedCount = 0;
                     VehicleTypeOnBoard launchedVtob;
@@ -423,22 +574,29 @@ namespace SPEAR.AirOps.Patches
                     int actualLaunched = _lastCapOrInterceptTaskLaunchedCount > 0 ? _lastCapOrInterceptTaskLaunchedCount : 1;
                     launchedThisPass += actualLaunched;
                     interceptCount += actualLaunched;
+                    sharedDefenders += actualLaunched;
                     float unitScore = Utils.GetSOP("aircraft", launchedVtob._fileName)?._airCombatScore ?? 0f;
                     friendlyScore += unitScore * actualLaunched;
-                    if (unitScore <= 0f && assignedCAP + interceptCount >= minDefenders)
+                    if (unitScore <= 0f && sharedDefenders >= minDefenders)
                         break;
                 }
             }
             else
             {
+                int sharedDefenders = assignedCAP + interceptCount;
+                if (!isPlayer)
+                    ComputeTaskforceAirDefenseBudget(airbase._taskforce, isDark, out sharedDefenders, out _);
+
                 float ratio = 1.5f;
                 if (airbase._obp._objectIniName == "wp_takr_kiev" || airbase._obp._objectIniName == "wp_ms_roro_b")
                     ratio = 1f;
 
-                int deficit = threats.Count - Mathf.CeilToInt((assignedCAP + interceptCount) * ratio);
+                int deficit = threats.Count - Mathf.CeilToInt(sharedDefenders * ratio);
                 if (deficit > 0)
                 {
-                    int remainingToLaunch = 1 + deficit / 2;
+                    int remainingToLaunch = isPlayer
+                        ? 1 + deficit / 2
+                        : Math.Min(AirOpsCapAndAlertMath.DefaultMaxInterceptBurstPerTrigger, 1 + deficit / 2);
                     while (remainingToLaunch > 0)
                     {
                         _requestedInterceptLaunchCount = isPlayer ? 1 : (remainingToLaunch >= 2 ? 2 : 1);
@@ -852,6 +1010,28 @@ namespace SPEAR.AirOps.Patches
                 leadPos.y = info.AltUnity;
                 wingStation.rotationOverride = info.RotatesWithLeader ? (true, true) : (true, false);
             }
+            else if (info.Role == StationRole.Intercept && leadStation == null)
+            {
+                // Intercept stations orbit overhead the carrier (0, y, 0) while chasing dynamic targets.
+                leadPos = new Vector3(0f, info.AltUnity, 0f);
+                wingStation.rotationOverride = (true, true);
+            }
+
+            // Ensure a CAP station never accidentally lands at (0, 0) if the leader station had not yet
+            // been positioned by SetThreatBearingStationPosition (e.g. after save/reload).
+            if (info.Role == StationRole.CAP && Math.Abs(leadPos.x) < 0.01f && Math.Abs(leadPos.z) < 0.01f)
+            {
+                float fallbackRange = info.BaseRangeUnity > 1f
+                    ? info.BaseRangeUnity
+                    : (airbase._obp?._flightDeck != null
+                        ? Globals._mpaRangeFractionOfCAP * airbase._obp._flightDeck._currentCAPRadius
+                        : 55f * AirOpsReachMath.UnityPerNmi);
+                if (fallbackRange < 10f * AirOpsReachMath.UnityPerNmi)
+                    fallbackRange = 40f * AirOpsReachMath.UnityPerNmi;
+                leadPos = Quaternion.AngleAxis(info.BaseBearingDeg, Vector3.up) * new Vector3(0f, 0f, fallbackRange);
+                leadPos.y = info.AltUnity;
+                wingStation.rotationOverride = info.RotatesWithLeader ? (true, true) : (true, false);
+            }
 
             // Place wingman at tight 0.75 nmi lateral/echelon offset at the exact same altitude.
             float lateralUnity = PairLateralOffsetNm * AirOpsReachMath.UnityPerNmi;
@@ -887,7 +1067,7 @@ namespace SPEAR.AirOps.Patches
                 FlightDeckTask task = deck.FlightDeckTasks[i];
                 if (task?._ltp == null || task._isCancelled || task._isRTB)
                     continue;
-                if (task._ltp._missionType != missionType)
+                if (task._ltp._missionType != missionType || task._ltp._airStrike != null)
                     continue;
 
                 // Never double-count a LaunchTask whose spawned aircraft is already counted in Formation.Stations.
@@ -912,8 +1092,9 @@ namespace SPEAR.AirOps.Patches
                 FlightDeckTask task = deck.FlightDeckTasks[i];
                 if (task?._ltp == null || task._isCancelled || task._isRTB || task.VehicleType == null)
                     continue;
-                if (task._ltp._missionType != FlightDeckTask.MissionType.CAP &&
-                    task._ltp._missionType != FlightDeckTask.MissionType.Intercept)
+                if (task._ltp._airStrike != null ||
+                    (task._ltp._missionType != FlightDeckTask.MissionType.CAP &&
+                     task._ltp._missionType != FlightDeckTask.MissionType.Intercept))
                     continue;
                 if (task is LaunchTask && task.Vehicle != null && airbase?.Formation?.GetStationForUnit(task.Vehicle) != null)
                     continue;
@@ -985,7 +1166,9 @@ namespace SPEAR.AirOps.Patches
                 for (int l = 0; l < vtob.Loadouts.Count; l++)
                 {
                     Loadout ld = vtob.Loadouts[l];
-                    if (ld != null && ld.Available.Value >= 1 && ld._loadoutCapabilities.HasAAM && IsNightCapableFit(vtob, ld))
+                    if (ld != null && ld.Available.Value >= 1 &&
+                        AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, ld.Name) &&
+                        ld._loadoutCapabilities.HasAAM && IsNightCapableFit(vtob, ld))
                         return true;
                 }
             }
@@ -996,10 +1179,17 @@ namespace SPEAR.AirOps.Patches
         {
             if (vtob?.Loadouts == null)
                 return false;
+            bool hasFighterRole = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter);
+            if (!hasFighterRole)
+                return false;
             for (int l = 0; l < vtob.Loadouts.Count; l++)
             {
-                if (vtob.Loadouts[l] != null && vtob.Loadouts[l]._loadoutCapabilities.HasAAM)
+                Loadout ld = vtob.Loadouts[l];
+                if (ld != null && AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, ld.Name) &&
+                    ld._loadoutCapabilities.HasAAM)
+                {
                     return true;
+                }
             }
             return false;
         }
@@ -1013,7 +1203,11 @@ namespace SPEAR.AirOps.Patches
             {
                 return false;
             }
-            if (role != ObjectBaseParameters.UnitRoles.None && (vtob._unitRoles == null || !vtob._unitRoles.Contains(role)))
+            // Strictly require UnitRoles.Fighter so Bomber/SEAD aircraft (e.g., wp_taifun carrying Recon pods)
+            // never enter CAP, Alert-5, or fighter inventory pools.
+            if (vtob._unitRoles == null || !vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter))
+                return false;
+            if (role != ObjectBaseParameters.UnitRoles.None && !vtob._unitRoles.Contains(role))
                 return false;
             return true;
         }
@@ -1057,7 +1251,9 @@ namespace SPEAR.AirOps.Patches
                 for (int l = 0; l < vtob.Loadouts.Count; l++)
                 {
                     Loadout ld = vtob.Loadouts[l];
-                    if (ld == null || ld.Available.Value < 1 || !ld._loadoutCapabilities.HasAAM)
+                    if (ld == null || ld.Available.Value < 1 ||
+                        !AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, ld.Name) ||
+                        !ld._loadoutCapabilities.HasAAM)
                         continue;
                     if (isDark && !IsNightCapableFit(vtob, ld))
                         continue;
@@ -1114,6 +1310,105 @@ namespace SPEAR.AirOps.Patches
             if (unit?._obp == null)
                 return 0f;
             return Utils.GetSOP(unit._obp._objectIniFolder, unit._obp._objectIniName)?._airCombatScore ?? 0f;
+        }
+
+        private static bool IsNonRaiderAirContact(ObjectBase key, Vehicle track)
+        {
+            if (key == null)
+                return true;
+            if (key._type == ObjectBase.ObjectType.Helicopter)
+                return true;
+            return IsSupportAirRole(key, track) || IsReconLoadout(key, track);
+        }
+
+        private static bool IsSupportAirRole(ObjectBase key, Vehicle track)
+        {
+            // Strict Fog-of-War: inspect role flags only once track is identified.
+            if (track == null || !track.Identified.Value || key?._obp?._unitRoles == null)
+                return false;
+
+            List<ObjectBaseParameters.UnitRoles> roles = key._obp._unitRoles;
+            bool isCombatant = roles.Contains(ObjectBaseParameters.UnitRoles.Fighter) ||
+                               roles.Contains(ObjectBaseParameters.UnitRoles.Bomber) ||
+                               roles.Contains(ObjectBaseParameters.UnitRoles.HeavyBomber) ||
+                               roles.Contains(ObjectBaseParameters.UnitRoles.Attack) ||
+                               roles.Contains(ObjectBaseParameters.UnitRoles.SEAD);
+            if (isCombatant)
+                return false;
+
+            return roles.Contains(ObjectBaseParameters.UnitRoles.AEW) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.Tanker) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.MPA) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.EW) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.ESM) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.Recon) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.Transport) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.Airliner) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.SAR) ||
+                   roles.Contains(ObjectBaseParameters.UnitRoles.Targeting);
+        }
+
+        private static bool IsReconLoadout(ObjectBase key, Vehicle track)
+        {
+            if (track == null || !track.Identified.Value || key?._obp == null)
+                return false;
+            string loadout = key._obp._loadoutVariant;
+            return !string.IsNullOrEmpty(loadout) &&
+                   loadout.IndexOf("Recon", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void ComputeTaskforceAirDefenseBudget(
+            Taskforce tf,
+            bool isDark,
+            out int totalDefenders,
+            out float totalScore)
+        {
+            totalDefenders = 0;
+            totalScore = 0f;
+            if (tf == null)
+                return;
+
+            AccumulateBaseDefenseBudget(tf._taskforceVessels, isDark, ref totalDefenders, ref totalScore);
+            AccumulateBaseDefenseBudget(tf._taskforceLandUnits, isDark, ref totalDefenders, ref totalScore);
+        }
+
+        private static void AccumulateBaseDefenseBudget(
+            List<ObjectBase> bases,
+            bool isDark,
+            ref int totalDefenders,
+            ref float totalScore)
+        {
+            if (bases == null)
+                return;
+
+            for (int b = 0; b < bases.Count; b++)
+            {
+                ObjectBase ab = bases[b];
+                if (ab == null || ab.IsDestroyed || ab._obp?._flightDeck == null)
+                    continue;
+
+                if (ab.Formation?.Stations != null)
+                {
+                    for (int i = 0; i < ab.Formation.Stations.Count; i++)
+                    {
+                        Station st = ab.Formation.Stations[i];
+                        if (st?.UnitObject == null || st.UnitObject.IsDestroyed)
+                            continue;
+                        if (st.Role != StationRole.CAP && st.Role != StationRole.Intercept)
+                            continue;
+                        if (isDark && !SensorUtils.HasNightCapableSensors(st.UnitObject, airTargets: true))
+                            continue;
+
+                        totalDefenders++;
+                        totalScore += GetAirCombatScore(st.UnitObject);
+                    }
+                }
+
+                FlightDeck fd = ab._obp._flightDeck;
+                totalDefenders += CountPendingTasksForMission(ab, fd, FlightDeckTask.MissionType.CAP);
+                totalDefenders += CountPendingTasksForMission(ab, fd, FlightDeckTask.MissionType.Intercept);
+                totalScore += SumPendingTaskAirCombatScore(ab, fd);
+            }
         }
     }
 }

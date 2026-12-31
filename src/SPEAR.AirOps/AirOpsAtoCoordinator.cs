@@ -3,25 +3,106 @@ using System;
 using System.Collections.Generic;
 using SeaPower;
 using SPEAR.Ai;
+using SPEAR.Ai.Patches;
 using SPEAR.Core;
+using SPEAR.Game;
 using UnityEngine;
 
 namespace SPEAR.AirOps
 {
     /// <summary>
-    /// Single-base AI taskforce ATO coordinator: clusters PlottingTable.LocalVehicles contacts,
-    /// performs honest SAM/ESM threat assessment, checks dynamic reach + 1-leg egress tanker
-    /// extension, selects strike type (or scrubs suicide runs), launches embarked tankers when
-    /// required, and assigns dynamic cooldowns.
+    /// Multi-base CSG AI taskforce ATO coordinator: clusters PlottingTable.LocalVehicles contacts,
+    /// enforces difficulty-driven operational cadence (2-8 min) on newly detected clusters,
+    /// pools capabilities across all operational friendly airbases/carriers within 1200 s delta,
+    /// locks a shared package TOT with +/-35-60 deg flank approach axes, coordinates 1-tanker vs.
+    /// 2-tanker support, pre-tags sibling AirStrike wings before init(), and logs [AI-DECISION] telemetry.
     /// </summary>
     internal static class AirOpsAtoCoordinator
     {
-        private const double TankerRequestDebounceSec = 120.0;
         private const float TankerOrbitAltFt = 22000f;
         private const float FeetToUnityY = 0.00453571f;
+        private const float OutboundRefuelDurationSec = 240f;
+        private const float DefaultCruiseSpeedKt = 420f;
+        private const float DefaultMissileSpeedKt = 550f;
+        private const float DeckLaunchAndAssembleAllowanceSec = 120f;
+
+        private struct TankerLaunchOption
+        {
+            public ObjectBase Base;
+            public VehicleTypeOnBoard Vtob;
+            public Loadout Loadout;
+            public Squadron Squadron;
+        }
+
+        private struct BaseEval
+        {
+            public ObjectBase Base;
+            public FlightDeck Deck;
+            public float DistNm;
+
+            public bool HasBomb;
+            public AirOpsReachResult BombReach;
+            public float BombCruiseKt;
+            public float BombSpotSec;
+            public float BombOrganicRadiusNm;
+            public AerialRefuelingEquipment BombReceiverEq;
+            public TankerLaunchOption BombTanker;
+
+            public bool HasMissile;
+            public float MaxMissileStandoffNm;
+            public float MissileSpeedKt;
+            public int MissileWeaponCount;
+            public string MissileLoadoutName;
+            public AirOpsReachResult MissileReach;
+            public float MissileCruiseKt;
+            public float MissileSpotSec;
+            public float MissileOrganicRadiusNm;
+            public AerialRefuelingEquipment MissileReceiverEq;
+            public TankerLaunchOption MissileTanker;
+
+            public bool HasArm;
+            public float MaxArmRangeNm;
+            public float ArmSpeedKt;
+            public int SeadAircraftCount;
+            public AirOpsReachResult SeadReach;
+            public float SeadCruiseKt;
+            public float SeadSpotSec;
+            public float SeadOrganicRadiusNm;
+            public AerialRefuelingEquipment SeadReceiverEq;
+            public TankerLaunchOption SeadTanker;
+
+            public bool HasJam;
+            public int JamAircraftCount;
+            public AirOpsReachResult JamReach;
+            public float JamCruiseKt;
+            public float JamSpotSec;
+            public AerialRefuelingEquipment JamReceiverEq;
+
+            public AirOpsStrikeKind AssignedKind;
+            public AirOpsReachResult ChosenReach;
+            public float ChosenCruiseKt;
+            public float ChosenSpotSec;
+            public float ChosenStandoffNm;
+            public float ChosenWeaponFlightSec;
+            public float ChosenOrganicRadiusNm;
+            public string ChosenLoadoutName;
+            public AerialRefuelingEquipment ChosenReceiverEq;
+            public bool NeedsOutboundRefuel;
+            public float OutboundRefuelSec;
+            public float ReadyPlusTransitSec;
+        }
 
         private static readonly List<ObjectBase> _scratchCandidates = new List<ObjectBase>(32);
         private static readonly List<ObjectBase> _scratchCluster = new List<ObjectBase>(16);
+        private static readonly List<int> _scratchClusterUids = new List<int>(16);
+        private static readonly List<float> _scratchClusterSamNm = new List<float>(16);
+        private static readonly List<Vector3> _scratchClusterPos = new List<Vector3>(16);
+        private static readonly List<int> _bestClusterUids = new List<int>(16);
+        private static readonly List<ObjectBase> _scratchBases = new List<ObjectBase>(16);
+        private static readonly List<BaseEval> _scratchBaseEvals = new List<BaseEval>(16);
+        private static readonly List<BaseEval> _bestBaseEvals = new List<BaseEval>(16);
+        private static readonly List<int> _scratchSelectedIndices = new List<int>(16);
+        private static readonly List<ObjectBase> _scratchSupportOnlyBases = new List<ObjectBase>(8);
 
         internal static bool EvaluateAndPlanStrike(ObjectBase airbase, out double nextAllowedTime)
         {
@@ -35,11 +116,17 @@ namespace SPEAR.AirOps
             if (tf == Globals._playerTaskforce)
                 return false;
 
-            FlightDeck deck = airbase._obp._flightDeck;
-            AirOpsDeckGateSnapshot gate = AirOpsDeckGateService.Evaluate(deck);
-            if (!gate.CanLaunchFixedWing)
+            FlightDeck triggerDeck = airbase._obp._flightDeck;
+            AirOpsDeckGateSnapshot triggerGate = AirOpsDeckGateService.Evaluate(triggerDeck);
+            float timingsMult = AirOpsFuelAndReachHelper.GetFlightDeckTimingsMultiplier();
+            int difficulty = Globals._currentDificulty;
+            float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(difficulty);
+            float scrubCooldownSec = AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(
+                AirOpsStrikePlanMath.ComputeReevalCooldownSec(timingsMult), difficulty);
+
+            if (!triggerGate.CanLaunchFixedWing)
             {
-                nextAllowedTime = now + AirOpsStrikePlanMath.ComputeReevalCooldownSec(AirOpsFuelAndReachHelper.GetFlightDeckTimingsMultiplier());
+                nextAllowedTime = now + scrubCooldownSec;
                 return true;
             }
 
@@ -47,122 +134,113 @@ namespace SPEAR.AirOps
             if (plottingTable?.LocalVehicles == null || plottingTable.LocalVehicles.Count == 0)
                 return true;
 
-            _scratchCandidates.Clear();
-            foreach (KeyValuePair<ObjectBase, Vehicle> kv in plottingTable.LocalVehicles)
+            CollectOperationalBases(tf, _scratchBases);
+            if (_scratchBases.Count == 0)
             {
-                ObjectBase candidate = kv.Key;
-                Vehicle track = kv.Value;
-                if (candidate == null || candidate.IsDestroyed || track == null || track.IsDormant.Value)
-                    continue;
-                if (tf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
-                    continue;
-                if (!candidate.isUnit() || candidate.IsAirUnit || candidate.isSubmerged() || !track.IsClassified)
-                    continue;
-                if (tf._taskforceAirstrikeTargets != null && tf._taskforceAirstrikeTargets.Contains(candidate))
-                    continue;
-
-                _scratchCandidates.Add(candidate);
+                nextAllowedTime = now + scrubCooldownSec;
+                return true;
             }
 
+            CollectHostileCandidates(tf, plottingTable, _scratchCandidates);
             if (_scratchCandidates.Count == 0)
                 return true;
 
-            // Sort/select highest-priority viable target cluster.
-            float timingsMult = AirOpsFuelAndReachHelper.GetFlightDeckTimingsMultiplier();
+            int tfId = AirOpsRuntimeState.GetTaskforceId(tf);
             bool isDark = SensorUtils.IsTooDarkForVisualOnlySensors();
+            string actorName = airbase.DisplayNameShort ?? airbase.name;
+
             ObjectBase bestSeed = null;
-            int bestSeadRequest = 0;
+            GeoPosition bestTargetGeoPos = default;
+            Vector3 bestSeedPos = Vector3.zero;
             AirOpsTargetPriority bestPriority = AirOpsTargetPriority.Low;
-            float bestDistNm = float.MaxValue;
-            AirOpsStrikePlanDecision bestDecision = default;
-            AirOpsReachResult bestReach = default;
+            AirOpsSamThreatTier bestMaxTier = AirOpsSamThreatTier.None;
+            float bestMaxSamRangeNm = 0f;
+            float bestAnchorDistNm = float.MaxValue;
             float bestClusterRadiusNm = AirOpsStrikePlanMath.MinClusterRadiusNm;
-            ObjectBase bestTankerBase = null;
-            VehicleTypeOnBoard bestTankerVtob = null;
-            Loadout bestTankerLoadout = null;
-            Squadron bestTankerSq = null;
+            float bestAnchorReadySec = float.MaxValue;
+            double bestLatencySec = 0.0;
+            int bestPooledSeadCount = 0;
+            int bestPooledJamCount = 0;
+            int bestAnchorEvalIndex = -1;
+            int bestWingCount = 0;
+            AirOpsStrikePlanDecision bestDecision = default;
+
             bool anyScrubbed = false;
             string lastScrubReason = string.Empty;
+            double lastScrubLatencySec = -1.0;
+            bool deferredByCadence = false;
+            double minRemainingCadenceSec = double.MaxValue;
 
-            GeoPosition bestTargetGeoPos = default;
+            _bestBaseEvals.Clear();
+            _bestClusterUids.Clear();
+
             for (int i = 0; i < _scratchCandidates.Count; i++)
             {
                 ObjectBase seed = _scratchCandidates[i];
-                if (!plottingTable.LocalVehicles.TryGetValue(seed, out Vehicle seedTrack) || seedTrack == null || !seedTrack.KnownUnityPosition.HasValue)
+                if (!plottingTable.LocalVehicles.TryGetValue(seed, out Vehicle seedTrack) ||
+                    seedTrack == null || !seedTrack.KnownUnityPosition.HasValue)
+                {
                     continue;
+                }
 
                 Vector3 seedPos = seedTrack.KnownUnityPosition.Value;
-                float distNm = Vector3.Distance(airbase.transform.position, seedPos) * AirOpsReachMath.NmiPerUnity;
-                if (distNm <= 0f || float.IsNaN(distNm) || float.IsInfinity(distNm))
+                float triggerDistNm = Vector3.Distance(airbase.transform.position, seedPos) * AirOpsReachMath.NmiPerUnity;
+                if (triggerDistNm <= 0f || float.IsNaN(triggerDistNm) || float.IsInfinity(triggerDistNm))
                     continue;
 
                 AirOpsTargetPriority priority = EstimateTargetPriority(seed, seedTrack);
-                if (bestSeed != null && (priority < bestPriority || (priority == bestPriority && distNm >= bestDistNm)))
+                if (bestSeed != null && (priority < bestPriority || (priority == bestPriority && triggerDistNm >= bestAnchorDistNm)))
                     continue;
 
-                // Cluster co-located hostile surface/land contacts from the same target taskforce.
-                float maxSpreadNm = 0f;
-                int clusterSize = 1;
-                AirOpsSamThreatTier maxTier = AirOpsSamThreatTier.None;
-                float maxSamRangeNm = 0f;
+                BuildClusterAndThreat(
+                    seed, seedTrack, seedPos, i, plottingTable,
+                    out float clusterRadiusNm, out AirOpsSamThreatTier maxTier, out float maxSamRangeNm, out int clusterKey);
 
-                _scratchCluster.Clear();
-                _scratchCluster.Add(seed);
-                EvaluateContactSamThreat(seed, seedTrack, ref maxTier, ref maxSamRangeNm);
-
-                for (int j = 0; j < _scratchCandidates.Count; j++)
+                // Enforce 2-8 min operational cadence per newly detected cluster.
+                double firstSeen = AirOpsRuntimeState.RecordOrGetClusterFirstSeenTime(tfId, clusterKey, now);
+                double latencySec = now - firstSeen;
+                if (latencySec < cadenceSec)
                 {
-                    if (j == i)
-                        continue;
-                    ObjectBase other = _scratchCandidates[j];
-                    if (other._taskforce != seed._taskforce)
-                        continue;
-
-                    if (!plottingTable.LocalVehicles.TryGetValue(other, out Vehicle otherTrack) || otherTrack == null || !otherTrack.KnownUnityPosition.HasValue)
-                        continue;
-
-                    Vector3 otherPos = otherTrack.KnownUnityPosition.Value;
-                    float sepNm = Vector3.Distance(seedPos, otherPos) * AirOpsReachMath.NmiPerUnity;
-                    if (sepNm > AirOpsStrikePlanMath.MaxClusterRadiusNm)
-                        continue;
-
-                    _scratchCluster.Add(other);
-                    clusterSize++;
-                    if (sepNm > maxSpreadNm)
-                        maxSpreadNm = sepNm;
-
-                    EvaluateContactSamThreat(other, otherTrack, ref maxTier, ref maxSamRangeNm);
+                    double remaining = cadenceSec - latencySec;
+                    if (remaining < minRemainingCadenceSec)
+                        minRemainingCadenceSec = remaining;
+                    deferredByCadence = true;
+                    continue;
                 }
 
-                float clusterRadiusNm = AirOpsStrikePlanMath.ComputeClusterRadiusNm(maxSpreadNm, clusterSize);
-                bool canSupportJam = HasAvailableLoadoutKind(airbase, deck, isDark, SupportLoadoutKind.Jam, out _, out _, out _);
+                // Evaluate every operational carrier/airbase in the taskforce against this cluster.
+                EvaluateAllBasesForCluster(
+                    tf, seedPos, isDark, timingsMult, maxTier, maxSamRangeNm, seed is Vessel,
+                    _scratchBases, _scratchBaseEvals,
+                    out int anchorIdx, out float anchorReadySec);
 
-                EvaluateDeckCapabilities(
-                    airbase, deck, tf, distNm, isDark,
-                    out bool hasBomb, out AirOpsReachResult bombReach, out TankerLaunchOption bombTanker,
-                    out bool hasMissile, out float maxMissileStandoffNm, out AirOpsReachResult missileReach, out TankerLaunchOption missileTanker,
-                    out bool hasArm, out float maxArmRangeNm, out int seadAircraftCount, out AirOpsReachResult seadReach, out TankerLaunchOption seadTanker);
-
-                if (!hasBomb && !hasMissile && !hasArm)
+                if (anchorIdx < 0)
                 {
                     anyScrubbed = true;
-                    lastScrubReason = $"No reachable strike loadout for {distNm:0} nmi target";
+                    lastScrubReason = $"No reachable CSG strike loadout for {triggerDistNm:0} nmi target";
+                    lastScrubLatencySec = latencySec;
                     continue;
                 }
+
+                // Pool CSG capabilities from sibling bases within 1200 s ready+transit delta of anchor.
+                ComputePooledCapabilities(
+                    _scratchBaseEvals, anchorReadySec,
+                    out bool pooledBomb, out bool pooledMissile, out float pooledMaxMissileNm,
+                    out bool pooledArm, out float pooledMaxArmNm, out int pooledSeadCount, out int pooledJamCount);
 
                 var input = new AirOpsStrikePlanInput(
                     targetSamTier: maxTier,
                     targetMaxSamRangeNm: maxSamRangeNm,
                     targetPriority: priority,
                     isNavalTarget: seed is Vessel,
-                    hasViableBomb: hasBomb,
-                    hasViableMissile: hasMissile,
-                    maxMissileStandoffNm: maxMissileStandoffNm,
-                    hasViableArmLoadout: hasArm,
-                    maxArmRangeNm: maxArmRangeNm,
-                    availableSeadAircraft: seadAircraftCount,
+                    hasViableBomb: pooledBomb,
+                    hasViableMissile: pooledMissile,
+                    maxMissileStandoffNm: pooledMaxMissileNm,
+                    hasViableArmLoadout: pooledArm,
+                    maxArmRangeNm: pooledMaxArmNm,
+                    availableSeadAircraft: pooledSeadCount,
                     aiPluginActive: AiPlugin.IsActive,
-                    canAttachSeadAndJamSupport: hasArm && canSupportJam,
+                    canAttachSeadAndJamSupport: pooledArm && pooledJamCount >= 1,
                     favorStandoffOnHighValue: priority >= AirOpsTargetPriority.HighValue,
                     flightDeckTimingsMultiplier: timingsMult);
 
@@ -170,91 +248,413 @@ namespace SPEAR.AirOps
                 if (decision.Scrubbed || decision.SelectedKind == AirOpsStrikeKind.None)
                 {
                     anyScrubbed = true;
-                    lastScrubReason = $"{decision.Reason} (tier={maxTier}, sam={maxSamRangeNm:0}nm, dist={distNm:0}nm)";
+                    lastScrubReason = $"{decision.Reason} (tier={maxTier}, sam={maxSamRangeNm:0}nm, dist={triggerDistNm:0}nm, csgBases={_scratchBaseEvals.Count})";
+                    lastScrubLatencySec = latencySec;
                     continue;
                 }
 
-                AirOpsReachResult chosenReach = decision.SelectedKind == AirOpsStrikeKind.Missile
-                    ? missileReach
-                    : (decision.SelectedKind == AirOpsStrikeKind.Sead ? seadReach : bombReach);
-                TankerLaunchOption chosenTanker = decision.SelectedKind == AirOpsStrikeKind.Missile
-                    ? missileTanker
-                    : (decision.SelectedKind == AirOpsStrikeKind.Sead ? seadTanker : bombTanker);
+                int wingCount = AssignSiblingWingRoles(
+                    _scratchBaseEvals, anchorReadySec, decision.SelectedKind, maxTier, maxSamRangeNm,
+                    priority, pooledArm, pooledMaxArmNm, pooledSeadCount, pooledJamCount, _scratchSelectedIndices);
+
+                if (wingCount == 0)
+                {
+                    anyScrubbed = true;
+                    lastScrubReason = $"No sibling base eligible within {AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec:0}s delta";
+                    lastScrubLatencySec = latencySec;
+                    continue;
+                }
 
                 bestSeed = seed;
+                bestSeedPos = seedPos;
                 bestTargetGeoPos = Utils.worldPositionFromUnityToLongLat(seedPos, Globals._currentCenterTile);
                 bestPriority = priority;
-                bestDistNm = distNm;
-                bestDecision = decision;
-                bestSeadRequest = decision.SelectedKind == AirOpsStrikeKind.Sead
-                    ? (maxTier == AirOpsSamThreatTier.HeavyAreaSam
-                        ? Math.Min(seadAircraftCount, AirOpsStrikePlanMath.MinSeadMassForHeavySam)
-                        : Math.Min(seadAircraftCount, 2))
-                    : 0;
-                bestReach = chosenReach;
+                bestMaxTier = maxTier;
+                bestMaxSamRangeNm = maxSamRangeNm;
+                bestAnchorDistNm = triggerDistNm;
                 bestClusterRadiusNm = clusterRadiusNm;
-                bestTankerBase = chosenTanker.Base;
-                bestTankerVtob = chosenTanker.Vtob;
-                bestTankerLoadout = chosenTanker.Loadout;
-                bestTankerSq = chosenTanker.Squadron;
+                bestAnchorReadySec = anchorReadySec;
+                bestLatencySec = latencySec;
+                bestPooledSeadCount = pooledSeadCount;
+                bestPooledJamCount = pooledJamCount;
+                bestAnchorEvalIndex = anchorIdx;
+                bestWingCount = wingCount;
+                bestDecision = decision;
+
+                _bestBaseEvals.Clear();
+                for (int b = 0; b < _scratchBaseEvals.Count; b++)
+                    _bestBaseEvals.Add(_scratchBaseEvals[b]);
+
+                _bestClusterUids.Clear();
+                for (int c = 0; c < _scratchClusterUids.Count; c++)
+                    _bestClusterUids.Add(_scratchClusterUids[c]);
             }
 
             _scratchCandidates.Clear();
             _scratchCluster.Clear();
+            _scratchClusterUids.Clear();
+            _scratchClusterSamNm.Clear();
+            _scratchClusterPos.Clear();
+            _scratchBases.Clear();
+            _scratchBaseEvals.Clear();
 
             if (bestSeed == null)
             {
+                _bestBaseEvals.Clear();
+                _bestClusterUids.Clear();
+                _scratchSelectedIndices.Clear();
+
                 if (anyScrubbed)
                 {
                     AirOpsRuntimeState.RecordScrub(airbase, now, lastScrubReason);
+                    AiEfficiencyTelemetry.RecordSortieOutcome(
+                        tf, viableLaunched: false, suicideScrubbed: true, bingoOrMarshalAbort: false, alert5Violation: false);
+                    AiEfficiencyTelemetry.RecordOperationalDecision(
+                        tf, actorName, AiDecisionDomain.OperationalAto,
+                        "STRIKE_SCRUB", lastScrubLatencySec, cadenceSec, difficulty, lastScrubReason);
                     AirOpsPlugin.Log?.LogInfo($"[AirOps] {airbase.getUIDAndName()}: scrubbed strike — {lastScrubReason}.");
-                    nextAllowedTime = now + AirOpsStrikePlanMath.ComputeReevalCooldownSec(timingsMult);
+                    nextAllowedTime = now + scrubCooldownSec;
+                }
+                else if (deferredByCadence)
+                {
+                    nextAllowedTime = now + Math.Max(1.0, minRemainingCadenceSec);
                 }
                 return true;
             }
 
-            AirStrike.Type strikeType = bestDecision.SelectedKind switch
-            {
-                AirOpsStrikeKind.Missile => AirStrike.Type.Missile,
-                AirOpsStrikeKind.Sead => AirStrike.Type.SEAD,
-                _ => AirStrike.Type.Bomb
-            };
+            // Re-run role assignment on the winning cluster snapshot so indices match _bestBaseEvals.
+            bool bestPooledArm = false;
+            float bestPooledMaxArm = 0f;
+            ComputePooledArmOnly(_bestBaseEvals, bestAnchorReadySec, out bestPooledArm, out bestPooledMaxArm);
+            AssignSiblingWingRoles(
+                _bestBaseEvals, bestAnchorReadySec, bestDecision.SelectedKind, bestMaxTier, bestMaxSamRangeNm,
+                bestPriority, bestPooledArm, bestPooledMaxArm, bestPooledSeadCount, bestPooledJamCount, _scratchSelectedIndices);
 
-            AirStrike strike = new AirStrike
-            {
-                _type = strikeType,
-                _airstrikeRadius = bestClusterRadiusNm * AirOpsReachMath.UnityPerNmi,
-                _targetGeoPos = bestTargetGeoPos,
-                _allowPartial = deck._allowPartialAirstrikes,
-                _skipReadyUp = false,
-                _allowLarge = true
-            };
-            strike._participatingAirBases.Add(airbase);
-            strike._initialTargets.Add(bestSeed);
+            // Determine desired EW support count before tanker allocation so tanker-dependent support is accounted for.
+            bool isHighValueDefendedNaval = (bestSeed is Vessel) &&
+                                            bestPriority >= AirOpsTargetPriority.HighValue &&
+                                            bestMaxTier >= AirOpsSamThreatTier.MediumAreaSam;
+            int desiredJamCount = AiSupportAndStrikeMath.ComputeDesiredEwSupportCount(
+                bestMaxTier, isHighValueDefendedNaval, bestPooledJamCount);
 
-            AirOpsRuntimeState.MarkAtoPlanned(strike, bestReach.RequiresTanker, bestDecision.Reason, bestSeadRequest);
-            tf._airStrikes.Add(strike);
-            strike.init();
-
-            if (bestReach.RequiresTanker)
+            // Evaluate 1-tanker vs. 2-tanker support if any selected main wing or participating support element needs refueling.
+            bool anyNeedsTanker = false;
+            AerialRefuelingEquipment primaryReceiverEq = null;
+            for (int w = 0; w < _scratchSelectedIndices.Count; w++)
             {
-                EnableTankerRelianceOnStrike(strike);
-                if (bestReach.NeedsEmbarkedTankerLaunch)
+                BaseEval ev = _bestBaseEvals[_scratchSelectedIndices[w]];
+                if (ev.ChosenReach.RequiresTanker)
                 {
-                    TryLaunchEmbarkedTanker(bestTankerBase, bestTankerVtob, bestTankerLoadout, bestTankerSq, now);
+                    anyNeedsTanker = true;
+                    if (primaryReceiverEq == null && ev.ChosenReceiverEq != null)
+                        primaryReceiverEq = ev.ChosenReceiverEq;
+                }
+            }
+            for (int i = 0; i < _bestBaseEvals.Count; i++)
+            {
+                BaseEval ev = _bestBaseEvals[i];
+                if (desiredJamCount > 0 && ev.HasJam && ev.JamReach.RequiresTanker)
+                {
+                    float jamSec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(bestAnchorReadySec, jamSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        anyNeedsTanker = true;
+                        if (primaryReceiverEq == null && ev.JamReceiverEq != null)
+                            primaryReceiverEq = ev.JamReceiverEq;
+                    }
+                }
+                if (bestMaxTier >= AirOpsSamThreatTier.MediumAreaSam && ev.HasArm && ev.AssignedKind != AirOpsStrikeKind.Sead && ev.SeadReach.RequiresTanker)
+                {
+                    float seadSec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(bestAnchorReadySec, seadSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        anyNeedsTanker = true;
+                        if (primaryReceiverEq == null && ev.SeadReceiverEq != null)
+                            primaryReceiverEq = ev.SeadReceiverEq;
+                    }
                 }
             }
 
-            AirOpsRuntimeState.RecordPlannedStrike(airbase, now, bestDecision.SelectedKind, bestDecision.Reason);
-            int remainingReady = CountRemainingStrikeAircraft(deck);
+            bool hasForwardTankerPlan = false;
+            bool useLoneTankerForward = false;
+            Aircraft reusableForwardTanker = null;
+            TankerLaunchOption launchForwardTanker = default;
+            if (anyNeedsTanker)
+            {
+                int compatibleTankers = AewAndTankerSupportPatch.CountAvailableCompatibleTankers(tf, primaryReceiverEq);
+                bool anyCapNearJoker = AewAndTankerSupportPatch.IsAnyFriendlyCapOrRecoveryNearJoker(tf);
+                bool canPushForward = AirOpsTotAndMarshalMath.CanPushLoneTankerForward(compatibleTankers, anyCapNearJoker);
+
+                if (!canPushForward)
+                {
+                    string tankerReason = compatibleTankers == 1
+                        ? "Lone tanker held aft because friendly CAP/recovery aircraft are near joker"
+                        : "No compatible tanker available for tanker-extended CSG package";
+                    AirOpsRuntimeState.RecordScrub(airbase, now, tankerReason);
+                    AiEfficiencyTelemetry.RecordOperationalDecision(
+                        tf, actorName, AiDecisionDomain.OperationalTanker,
+                        compatibleTankers == 1 ? "TANKER_HOLD_AFT_CAP_JOKER" : "TANKER_UNAVAILABLE",
+                        bestLatencySec, cadenceSec, difficulty, tankerReason);
+                    AirOpsPlugin.Log?.LogInfo($"[AirOps] {airbase.getUIDAndName()}: deferred strike — {tankerReason}.");
+                    _bestBaseEvals.Clear();
+                    _bestClusterUids.Clear();
+                    _scratchSelectedIndices.Clear();
+                    nextAllowedTime = now + scrubCooldownSec;
+                    return true;
+                }
+
+                useLoneTankerForward = compatibleTankers == 1;
+                if (useLoneTankerForward)
+                {
+                    reusableForwardTanker = AewAndTankerSupportPatch.FindBestAirborneCompatibleTanker(
+                        tf, primaryReceiverEq, preferNonForward: true);
+                    if (reusableForwardTanker != null)
+                    {
+                        // Never yank the lone tanker off another active package's forward assignment.
+                        if (!AewAndTankerSupportPatch.IsTankerAssignedForward(reusableForwardTanker.UniqueID))
+                            hasForwardTankerPlan = true;
+                        else
+                            reusableForwardTanker = null;
+                    }
+                    else if (AewAndTankerSupportPatch.TryFindEmbarkedCompatibleTanker(
+                        tf, primaryReceiverEq, out ObjectBase tBase, out VehicleTypeOnBoard tVtob,
+                        out Loadout tLoadout, out Squadron tSq))
+                    {
+                        launchForwardTanker = new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq };
+                        hasForwardTankerPlan = true;
+                    }
+                }
+                else
+                {
+                    // 2+ tankers: keep aft tanker for CAP/recovery and prefer an unassigned forward tanker.
+                    Aircraft freeAirborne = AewAndTankerSupportPatch.FindBestAirborneCompatibleTanker(
+                        tf, primaryReceiverEq, preferNonForward: true);
+                    if (freeAirborne != null && !AewAndTankerSupportPatch.IsTankerAssignedForward(freeAirborne.UniqueID) &&
+                        HasAlternateAftTankerIfRelocated(tf, primaryReceiverEq, freeAirborne.UniqueID))
+                    {
+                        reusableForwardTanker = freeAirborne;
+                        hasForwardTankerPlan = true;
+                    }
+                    else if (AewAndTankerSupportPatch.TryFindEmbarkedCompatibleTanker(
+                        tf, primaryReceiverEq, out ObjectBase tBase, out VehicleTypeOnBoard tVtob,
+                        out Loadout tLoadout, out Squadron tSq))
+                    {
+                        launchForwardTanker = new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq };
+                        hasForwardTankerPlan = true;
+                    }
+                }
+
+                if (!hasForwardTankerPlan)
+                {
+                    string tankerPendingReason = "Compatible forward tanker unavailable or already tasked; deferring tanker-extended package";
+                    AiEfficiencyTelemetry.RecordOperationalDecision(
+                        tf, actorName, AiDecisionDomain.OperationalTanker,
+                        "TANKER_FORWARD_DEFER", bestLatencySec, cadenceSec, difficulty, tankerPendingReason);
+                    _bestBaseEvals.Clear();
+                    _bestClusterUids.Clear();
+                    _scratchSelectedIndices.Clear();
+                    nextAllowedTime = now + Math.Max(30.0, scrubCooldownSec * 0.5);
+                    return true;
+                }
+            }
+
+            // Lock shared package TOT once across main wings and participating support elements.
+
+            int leadSelectedPos = PickLeadSelectedPosition(_bestBaseEvals, _scratchSelectedIndices, bestAnchorEvalIndex);
+            ObjectBase leadBase = _bestBaseEvals[_scratchSelectedIndices[leadSelectedPos]].Base;
+            GeoPosition forwardTankerPos = ComputeForwardTankerOrbitPos(leadBase, bestTargetGeoPos, bestMaxSamRangeNm);
+
+            // If reusing an airborne tanker, verify relocation succeeds before committing tanker-extended strikes.
+            int assignedForwardTankerUid = 0;
+            bool airborneTankerRelocated = false;
+            if (anyNeedsTanker && hasForwardTankerPlan && reusableForwardTanker != null)
+            {
+                if (!AewAndTankerSupportPatch.TryRelocateTankerOrbit(reusableForwardTanker, forwardTankerPos))
+                {
+                    if (useLoneTankerForward)
+                    {
+                        string busyReason = "Lone tanker busy refueling/evading — deferring forward strike push";
+                        AiEfficiencyTelemetry.RecordOperationalDecision(
+                            tf, actorName, AiDecisionDomain.OperationalTanker,
+                            "TANKER_LONE_BUSY_DEFER", bestLatencySec, cadenceSec, difficulty, busyReason);
+                        _bestBaseEvals.Clear();
+                        _bestClusterUids.Clear();
+                        _scratchSelectedIndices.Clear();
+                        nextAllowedTime = now + Math.Max(30.0, scrubCooldownSec * 0.5);
+                        return true;
+                    }
+                }
+                else
+                {
+                    assignedForwardTankerUid = reusableForwardTanker.UniqueID;
+                    airborneTankerRelocated = true;
+                }
+            }
+
+            double lockedTotSec = ComputeLockedPackageTotSec(
+                now, _bestBaseEvals, _scratchSelectedIndices, bestAnchorReadySec, bestMaxTier, desiredJamCount,
+                out AirOpsElementSchedule jamSchedule, out AirOpsElementSchedule seadSchedule);
+
+            AtoPackageState pkg = AirOpsRuntimeState.CreatePackage(
+                tfId, lockedTotSec, now, bestMaxTier, _bestClusterUids);
+            pkg.EwAxisCount = (desiredJamCount >= 4 || (desiredJamCount >= 2 && _scratchSelectedIndices.Count >= 2))
+                ? 2
+                : (desiredJamCount > 0 ? 1 : 0);
+            pkg.UsedLoneTankerForward = anyNeedsTanker && useLoneTankerForward;
+            pkg.ForwardTankerUid = assignedForwardTankerUid;
+
+            GeoPosition leadAftOrbit = AewAndTankerSupportPatch.ComputeAftOrbitPos(leadBase);
+            if (airborneTankerRelocated && assignedForwardTankerUid > 0)
+            {
+                AewAndTankerSupportPatch.RegisterActiveForwardTanker(
+                    assignedForwardTankerUid, pkg.PackageId, leadBase.UniqueID, useLoneTankerForward, leadAftOrbit);
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    tf, actorName, AiDecisionDomain.OperationalTanker,
+                    useLoneTankerForward ? "TANKER_LONE_PUSH_FORWARD" : "TANKER_DEDICATED_RELOCATE_FORWARD",
+                    bestLatencySec, cadenceSec, difficulty,
+                    $"Assigned airborne tanker {assignedForwardTankerUid} forward for package {pkg.PackageId}");
+            }
+            else if (anyNeedsTanker && hasForwardTankerPlan && launchForwardTanker.Base != null)
+            {
+                TryLaunchForwardTanker(
+                    launchForwardTanker, forwardTankerPos, pkg.PackageId, useLoneTankerForward, now,
+                    tf, actorName, bestLatencySec, cadenceSec, difficulty);
+            }
+
+            // Collect support-only sibling bases (within 1200 s delta) onto the lead wing so Task 7 draws SEAD/Jam from them.
+            CollectSupportOnlyBases(_bestBaseEvals, _scratchSelectedIndices, bestAnchorReadySec, _scratchSupportOnlyBases);
+
+            int totalWings = _scratchSelectedIndices.Count;
+            bool isMultiAxis = totalWings >= 2;
+            int totalSeadWings = CountSelectedSeadWings(_bestBaseEvals, _scratchSelectedIndices);
+            int remainingHeavySead = bestDecision.SelectedKind == AirOpsStrikeKind.Sead
+                ? (bestMaxTier == AirOpsSamThreatTier.HeavyAreaSam
+                    ? Math.Min(bestPooledSeadCount, AirOpsStrikePlanMath.MinSeadMassForHeavySam)
+                    : Math.Min(bestPooledSeadCount, Math.Max(2, totalSeadWings * 2)))
+                : 0;
+
+            int minRemainingReady = int.MaxValue;
+            for (int w = 0; w < totalWings; w++)
+            {
+                BaseEval ev = _bestBaseEvals[_scratchSelectedIndices[w]];
+                bool isPackageLead = w == leadSelectedPos;
+                int bearingOffsetDeg = (int)Math.Round(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(w, totalWings));
+
+                float distToReleaseNm = Math.Max(0f, ev.DistNm - ev.ChosenStandoffNm);
+                AirOpsElementSchedule sched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+                    lockedTotSec,
+                    AirOpsPackageElementKind.MainStrike,
+                    distToReleaseNm,
+                    ev.ChosenCruiseKt,
+                    ev.ChosenWeaponFlightSec,
+                    ev.OutboundRefuelSec,
+                    ev.ChosenSpotSec);
+
+                double maxHoldDeadlineSec = Math.Max(
+                    now + 600.0,
+                    sched.DeckReleaseTimeSec + AirOpsTotAndMarshalMath.MaxSupportWaitTimeoutSec);
+
+                int wingSeadRequest = 0;
+                if (ev.AssignedKind == AirOpsStrikeKind.Sead && remainingHeavySead > 0)
+                {
+                    wingSeadRequest = Math.Min(ev.SeadAircraftCount, remainingHeavySead);
+                    remainingHeavySead -= wingSeadRequest;
+                }
+
+                AirStrike.Type strikeType = ev.AssignedKind switch
+                {
+                    AirOpsStrikeKind.Missile => AirStrike.Type.Missile,
+                    AirOpsStrikeKind.Sead => AirStrike.Type.SEAD,
+                    _ => AirStrike.Type.Bomb
+                };
+
+                AirStrike strike = new AirStrike
+                {
+                    _type = strikeType,
+                    _airstrikeRadius = bestClusterRadiusNm * AirOpsReachMath.UnityPerNmi,
+                    _targetGeoPos = bestTargetGeoPos,
+                    _airstrikeBearingOffset = bearingOffsetDeg,
+                    _allowPartial = ev.Deck._allowPartialAirstrikes,
+                    _skipReadyUp = false,
+                    _allowLarge = true
+                };
+                strike._participatingAirBases.Add(ev.Base);
+                if (isPackageLead)
+                {
+                    for (int s = 0; s < _scratchSupportOnlyBases.Count; s++)
+                    {
+                        ObjectBase supBase = _scratchSupportOnlyBases[s];
+                        if (supBase != null && !strike._participatingAirBases.Contains(supBase))
+                            strike._participatingAirBases.Add(supBase);
+                    }
+                }
+                strike._initialTargets.Add(bestSeed);
+
+                // Pre-assign all ATO package metadata BEFORE strike.init() so AssigningAircraft / Launch hooks see them.
+                AirOpsRuntimeState.MarkAtoPlanned(strike, ev.ChosenReach.RequiresTanker, bestDecision.Reason, wingSeadRequest);
+                AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(strike);
+                if (tag != null)
+                {
+                    tag.PackageId = pkg.PackageId;
+                    tag.IsPackageLead = isPackageLead;
+                    tag.ElementKind = AirOpsPackageElementKind.MainStrike;
+                    tag.AssignedBearingOffsetDeg = bearingOffsetDeg;
+                    tag.HasAssignedBearingOffset = true;
+                    tag.NeedsOutboundRefuelLeg = ev.NeedsOutboundRefuel;
+                    tag.LockedTotSec = lockedTotSec;
+                    tag.ScheduledDeckReleaseSec = sched.DeckReleaseTimeSec;
+                    tag.ScheduledPushTimeSec = sched.PushTimeSec;
+                    tag.MaxHoldDeadlineSec = maxHoldDeadlineSec;
+                    tag.PlannedSamTier = bestMaxTier;
+                    tag.RequestedJamAircraft = isPackageLead ? desiredJamCount : 0;
+                    tag.IsMultiAxisPackage = isMultiAxis;
+                    tag.AssignedTankerUid = assignedForwardTankerUid;
+                    tag.PlannedWeaponFlightSec = ev.ChosenWeaponFlightSec;
+                    tag.PlannedStandoffNm = ev.ChosenStandoffNm;
+                    tag.PlannedCruiseSpeedKt = ev.ChosenCruiseKt;
+                    tag.PreferredLoadoutName = ev.ChosenLoadoutName ?? string.Empty;
+                    tag.PlannedMainWingCount = totalWings;
+                }
+
+                tf._airStrikes.Add(strike);
+                strike.init();
+
+                // Attach AFTER strike.init() so 0-based strike._id and _ownTaskforce are assigned.
+                AirOpsRuntimeState.AttachStrikeToPackage(pkg, strike, AirOpsPackageElementKind.MainStrike, isPackageLead);
+
+                if (ev.ChosenReach.RequiresTanker)
+                    EnableTankerRelianceOnStrike(strike);
+
+                AirOpsRuntimeState.RecordPlannedStrike(ev.Base, now, ev.AssignedKind, bestDecision.Reason);
+                AiEfficiencyTelemetry.RecordSortieOutcome(
+                    tf, viableLaunched: true, suicideScrubbed: false, bingoOrMarshalAbort: false, alert5Violation: false);
+
+                int remaining = CountRemainingStrikeAircraft(ev.Deck);
+                if (remaining < minRemainingReady)
+                    minRemainingReady = remaining;
+
+                AirOpsPlugin.Log?.LogInfo(
+                    $"[AirOps] Pkg #{pkg.PackageId} wing {w + 1}/{totalWings} ({ev.Base.getUIDAndName()}): {strikeType} vs {bestSeed.DisplayNameShort} " +
+                    $"({ev.DistNm:0} nmi, axis={bearingOffsetDeg:+#;-#;0}°, tot={lockedTotSec:0}s, push={sched.PushTimeSec:0}s, " +
+                    $"rel={sched.DeckReleaseTimeSec:0}s, tanker={ev.ChosenReach.RequiresTanker}, outRefuel={ev.NeedsOutboundRefuel}, lead={isPackageLead})");
+            }
+
             float cooldownSec = bestDecision.CooldownTier == AirOpsCooldownTier.ScrubOrUnreachable
-                ? bestDecision.CooldownSeconds
-                : AirOpsStrikePlanMath.ComputeDynamicCooldownSec(bestDecision.CooldownTier, timingsMult, remainingReady, 4);
+                ? AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(bestDecision.CooldownSeconds, difficulty)
+                : AirOpsStrikePlanMath.ComputeDynamicCooldownSec(
+                    bestDecision.CooldownTier, timingsMult, minRemainingReady == int.MaxValue ? 0 : minRemainingReady, Math.Max(4, totalWings * 2));
             nextAllowedTime = now + cooldownSec;
 
-            AirOpsPlugin.Log?.LogInfo(
-                $"[AirOps] {airbase.getUIDAndName()}: planned {strikeType} strike vs {bestSeed.DisplayNameShort} " +
-                $"({bestDistNm:0} nmi, radius={bestClusterRadiusNm:0} nmi, tanker={bestReach.RequiresTanker}, cd={cooldownSec:0}s) — {bestDecision.Reason}");
+            AiEfficiencyTelemetry.RecordOperationalDecision(
+                tf, actorName, AiDecisionDomain.OperationalAto,
+                totalWings > 1 ? "CSG_PACKAGE_PLAN" : "STRIKE_PLAN",
+                bestLatencySec, cadenceSec, difficulty,
+                $"Pkg #{pkg.PackageId} ({totalWings} wing(s), jamReq={desiredJamCount}, tot={lockedTotSec:0}s, jamArr={jamSchedule.ArrivalTimeSec:0}s, seadArr={seadSchedule.ArrivalTimeSec:0}s) — {bestDecision.Reason}");
+
+            _bestBaseEvals.Clear();
+            _bestClusterUids.Clear();
+            _scratchSelectedIndices.Clear();
+            _scratchSupportOnlyBases.Clear();
             return true;
         }
 
@@ -282,80 +682,733 @@ namespace SPEAR.AirOps
 
         internal static bool HasActiveOrPendingTanker(Taskforce tf, FlightDeck deck)
         {
-            if (tf?._taskforceAircraft != null)
+            return AewAndTankerSupportPatch.CountAvailableCompatibleTankers(tf, receiverEq: null) > 0;
+        }
+
+        // -----------------------------------------------------------------
+        // Multi-base CSG discovery & scheduling helpers (zero-GC)
+        // -----------------------------------------------------------------
+        private static void CollectOperationalBases(Taskforce tf, List<ObjectBase> output)
+        {
+            output.Clear();
+            AppendOperationalBases(tf._taskforceVessels, output);
+            AppendOperationalBases(tf._taskforceLandUnits, output);
+        }
+
+        private static void AppendOperationalBases(List<ObjectBase> list, List<ObjectBase> output)
+        {
+            if (list == null)
+                return;
+
+            for (int i = 0; i < list.Count; i++)
             {
-                for (int i = 0; i < tf._taskforceAircraft.Count; i++)
+                ObjectBase obj = list[i];
+                if (obj == null || obj.IsDestroyed || obj._obp?._flightDeck == null)
+                    continue;
+                if (AirOpsDeckGateService.Evaluate(obj._obp._flightDeck).CanLaunchFixedWing)
+                    output.Add(obj);
+            }
+        }
+
+        private static void CollectHostileCandidates(Taskforce tf, PlottingTable plottingTable, List<ObjectBase> output)
+        {
+            output.Clear();
+            foreach (KeyValuePair<ObjectBase, Vehicle> kv in plottingTable.LocalVehicles)
+            {
+                ObjectBase candidate = kv.Key;
+                Vehicle track = kv.Value;
+                if (candidate == null || candidate.IsDestroyed || track == null || track.IsDormant.Value)
+                    continue;
+                if (tf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
+                    continue;
+                if (!candidate.isUnit() || candidate.IsAirUnit || candidate.isSubmerged() || !track.IsClassified)
+                    continue;
+                if (tf._taskforceAirstrikeTargets != null && tf._taskforceAirstrikeTargets.Contains(candidate))
+                    continue;
+
+                output.Add(candidate);
+            }
+        }
+
+        private static void BuildClusterAndThreat(
+            ObjectBase seed,
+            Vehicle seedTrack,
+            Vector3 seedPos,
+            int seedIdx,
+            PlottingTable plottingTable,
+            out float clusterRadiusNm,
+            out AirOpsSamThreatTier maxTier,
+            out float maxSamRangeNm,
+            out int clusterKey)
+        {
+            float maxSpreadNm = 0f;
+            int clusterSize = 1;
+            maxTier = AirOpsSamThreatTier.None;
+            maxSamRangeNm = 0f;
+            clusterKey = seed.UniqueID;
+
+            // Option A CVBG screen + HVU clustering: transitively merge hostile units of the same
+            // taskforce whenever they sit within 25 nmi OR either ship's static known SAM umbrella
+            // covers the other's plotted position (e.g., Bunker Hill 90 nmi <-> Forrestal 88 nmi).
+            _scratchCluster.Clear();
+            _scratchClusterUids.Clear();
+            _scratchClusterSamNm.Clear();
+            _scratchClusterPos.Clear();
+
+            AirOpsSamThreatTier seedTier = AirOpsSamThreatTier.None;
+            float seedSamNm = 0f;
+            EvaluateContactSamThreat(seed, seedTrack, ref seedTier, ref seedSamNm);
+
+            _scratchCluster.Add(seed);
+            _scratchClusterUids.Add(seed.UniqueID);
+            _scratchClusterSamNm.Add(seedSamNm);
+            _scratchClusterPos.Add(seedPos);
+            maxTier = seedTier;
+            maxSamRangeNm = seedSamNm;
+
+            for (int q = 0; q < _scratchCluster.Count; q++)
+            {
+                Vector3 anchorPos = _scratchClusterPos[q];
+                float anchorSamNm = _scratchClusterSamNm[q];
+
+                for (int j = 0; j < _scratchCandidates.Count; j++)
                 {
-                    if (tf._taskforceAircraft[i] is Aircraft ac && !ac.IsDestroyed && ac._isInFlight &&
-                        ac._obp?._aerialRefuelingEquipment != null && ac._obp._aerialRefuelingEquipment.CanTanker)
+                    ObjectBase other = _scratchCandidates[j];
+                    if (other._taskforce != seed._taskforce || _scratchCluster.Contains(other))
+                        continue;
+                    if (!plottingTable.LocalVehicles.TryGetValue(other, out Vehicle otherTrack) ||
+                        otherTrack == null || !otherTrack.KnownUnityPosition.HasValue)
                     {
-                        return true;
+                        continue;
+                    }
+
+                    Vector3 otherPos = otherTrack.KnownUnityPosition.Value;
+                    float sepNm = Vector3.Distance(anchorPos, otherPos) * AirOpsReachMath.NmiPerUnity;
+
+                    AirOpsSamThreatTier otherTier = AirOpsSamThreatTier.None;
+                    float otherSamNm = 0f;
+                    EvaluateContactSamThreat(other, otherTrack, ref otherTier, ref otherSamNm);
+
+                    if (!AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(sepNm, anchorSamNm, otherSamNm))
+                        continue;
+
+                    _scratchCluster.Add(other);
+                    _scratchClusterUids.Add(other.UniqueID);
+                    _scratchClusterSamNm.Add(otherSamNm);
+                    _scratchClusterPos.Add(otherPos);
+                    if (other.UniqueID < clusterKey)
+                        clusterKey = other.UniqueID;
+                    clusterSize++;
+
+                    float distFromSeedNm = Vector3.Distance(seedPos, otherPos) * AirOpsReachMath.NmiPerUnity;
+                    if (distFromSeedNm > maxSpreadNm)
+                        maxSpreadNm = distFromSeedNm;
+
+                    if (otherTier > maxTier)
+                        maxTier = otherTier;
+                    if (otherSamNm > maxSamRangeNm)
+                        maxSamRangeNm = otherSamNm;
+                }
+            }
+
+            clusterRadiusNm = AirOpsThreatRoutingMath.ComputeUmbrellaClusterRadiusNm(maxSpreadNm, clusterSize);
+        }
+
+        private static void EvaluateAllBasesForCluster(
+            Taskforce tf,
+            Vector3 seedPos,
+            bool isDark,
+            float timingsMult,
+            AirOpsSamThreatTier maxTier,
+            float maxSamRangeNm,
+            bool isNavalTarget,
+            List<ObjectBase> bases,
+            List<BaseEval> output,
+            out int anchorIdx,
+            out float anchorReadySec)
+        {
+            output.Clear();
+            anchorIdx = -1;
+            anchorReadySec = float.MaxValue;
+
+            for (int i = 0; i < bases.Count; i++)
+            {
+                ObjectBase ab = bases[i];
+                FlightDeck deck = ab._obp._flightDeck;
+                float distNm = Vector3.Distance(ab.transform.position, seedPos) * AirOpsReachMath.NmiPerUnity;
+                if (distNm <= 0f || float.IsNaN(distNm) || float.IsInfinity(distNm))
+                    continue;
+
+                BaseEval ev = EvaluateDeckCapabilities(ab, deck, tf, distNm, isDark, timingsMult);
+                if (!ev.HasBomb && !ev.HasMissile && !ev.HasArm && !ev.HasJam)
+                    continue;
+
+                output.Add(ev);
+            }
+
+            // 1) Against Medium/Heavy area-SAM naval clusters, prefer the earliest viable AShM base
+            //    as package anchor so fast-readying dumb-bomb Strike does not push AShMs past the 1200 s delta.
+            if (AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(isNavalTarget, maxTier))
+            {
+                for (int i = 0; i < output.Count; i++)
+                {
+                    BaseEval ev = output[i];
+                    if (!ev.HasMissile || !AirOpsStrikePlanMath.IsMissileViableAgainstTier(maxTier, maxSamRangeNm, true, ev.MaxMissileStandoffNm))
+                        continue;
+
+                    float sec = ComputeReadyPlusTransitSec(
+                        ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec,
+                        EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker);
+                    if (sec < anchorReadySec)
+                    {
+                        anchorReadySec = sec;
+                        anchorIdx = i;
+                    }
+                }
+                if (anchorIdx >= 0)
+                    return;
+            }
+
+            // 2) Heavy area-SAM fallback when no viable standoff missile exists: anchor on SEAD.
+            if (AirOpsTotAndMarshalMath.ShouldPreferSeadAnchorFallback(isNavalTarget, maxTier))
+            {
+                for (int i = 0; i < output.Count; i++)
+                {
+                    BaseEval ev = output[i];
+                    if (!ev.HasArm)
+                        continue;
+
+                    float sec = ComputeReadyPlusTransitSec(
+                        ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec,
+                        EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                    if (sec < anchorReadySec)
+                    {
+                        anchorReadySec = sec;
+                        anchorIdx = i;
+                    }
+                }
+                if (anchorIdx >= 0)
+                    return;
+            }
+
+            // 3) Default fallback: earliest ready+transit base that offers any main strike loadout.
+            for (int i = 0; i < output.Count; i++)
+            {
+                BaseEval ev = output[i];
+                if (ev.HasBomb || ev.HasMissile || ev.HasArm)
+                {
+                    float bestSec = ComputeBestMainReadyPlusTransitSec(ev, ev.DistNm);
+                    if (bestSec < anchorReadySec)
+                    {
+                        anchorReadySec = bestSec;
+                        anchorIdx = i;
+                    }
+                }
+            }
+        }
+
+        private static float ComputeBestMainReadyPlusTransitSec(in BaseEval ev, float distNm)
+        {
+            float best = float.MaxValue;
+            if (ev.HasMissile)
+                best = Math.Min(best, ComputeReadyPlusTransitSec(distNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec, EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker));
+            if (ev.HasBomb)
+                best = Math.Min(best, ComputeReadyPlusTransitSec(distNm, 0f, ev.BombCruiseKt, ev.BombSpotSec, 0f, ev.BombReach.RequiresTanker));
+            if (ev.HasArm)
+                best = Math.Min(best, ComputeReadyPlusTransitSec(distNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker));
+            return best;
+        }
+
+        private static float ComputeReadyPlusTransitSec(
+            float distNm,
+            float standoffNm,
+            float cruiseKt,
+            float spotSec,
+            float weaponFlightSec,
+            bool requiresTanker)
+        {
+            float flyNm = Math.Max(0f, distNm - standoffNm);
+            float safeKt = cruiseKt > 50f ? cruiseKt : DefaultCruiseSpeedKt;
+            float transitSec = (flyNm / safeKt) * 3600f;
+            float refuelSec = requiresTanker ? OutboundRefuelDurationSec : 0f;
+            return spotSec + transitSec + weaponFlightSec + refuelSec;
+        }
+
+        private static void ComputePooledCapabilities(
+            List<BaseEval> evals,
+            float anchorReadySec,
+            out bool pooledBomb,
+            out bool pooledMissile,
+            out float pooledMaxMissileNm,
+            out bool pooledArm,
+            out float pooledMaxArmNm,
+            out int pooledSeadCount,
+            out int pooledJamCount)
+        {
+            pooledBomb = false;
+            pooledMissile = false;
+            pooledMaxMissileNm = 0f;
+            pooledArm = false;
+            pooledMaxArmNm = 0f;
+            pooledSeadCount = 0;
+            pooledJamCount = 0;
+
+            for (int i = 0; i < evals.Count; i++)
+            {
+                BaseEval ev = evals[i];
+                if (ev.HasBomb)
+                {
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 0f, ev.BombCruiseKt, ev.BombSpotSec, 0f, ev.BombReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                        pooledBomb = true;
+                }
+                if (ev.HasMissile)
+                {
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec, EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        pooledMissile = true;
+                        if (ev.MaxMissileStandoffNm > pooledMaxMissileNm)
+                            pooledMaxMissileNm = ev.MaxMissileStandoffNm;
+                    }
+                }
+                if (ev.HasArm)
+                {
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        pooledArm = true;
+                        pooledSeadCount += ev.SeadAircraftCount;
+                        if (ev.MaxArmRangeNm > pooledMaxArmNm)
+                            pooledMaxArmNm = ev.MaxArmRangeNm;
+                    }
+                }
+                if (ev.HasJam)
+                {
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                        pooledJamCount += ev.JamAircraftCount;
+                }
+            }
+        }
+
+        private static void ComputePooledArmOnly(
+            List<BaseEval> evals,
+            float anchorReadySec,
+            out bool pooledArm,
+            out float pooledMaxArmNm)
+        {
+            pooledArm = false;
+            pooledMaxArmNm = 0f;
+            for (int i = 0; i < evals.Count; i++)
+            {
+                BaseEval ev = evals[i];
+                if (!ev.HasArm)
+                    continue;
+                float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                {
+                    pooledArm = true;
+                    if (ev.MaxArmRangeNm > pooledMaxArmNm)
+                        pooledMaxArmNm = ev.MaxArmRangeNm;
+                }
+            }
+        }
+
+        private static int AssignSiblingWingRoles(
+            List<BaseEval> evals,
+            float anchorReadySec,
+            AirOpsStrikeKind selectedKind,
+            AirOpsSamThreatTier maxTier,
+            float maxSamRangeNm,
+            AirOpsTargetPriority priority,
+            bool pooledArm,
+            float pooledMaxArmNm,
+            int pooledSeadCount,
+            int pooledJamCount,
+            List<int> selectedIndices)
+        {
+            selectedIndices.Clear();
+            bool seadViable = AirOpsStrikePlanMath.IsSeadViable(
+                maxTier, maxSamRangeNm, AiPlugin.IsActive, pooledArm, pooledMaxArmNm, pooledSeadCount);
+            bool hasSeadAndJam = pooledArm && pooledJamCount >= 1;
+
+            // Check whether a true long-range standoff missile exists in the pooled package so
+            // short-range penetrating AShM wings (e.g., AS-13 at 21.6 nmi) are held/scrubbed against
+            // both MediumAreaSam and HeavyAreaSam clusters.
+            bool packageHasLongRangeStandoff = false;
+            float effSamNm = maxTier == AirOpsSamThreatTier.HeavyAreaSam
+                ? (maxSamRangeNm > AirOpsStrikePlanMath.MediumAreaSamMaxRangeNm
+                    ? maxSamRangeNm
+                    : AirOpsStrikePlanMath.HeavySamFallbackRangeNm)
+                : (maxSamRangeNm > AirOpsStrikePlanMath.PointDefenseMaxRangeNm
+                    ? maxSamRangeNm
+                    : AirOpsStrikePlanMath.MediumSamFallbackRangeNm);
+            float standoffThresholdNm = Math.Max(AirOpsStrikePlanMath.MinStandoffHoldThresholdNm, effSamNm);
+            for (int i = 0; i < evals.Count; i++)
+            {
+                BaseEval ev = evals[i];
+                if (!ev.HasMissile)
+                    continue;
+                float mSec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec, EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker);
+                if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, mSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec) &&
+                    ev.MaxMissileStandoffNm >= standoffThresholdNm)
+                {
+                    packageHasLongRangeStandoff = true;
+                    break;
+                }
+            }
+
+            for (int i = 0; i < evals.Count; i++)
+            {
+                BaseEval ev = evals[i];
+                ev.AssignedKind = AirOpsStrikeKind.None;
+
+                float missileSec = ev.HasMissile
+                    ? ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec, EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker)
+                    : float.MaxValue;
+                float bombSec = ev.HasBomb
+                    ? ComputeReadyPlusTransitSec(ev.DistNm, 0f, ev.BombCruiseKt, ev.BombSpotSec, 0f, ev.BombReach.RequiresTanker)
+                    : float.MaxValue;
+                float seadSec = ev.HasArm
+                    ? ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker)
+                    : float.MaxValue;
+
+                bool heldPenetratingAshm = ev.HasMissile &&
+                                           AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+                                               maxTier, maxSamRangeNm, ev.MaxMissileStandoffNm, packageHasLongRangeStandoff);
+
+                bool missileOk = ev.HasMissile &&
+                                 !heldPenetratingAshm &&
+                                 AirOpsStrikePlanMath.IsMissileViableAgainstTier(maxTier, maxSamRangeNm, true, ev.MaxMissileStandoffNm) &&
+                                 AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, missileSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec);
+                bool bombOk = ev.HasBomb &&
+                              AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, bombSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec);
+                bool seadOk = ev.HasArm &&
+                              AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, seadSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec);
+
+                bool bombAllowedAgainstTier = maxTier <= AirOpsSamThreatTier.PointDefense ||
+                                              (maxTier == AirOpsSamThreatTier.MediumAreaSam && hasSeadAndJam && !packageHasLongRangeStandoff) ||
+                                              (maxTier == AirOpsSamThreatTier.HeavyAreaSam && seadViable && hasSeadAndJam && !packageHasLongRangeStandoff);
+
+                if (selectedKind == AirOpsStrikeKind.Missile)
+                {
+                    if (missileOk)
+                        SelectWingKind(ref ev, AirOpsStrikeKind.Missile);
+                    else if (bombOk && bombAllowedAgainstTier)
+                        SelectWingKind(ref ev, AirOpsStrikeKind.Bomb);
+                }
+                else if (selectedKind == AirOpsStrikeKind.Bomb)
+                {
+                    if (bombOk)
+                        SelectWingKind(ref ev, AirOpsStrikeKind.Bomb);
+                    else if (missileOk && (maxTier >= AirOpsSamThreatTier.MediumAreaSam || priority >= AirOpsTargetPriority.MajorSurface))
+                        SelectWingKind(ref ev, AirOpsStrikeKind.Missile);
+                }
+                else if (selectedKind == AirOpsStrikeKind.Sead)
+                {
+                    if (seadOk)
+                        SelectWingKind(ref ev, AirOpsStrikeKind.Sead);
+                }
+
+                evals[i] = ev;
+                if (ev.AssignedKind != AirOpsStrikeKind.None)
+                    selectedIndices.Add(i);
+            }
+
+            return selectedIndices.Count;
+        }
+
+        private static void SelectWingKind(ref BaseEval ev, AirOpsStrikeKind kind)
+        {
+            ev.AssignedKind = kind;
+            if (kind == AirOpsStrikeKind.Missile)
+            {
+                ev.ChosenReach = ev.MissileReach;
+                ev.ChosenCruiseKt = ev.MissileCruiseKt;
+                ev.ChosenSpotSec = ev.MissileSpotSec;
+                ev.ChosenStandoffNm = ev.MaxMissileStandoffNm;
+                ev.ChosenWeaponFlightSec = EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt);
+                ev.ChosenOrganicRadiusNm = ev.MissileOrganicRadiusNm;
+                ev.ChosenLoadoutName = ev.MissileLoadoutName ?? string.Empty;
+                ev.ChosenReceiverEq = ev.MissileReceiverEq;
+            }
+            else if (kind == AirOpsStrikeKind.Sead)
+            {
+                ev.ChosenReach = ev.SeadReach;
+                ev.ChosenCruiseKt = ev.SeadCruiseKt;
+                ev.ChosenSpotSec = ev.SeadSpotSec;
+                ev.ChosenStandoffNm = ev.MaxArmRangeNm;
+                ev.ChosenWeaponFlightSec = EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt);
+                ev.ChosenOrganicRadiusNm = ev.SeadOrganicRadiusNm;
+                ev.ChosenLoadoutName = string.Empty;
+                ev.ChosenReceiverEq = ev.SeadReceiverEq;
+            }
+            else
+            {
+                ev.ChosenReach = ev.BombReach;
+                ev.ChosenCruiseKt = ev.BombCruiseKt;
+                ev.ChosenSpotSec = ev.BombSpotSec;
+                ev.ChosenStandoffNm = 0f;
+                ev.ChosenWeaponFlightSec = 0f;
+                ev.ChosenOrganicRadiusNm = ev.BombOrganicRadiusNm;
+                ev.ChosenLoadoutName = string.Empty;
+                ev.ChosenReceiverEq = ev.BombReceiverEq;
+            }
+
+            float reqFlyNm = Math.Max(0f, ev.DistNm - ev.ChosenStandoffNm);
+            float usableNm = AirOpsReachMath.ComputeUsableCombatRadiusNm(ev.ChosenOrganicRadiusNm);
+            ev.NeedsOutboundRefuel = AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(
+                ev.ChosenReach.RequiresTanker,
+                reqFlyNm,
+                usableNm,
+                unitCurrentFuelKg: 0f,
+                fuelNeededForReleaseAndRecoveryKg: 0f);
+            ev.OutboundRefuelSec = ev.NeedsOutboundRefuel ? OutboundRefuelDurationSec : 0f;
+            ev.ReadyPlusTransitSec = ComputeReadyPlusTransitSec(
+                ev.DistNm, ev.ChosenStandoffNm, ev.ChosenCruiseKt, ev.ChosenSpotSec,
+                ev.ChosenWeaponFlightSec, ev.NeedsOutboundRefuel);
+        }
+
+        private static int PickLeadSelectedPosition(List<BaseEval> evals, List<int> selectedIndices, int anchorEvalIdx)
+        {
+            for (int i = 0; i < selectedIndices.Count; i++)
+            {
+                if (selectedIndices[i] == anchorEvalIdx)
+                    return i;
+            }
+
+            int bestPos = 0;
+            float bestSec = float.MaxValue;
+            for (int i = 0; i < selectedIndices.Count; i++)
+            {
+                float sec = evals[selectedIndices[i]].ReadyPlusTransitSec;
+                if (sec < bestSec)
+                {
+                    bestSec = sec;
+                    bestPos = i;
+                }
+            }
+            return bestPos;
+        }
+
+        private static double ComputeLockedPackageTotSec(
+            double now,
+            List<BaseEval> evals,
+            List<int> selectedIndices,
+            float anchorReadySec,
+            AirOpsSamThreatTier maxTier,
+            int desiredJamCount,
+            out AirOpsElementSchedule jamSchedule,
+            out AirOpsElementSchedule seadSchedule)
+        {
+            double maxTot = now + 120.0;
+            for (int i = 0; i < selectedIndices.Count; i++)
+            {
+                BaseEval ev = evals[selectedIndices[i]];
+                double wingTot = now + ev.ReadyPlusTransitSec;
+                if (wingTot > maxTot)
+                    maxTot = wingTot;
+            }
+
+            bool hasJamSupport = false;
+            double maxJamReqTot = double.NegativeInfinity;
+            float jamDistNm = 0f;
+            float jamCruiseKt = DefaultCruiseSpeedKt;
+            float jamSpotSec = 300f;
+            float jamRefuelSec = 0f;
+
+            bool hasSeadSupport = false;
+            double maxSeadReqTot = double.NegativeInfinity;
+            float seadDistNm = 0f;
+            float seadCruiseKt = DefaultCruiseSpeedKt;
+            float seadSpotSec = 300f;
+            float seadWeaponFlightSec = 0f;
+            float seadRefuelSec = 0f;
+
+            for (int i = 0; i < evals.Count; i++)
+            {
+                BaseEval ev = evals[i];
+                if (desiredJamCount > 0 && ev.HasJam)
+                {
+                    float refuelSec = ev.JamReach.RequiresTanker ? OutboundRefuelDurationSec : 0f;
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        hasJamSupport = true;
+                        double minJamTot = now + sec + AirOpsTotAndMarshalMath.JamLeadBeforeTotSec;
+                        if (minJamTot > maxTot)
+                            maxTot = minJamTot;
+                        if (minJamTot > maxJamReqTot)
+                        {
+                            maxJamReqTot = minJamTot;
+                            jamDistNm = Math.Max(0f, ev.DistNm - 40f);
+                            jamCruiseKt = ev.JamCruiseKt;
+                            jamSpotSec = ev.JamSpotSec;
+                            jamRefuelSec = refuelSec;
+                        }
+                    }
+                }
+                if (maxTier >= AirOpsSamThreatTier.MediumAreaSam && ev.HasArm && ev.AssignedKind != AirOpsStrikeKind.Sead)
+                {
+                    float wepFlightSec = EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt);
+                    float refuelSec = ev.SeadReach.RequiresTanker ? OutboundRefuelDurationSec : 0f;
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, wepFlightSec, ev.SeadReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                    {
+                        hasSeadSupport = true;
+                        double minSeadTot = now + sec + AirOpsTotAndMarshalMath.SeadLeadBeforeTotSec;
+                        if (minSeadTot > maxTot)
+                            maxTot = minSeadTot;
+                        if (minSeadTot > maxSeadReqTot)
+                        {
+                            maxSeadReqTot = minSeadTot;
+                            seadDistNm = Math.Max(0f, ev.DistNm - ev.MaxArmRangeNm);
+                            seadCruiseKt = ev.SeadCruiseKt;
+                            seadSpotSec = ev.SeadSpotSec;
+                            seadWeaponFlightSec = wepFlightSec;
+                            seadRefuelSec = refuelSec;
+                        }
                     }
                 }
             }
 
-            if (deck?.FlightDeckTasks != null)
+            jamSchedule = hasJamSupport
+                ? AirOpsTotAndMarshalMath.ComputeElementSchedule(maxTot, AirOpsPackageElementKind.Jam, jamDistNm, jamCruiseKt, 0f, jamRefuelSec, jamSpotSec)
+                : default;
+            seadSchedule = hasSeadSupport
+                ? AirOpsTotAndMarshalMath.ComputeElementSchedule(maxTot, AirOpsPackageElementKind.Sead, seadDistNm, seadCruiseKt, seadWeaponFlightSec, seadRefuelSec, seadSpotSec)
+                : default;
+            return maxTot;
+        }
+
+        private static void CollectSupportOnlyBases(
+            List<BaseEval> evals,
+            List<int> selectedIndices,
+            float anchorReadySec,
+            List<ObjectBase> output)
+        {
+            output.Clear();
+            for (int i = 0; i < evals.Count; i++)
             {
-                for (int i = 0; i < deck.FlightDeckTasks.Count; i++)
+                if (selectedIndices.Contains(i))
+                    continue;
+                BaseEval ev = evals[i];
+                if (!ev.HasArm && !ev.HasJam)
+                    continue;
+
+                bool inDelta = false;
+                if (ev.HasArm)
                 {
-                    FlightDeckTask t = deck.FlightDeckTasks[i];
-                    if (t == null || t._isCancelled || t._isRTB || t.VehicleType == null)
-                        continue;
-                    if (t.VehicleType._unitRoles != null && t.VehicleType._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Tanker))
-                        return true;
-                    int li = t is PendingLaunchTask plt ? plt._loadoutIndex : (t._ltp != null ? t._ltp._loadoutIndex : -1);
-                    if (li >= 0 && t.VehicleType.Loadouts != null && li < t.VehicleType.Loadouts.Count)
-                    {
-                        string ldName = t.VehicleType.Loadouts[li]?.Name ?? string.Empty;
-                        if (!string.IsNullOrEmpty(ldName) && AerialRefuelingCapability.ForAircraft(t.VehicleType._fileName, ldName).CanTank)
-                            return true;
-                    }
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                        inDelta = true;
                 }
+                if (!inDelta && ev.HasJam)
+                {
+                    float sec = ComputeReadyPlusTransitSec(ev.DistNm, 40f, ev.JamCruiseKt, ev.JamSpotSec, 0f, ev.JamReach.RequiresTanker);
+                    if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, sec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec))
+                        inDelta = true;
+                }
+
+                if (inDelta)
+                    output.Add(ev.Base);
+            }
+        }
+
+        private static int CountSelectedSeadWings(List<BaseEval> evals, List<int> selectedIndices)
+        {
+            int count = 0;
+            for (int i = 0; i < selectedIndices.Count; i++)
+            {
+                if (evals[selectedIndices[i]].AssignedKind == AirOpsStrikeKind.Sead)
+                    count++;
+            }
+            return count;
+        }
+
+        private static bool HasAlternateAftTankerIfRelocated(Taskforce tf, AerialRefuelingEquipment receiverEq, int candidateForwardUid)
+        {
+            if (tf?._taskforceAircraft == null)
+                return false;
+
+            for (int i = 0; i < tf._taskforceAircraft.Count; i++)
+            {
+                if (!(tf._taskforceAircraft[i] is Aircraft ac) || ac.IsDestroyed || !ac._isInFlight || ac.UniqueID == candidateForwardUid)
+                    continue;
+                if (AewAndTankerSupportPatch.IsTankerAssignedForward(ac.UniqueID))
+                    continue;
+                AerialRefuelingEquipment eq = ac._obp?._aerialRefuelingEquipment;
+                if (eq == null || !eq.CanTanker)
+                    continue;
+                if (receiverEq != null && !AerialRefuelingEquipment.TryGetCompatibleSystem(eq, receiverEq, out _))
+                    continue;
+                SupplySystem supply = SupplySystem.FindAerialRefuelSystem(ac);
+                if (supply?.Budget != null && supply.Budget.UnclaimedKg > 0f)
+                    return true;
             }
             return false;
         }
 
-        private static void TryLaunchEmbarkedTanker(
-            ObjectBase tankerBase,
-            VehicleTypeOnBoard vtob,
-            Loadout loadout,
-            Squadron squadron,
-            double now)
+        private static GeoPosition ComputeForwardTankerOrbitPos(ObjectBase leadBase, GeoPosition targetGeoPos, float maxSamRangeNm)
         {
-            if (tankerBase == null || vtob == null || loadout == null || squadron == null)
-                return;
-            if (tankerBase._taskforce == Globals._playerTaskforce || tankerBase._obp?._flightDeck == null)
-                return;
+            float heading = leadBase._geoPosition.HeadingToPosition(targetGeoPos);
+            float distNm = (float)leadBase._geoPosition.GetDistance(targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+            float safeMaxFromBase = Math.Max(25f, distNm - Math.Max(25f, maxSamRangeNm + 15f));
+            float orbitNm = Mathf.Clamp(distNm * 0.40f, 25f, safeMaxFromBase);
 
-            FlightDeck deck = tankerBase._obp._flightDeck;
-            if (HasActiveOrPendingTanker(tankerBase._taskforce, deck))
-                return;
-
-            AirbaseAirOpsState state = AirOpsRuntimeState.GetOrCreateAirbaseState(tankerBase, now);
-            if (state != null && (now - state.LastTankerRequestTime) < TankerRequestDebounceSec)
-                return;
-
-            float bearingDeg = deck._threatBearing <= 360f ? (deck._threatBearing + 180f) % 360f : 180f;
-            float orbitNm = 20f;
-            GeoPosition orbitPos = tankerBase._geoPosition.GeoOffsetByDistanceOnHeading(orbitNm, bearingDeg);
+            GeoPosition orbitPos = leadBase._geoPosition.GeoOffsetByDistanceOnHeading(orbitNm, heading);
+            orbitPos = Patches.AirOpsFlightProfilePatch.ProjectPointOutsideKnownSamBubbles(
+                leadBase._taskforce, orbitPos, leadBase._geoPosition, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
             orbitPos._height = TankerOrbitAltFt * FeetToUnityY;
+            return orbitPos;
+        }
 
+        private static void TryLaunchForwardTanker(
+            TankerLaunchOption opt,
+            GeoPosition forwardOrbitPos,
+            int packageId,
+            bool isLoneTanker,
+            double now,
+            Taskforce tf,
+            string actorName,
+            double latencySec,
+            float cadenceSec,
+            int difficulty)
+        {
+            if (opt.Base == null || opt.Vtob == null || opt.Loadout == null || opt.Squadron == null)
+                return;
+            if (opt.Base._taskforce == Globals._playerTaskforce || opt.Base._obp?._flightDeck == null)
+                return;
+
+            FlightDeck deck = opt.Base._obp._flightDeck;
             var ltp = new LaunchTaskParameters
             {
                 _missionType = FlightDeckTask.MissionType.None,
                 _launchCount = 1
             };
-            ltp._waypoints.Add(orbitPos);
+            ltp._waypoints.Add(forwardOrbitPos);
 
-            PendingLaunchTask task = deck.createLaunchTask(vtob, loadout, squadron, squadron.Callsigns[0], ltp);
-            if (task != null)
-            {
-                deck._flightDeckTasksToPrioritise.Add(task);
-                if (state != null)
-                    state.LastTankerRequestTime = now;
-                AirOpsPlugin.Log?.LogInfo(
-                    $"[AirOps] {tankerBase.getUIDAndName()}: prioritized embarked tanker {vtob.DisplayName} ({loadout.Name}) for tanker-extended strike.");
-            }
+            PendingLaunchTask task = deck.createLaunchTask(opt.Vtob, opt.Loadout, opt.Squadron, opt.Squadron.Callsigns[0], ltp);
+            if (task == null)
+                return;
+
+            deck._flightDeckTasksToPrioritise.Add(task);
+            GeoPosition aftOrbit = AewAndTankerSupportPatch.ComputeAftOrbitPos(opt.Base);
+            AewAndTankerSupportPatch.RegisterPendingForwardTanker(ltp, packageId, opt.Base.UniqueID, isLoneTanker, aftOrbit);
+
+            AirbaseAirOpsState state = AirOpsRuntimeState.GetOrCreateAirbaseState(opt.Base, now);
+            if (state != null)
+                state.LastTankerRequestTime = now;
+
+            AiEfficiencyTelemetry.RecordOrderIssued(tf, opt.Base.UniqueID, now, isReplacementOrCancel: false);
+            AiEfficiencyTelemetry.RecordOperationalDecision(
+                tf, actorName, AiDecisionDomain.OperationalTanker,
+                isLoneTanker ? "TANKER_LONE_LAUNCH_FORWARD" : "TANKER_DEDICATED_LAUNCH_FORWARD",
+                latencySec, cadenceSec, difficulty,
+                $"Launched forward tanker {opt.Vtob.DisplayName} ({opt.Loadout.Name}) for package {packageId}");
+            AirOpsPlugin.Log?.LogInfo(
+                $"[AirOps] {opt.Base.getUIDAndName()}: prioritized forward tanker {opt.Vtob.DisplayName} ({opt.Loadout.Name}) for package #{packageId} (lone={isLoneTanker}).");
         }
 
         private static void EvaluateContactSamThreat(
@@ -420,23 +1473,8 @@ namespace SPEAR.AirOps
 
         private static float ReadUnitSamMaxRangeNm(ObjectBase unit)
         {
-            if (unit?.AmmunitionAmountDictionary == null)
-                return 0f;
-
-            float maxUnity = 0f;
-            foreach (KeyValuePair<string, int> kv in unit.AmmunitionAmountDictionary)
-            {
-                if (kv.Value < 1)
-                    continue;
-                Ammunition ammo = unit.getAmmunitionByName(kv.Key);
-                if (ammo?._ap != null && ammo._ap._type == Ammunition.Type.Missile &&
-                    (ammo._ap._targetType == Ammunition.Target.AAW || ammo._ap._secondaryTargetType == Ammunition.Target.AAW) &&
-                    ammo._ap._launchRangesInUnity.y > maxUnity)
-                {
-                    maxUnity = ammo._ap._launchRangesInUnity.y;
-                }
-            }
-            return maxUnity * AirOpsReachMath.NmiPerUnity;
+            // Static catalog missile launch range only — never peek hidden enemy remaining VLS/magazine counts.
+            return SeadAndEscortPatch.ReadStaticSamMaxRangeNm(unit);
         }
 
         private static AirOpsTargetPriority EstimateTargetPriority(ObjectBase target, Vehicle track)
@@ -469,119 +1507,49 @@ namespace SPEAR.AirOps
             return AirOpsTargetPriority.Escort;
         }
 
-        private enum SupportLoadoutKind
-        {
-            Bomb,
-            Missile,
-            Sead,
-            Jam
-        }
-
-        private static bool HasAvailableLoadoutKind(
-            ObjectBase airbase,
-            FlightDeck deck,
-            bool isDark,
-            SupportLoadoutKind kind,
-            out VehicleTypeOnBoard foundVtob,
-            out Loadout foundLoadout,
-            out LoadoutReachProfile foundProfile)
-        {
-            foundVtob = null;
-            foundLoadout = null;
-            foundProfile = default;
-            if (deck?._vehiclesOnBoard == null)
-                return false;
-
-            for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
-            {
-                VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
-                if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft || vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
-                    continue;
-                if (!IsPermittedForAirstrike(vtob))
-                    continue;
-
-                for (int l = 0; l < vtob.Loadouts.Count; l++)
-                {
-                    Loadout ld = vtob.Loadouts[l];
-                    if (ld == null || ld.Available.Value < 1)
-                        continue;
-
-                    bool match = kind switch
-                    {
-                        SupportLoadoutKind.Bomb => ld._loadoutCapabilities._hasBombs || ld._loadoutCapabilities._hasCluster,
-                        SupportLoadoutKind.Missile => ld._loadoutCapabilities._hasAShM || ld._loadoutCapabilities.HasAGM,
-                        SupportLoadoutKind.Sead => ld._loadoutCapabilities._hasARM,
-                        SupportLoadoutKind.Jam => ld._loadoutCapabilities._hasJammer,
-                        _ => false
-                    };
-                    if (!match)
-                        continue;
-                    if (isDark && kind == SupportLoadoutKind.Bomb &&
-                        LoadoutSummary.HasNightDegradedBombing(ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini, ld))
-                        continue;
-
-                    if (AirOpsFuelAndReachHelper.TryEvaluateLoadoutProfile(airbase, vtob, ld, out LoadoutReachProfile prof))
-                    {
-                        foundVtob = vtob;
-                        foundLoadout = ld;
-                        foundProfile = prof;
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        private struct TankerLaunchOption
-        {
-            public ObjectBase Base;
-            public VehicleTypeOnBoard Vtob;
-            public Loadout Loadout;
-            public Squadron Squadron;
-        }
-
-        private static void EvaluateDeckCapabilities(
+        private static BaseEval EvaluateDeckCapabilities(
             ObjectBase airbase,
             FlightDeck deck,
             Taskforce tf,
             float targetDistNm,
             bool isDark,
-            out bool hasBomb,
-            out AirOpsReachResult bombReach,
-            out TankerLaunchOption bombTanker,
-            out bool hasMissile,
-            out float maxMissileStandoffNm,
-            out AirOpsReachResult missileReach,
-            out TankerLaunchOption missileTanker,
-            out bool hasArm,
-            out float maxArmRangeNm,
-            out int seadAircraftCount,
-            out AirOpsReachResult seadReach,
-            out TankerLaunchOption seadTanker)
+            float timingsMult)
         {
-            hasBomb = false;
-            bombReach = default;
-            bombTanker = default;
-            hasMissile = false;
-            maxMissileStandoffNm = 0f;
-            missileReach = default;
-            missileTanker = default;
-            hasArm = false;
-            maxArmRangeNm = 0f;
-            seadAircraftCount = 0;
-            seadReach = default;
-            seadTanker = default;
+            var eval = new BaseEval
+            {
+                Base = airbase,
+                Deck = deck,
+                DistNm = targetDistNm,
+                BombCruiseKt = DefaultCruiseSpeedKt,
+                MissileCruiseKt = DefaultCruiseSpeedKt,
+                MissileSpeedKt = DefaultMissileSpeedKt,
+                SeadCruiseKt = DefaultCruiseSpeedKt,
+                ArmSpeedKt = 1200f,
+                JamCruiseKt = DefaultCruiseSpeedKt,
+                BombSpotSec = 300f,
+                MissileSpotSec = 300f,
+                SeadSpotSec = 300f,
+                JamSpotSec = 300f
+            };
 
             if (deck?._vehiclesOnBoard == null)
-                return;
+                return eval;
 
+            string nation = airbase._obp?._nation ?? string.Empty;
             for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
             {
                 VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
-                if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft || vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                    vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                {
                     continue;
+                }
                 if (!IsPermittedForAirstrike(vtob))
                     continue;
+
+                int vtobArmAvail = 0;
+                int vtobJamAvail = 0;
+                bool vtobHasReachableArm = false;
 
                 for (int l = 0; l < vtob.Loadouts.Count; l++)
                 {
@@ -590,6 +1558,18 @@ namespace SPEAR.AirOps
                         continue;
 
                     if (!AirOpsFuelAndReachHelper.TryEvaluateLoadoutProfile(airbase, vtob, ld, out LoadoutReachProfile prof))
+                        continue;
+
+                    float cruiseKt = EstimateCruiseSpeedKt(vtob, ld, nation, deck);
+                    float spotSec = EstimateDeckSpotAndAssembleSec(deck, vtob, ld, timingsMult);
+
+                    bool isBomb = (ld._loadoutCapabilities._hasBombs || ld._loadoutCapabilities._hasCluster) &&
+                                  (!isDark || !LoadoutSummary.HasNightDegradedBombing(ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini, ld));
+                    bool isMissile = ld._loadoutCapabilities._hasAShM || ld._loadoutCapabilities.HasAGM;
+                    bool isArm = AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM);
+                    bool isJam = AirOpsFuelAndReachHelper.LoadoutHasOffensiveJammer(vtob, ld);
+
+                    if (!isBomb && !isMissile && !isArm && !isJam)
                         continue;
 
                     bool airborneTanker = false;
@@ -609,22 +1589,21 @@ namespace SPEAR.AirOps
                             out tBase, out tVtob, out tLoadout, out tSq);
                     }
 
-                    bool isBomb = (ld._loadoutCapabilities._hasBombs || ld._loadoutCapabilities._hasCluster) &&
-                                  (!isDark || !LoadoutSummary.HasNightDegradedBombing(ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini, ld));
-                    bool isMissile = ld._loadoutCapabilities._hasAShM || ld._loadoutCapabilities.HasAGM;
-                    bool isArm = ld._loadoutCapabilities._hasARM;
-
                     if (isBomb)
                     {
                         var r = AirOpsReachMath.EvaluateStrikeReach(new AirOpsReachInput(
                             targetDistNm, prof.OrganicCombatRadiusNm, 0f,
                             prof.CanReceiveRefuel, airborneTanker, embarkedTanker, offloadKg,
                             prof.CruiseFuelKgPerNm, packageCount: 2, oneWayOrganicReachNm: prof.OneWayOrganicReachNm));
-                        if (r.IsReachable && (!hasBomb || (!r.RequiresTanker && bombReach.RequiresTanker)))
+                        if (r.IsReachable && (!eval.HasBomb || (!r.RequiresTanker && eval.BombReach.RequiresTanker)))
                         {
-                            hasBomb = true;
-                            bombReach = r;
-                            bombTanker = r.NeedsEmbarkedTankerLaunch
+                            eval.HasBomb = true;
+                            eval.BombReach = r;
+                            eval.BombCruiseKt = cruiseKt;
+                            eval.BombSpotSec = spotSec;
+                            eval.BombOrganicRadiusNm = prof.OrganicCombatRadiusNm;
+                            eval.BombReceiverEq = prof.ReceiverEquipment;
+                            eval.BombTanker = r.NeedsEmbarkedTankerLaunch
                                 ? new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq }
                                 : default;
                         }
@@ -636,14 +1615,57 @@ namespace SPEAR.AirOps
                             targetDistNm, prof.OrganicCombatRadiusNm, prof.MaxStandoffWeaponNm,
                             prof.CanReceiveRefuel, airborneTanker, embarkedTanker, offloadKg,
                             prof.CruiseFuelKgPerNm, packageCount: 2, oneWayOrganicReachNm: prof.OneWayOrganicReachNm));
-                        if (r.IsReachable && (!hasMissile || prof.MaxStandoffWeaponNm > maxMissileStandoffNm))
+                        if (r.IsReachable)
                         {
-                            hasMissile = true;
-                            maxMissileStandoffNm = prof.MaxStandoffWeaponNm;
-                            missileReach = r;
-                            missileTanker = r.NeedsEmbarkedTankerLaunch
-                                ? new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq }
-                                : default;
+                            int missileCount = CountAsuwMissilesInLoadout(ld);
+                            bool shouldTake = false;
+                            if (!eval.HasMissile)
+                            {
+                                shouldTake = true;
+                            }
+                            else if (prof.MaxStandoffWeaponNm > eval.MaxMissileStandoffNm + 0.5f)
+                            {
+                                shouldTake = true;
+                            }
+                            else if (Math.Abs(prof.MaxStandoffWeaponNm - eval.MaxMissileStandoffNm) <= 0.5f)
+                            {
+                                if (!r.RequiresTanker && eval.MissileReach.RequiresTanker)
+                                {
+                                    shouldTake = true;
+                                }
+                                else if (r.RequiresTanker == eval.MissileReach.RequiresTanker)
+                                {
+                                    // Prefer >= 2 missiles over 1 when spot delta <= 900 s (e.g., Tu-22M2 AntiShip 2x Kh-22
+                                    // over 1x Kh-22 / 50 min and 3x Kh-22 / 80 min); otherwise prefer faster spotSec.
+                                    bool candMulti = missileCount >= 2;
+                                    bool curMulti = eval.MissileWeaponCount >= 2;
+                                    if (candMulti && !curMulti && spotSec <= eval.MissileSpotSec + 900f)
+                                        shouldTake = true;
+                                    else if (curMulti && !candMulti && eval.MissileSpotSec <= spotSec + 900f)
+                                        shouldTake = false;
+                                    else if (spotSec < eval.MissileSpotSec)
+                                        shouldTake = true;
+                                }
+                            }
+
+                            if (shouldTake)
+                            {
+                                eval.HasMissile = true;
+                                eval.MaxMissileStandoffNm = prof.MaxStandoffWeaponNm;
+                                eval.MissileSpeedKt = prof.MaxStandoffWeaponSpeedKt > 50f
+                                    ? prof.MaxStandoffWeaponSpeedKt
+                                    : DefaultMissileSpeedKt;
+                                eval.MissileWeaponCount = missileCount;
+                                eval.MissileLoadoutName = ld.Name ?? string.Empty;
+                                eval.MissileReach = r;
+                                eval.MissileCruiseKt = cruiseKt;
+                                eval.MissileSpotSec = spotSec;
+                                eval.MissileOrganicRadiusNm = prof.OrganicCombatRadiusNm;
+                                eval.MissileReceiverEq = prof.ReceiverEquipment;
+                                eval.MissileTanker = r.NeedsEmbarkedTankerLaunch
+                                    ? new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq }
+                                    : default;
+                            }
                         }
                     }
 
@@ -655,20 +1677,130 @@ namespace SPEAR.AirOps
                             prof.CruiseFuelKgPerNm, packageCount: 2, oneWayOrganicReachNm: prof.OneWayOrganicReachNm));
                         if (r.IsReachable)
                         {
-                            hasArm = true;
-                            seadAircraftCount += Mathf.Min(vtob.Numbers, ld.Available.Value);
-                            if (prof.MaxArmRangeNm > maxArmRangeNm)
+                            vtobHasReachableArm = true;
+                            vtobArmAvail += ld.Available.Value;
+                            if (!eval.HasArm || prof.MaxArmRangeNm > eval.MaxArmRangeNm)
                             {
-                                maxArmRangeNm = prof.MaxArmRangeNm;
-                                seadReach = r;
-                                seadTanker = r.NeedsEmbarkedTankerLaunch
+                                eval.HasArm = true;
+                                eval.MaxArmRangeNm = prof.MaxArmRangeNm;
+                                eval.ArmSpeedKt = prof.MaxArmSpeedKt > 50f ? prof.MaxArmSpeedKt : 1200f;
+                                eval.SeadReach = r;
+                                eval.SeadCruiseKt = cruiseKt;
+                                eval.SeadSpotSec = spotSec;
+                                eval.SeadOrganicRadiusNm = prof.OrganicCombatRadiusNm;
+                                eval.SeadReceiverEq = prof.ReceiverEquipment;
+                                eval.SeadTanker = r.NeedsEmbarkedTankerLaunch
                                     ? new TankerLaunchOption { Base = tBase, Vtob = tVtob, Loadout = tLoadout, Squadron = tSq }
                                     : default;
                             }
                         }
                     }
+
+                    if (isJam)
+                    {
+                        var jamReach = AirOpsReachMath.EvaluateStrikeReach(new AirOpsReachInput(
+                            targetDistNm, prof.OrganicCombatRadiusNm, 40f,
+                            prof.CanReceiveRefuel, airborneTanker, embarkedTanker, offloadKg,
+                            prof.CruiseFuelKgPerNm, packageCount: 2, oneWayOrganicReachNm: prof.OneWayOrganicReachNm));
+                        if (jamReach.IsReachable)
+                        {
+                            vtobJamAvail += ld.Available.Value;
+                            if (!eval.HasJam ||
+                                (!jamReach.RequiresTanker && eval.JamReach.RequiresTanker) ||
+                                (jamReach.RequiresTanker == eval.JamReach.RequiresTanker && spotSec < eval.JamSpotSec))
+                            {
+                                eval.HasJam = true;
+                                eval.JamReach = jamReach;
+                                eval.JamCruiseKt = cruiseKt;
+                                eval.JamSpotSec = spotSec;
+                                eval.JamReceiverEq = prof.ReceiverEquipment;
+                            }
+                        }
+                    }
+                }
+
+                // Cap per-airframe-type counts at vtob.Numbers so multiple loadouts never double-count aircraft.
+                if (vtobHasReachableArm && vtobArmAvail > 0)
+                    eval.SeadAircraftCount += Math.Min(vtob.Numbers, vtobArmAvail);
+                if (vtobJamAvail > 0)
+                    eval.JamAircraftCount += Math.Min(vtob.Numbers, vtobJamAvail);
+            }
+
+            return eval;
+        }
+
+        private static int CountAsuwMissilesInLoadout(Loadout ld)
+        {
+            if (ld?.AmmunitionAmounts == null)
+                return 0;
+
+            int count = 0;
+            foreach (KeyValuePair<string, int> kv in ld.AmmunitionAmounts)
+            {
+                if (kv.Value <= 0 || string.IsNullOrEmpty(kv.Key))
+                    continue;
+                AmmunitionParameters ap = AirOpsFuelAndReachHelper.GetCachedAmmoParams(kv.Key);
+                if (ap != null && ap._type == Ammunition.Type.Missile &&
+                    (ap._targetType == Ammunition.Target.ASuW || ap._secondaryTargetType == Ammunition.Target.ASuW))
+                {
+                    count += kv.Value;
                 }
             }
+            return count;
+        }
+
+        private static float EstimateCruiseSpeedKt(VehicleTypeOnBoard vtob, Loadout ld, string nation, FlightDeck deck)
+        {
+            IniHandler unitIni = ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini;
+            if (unitIni == null)
+                return DefaultCruiseSpeedKt;
+
+            bool verticalLaunch = deck != null && vtob._type == VehicleType.VTOL && deck.LaunchesVertical(vtob, ld.Name);
+            float kt = 0f;
+            if (LoadoutSummary.TryGetAircraftFuelPlanningData(unitIni, ld.Name, out LoadoutSummary.AircraftFuelPlanningData fd, nation, verticalLaunch) &&
+                fd.Aircraft != null)
+            {
+                float altM = fd.Aircraft._cruiseAltitudeFeet * 0.3048f;
+                kt = FuelPlanning.StepSpeedMps(fd.Aircraft, 2, altM) * 1.943844f;
+            }
+            if (kt <= 0f || float.IsNaN(kt) || float.IsInfinity(kt))
+            {
+                float mach = unitIni.readValue("Performance", "CruiseMach", 0.72f);
+                float altFt = unitIni.readValue("Performance", "CruiseAltitude", 25000f);
+                kt = mach * Atmosphere.SpeedOfSound(Math.Max(0f, altFt * 0.3048f)) * 1.943844f;
+            }
+            if (kt <= 0f || float.IsNaN(kt) || float.IsInfinity(kt))
+                return DefaultCruiseSpeedKt;
+            return Mathf.Clamp(kt, 150f, 900f);
+        }
+
+        private static float EstimateDeckSpotAndAssembleSec(FlightDeck deck, VehicleTypeOnBoard vtob, Loadout ld, float timingsMult)
+        {
+            float readySec = ld._readyUpDuration > 0f ? ld._readyUpDuration : 600f;
+            if (deck?._aiPreparationData != null)
+            {
+                for (int i = 0; i < deck._aiPreparationData.Count; i++)
+                {
+                    FlightDeckAIPreparationData prep = deck._aiPreparationData[i];
+                    if (prep != null && prep._vehicle == vtob && prep._loadout == ld && prep._launchCount > 0 &&
+                        prep._readyUpTime >= 0f && prep._readyUpTime < readySec)
+                    {
+                        readySec = prep._readyUpTime;
+                    }
+                }
+            }
+
+            float spawnGap = deck != null && deck._spawnInterval > 0f ? deck._spawnInterval * 2f : 30f;
+            float mult = AirOpsStrikePlanMath.SanitizeTimingsMultiplier(timingsMult);
+            float total = (readySec + spawnGap + DeckLaunchAndAssembleAllowanceSec) / mult;
+            return Mathf.Clamp(total, 120f, 2400f);
+        }
+
+        private static float EstimateWeaponFlightSec(float standoffNm, float weaponSpeedKt)
+        {
+            if (standoffNm <= 0f || weaponSpeedKt <= 0f)
+                return 0f;
+            return (standoffNm / weaponSpeedKt) * 3600f;
         }
 
         private static bool IsPermittedForAirstrike(VehicleTypeOnBoard vtob)

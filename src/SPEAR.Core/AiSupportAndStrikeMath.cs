@@ -26,6 +26,22 @@ namespace SPEAR.Core
         }
     }
 
+    public readonly struct EwAxisAssignment
+    {
+        public readonly int AxisIndex;
+        public readonly int AxisCount;
+        public readonly bool KeepPairedFormation;
+        public readonly float BearingFromTargetDeg;
+
+        public EwAxisAssignment(int axisIndex, int axisCount, bool keepPairedFormation, float bearingFromTargetDeg)
+        {
+            AxisIndex = axisIndex;
+            AxisCount = axisCount;
+            KeepPairedFormation = keepPairedFormation;
+            BearingFromTargetDeg = bearingFromTargetDeg;
+        }
+    }
+
     /// <summary>
     /// Pure, zero-allocation math for standoff SEAD tactics, strike fighter escort sizing
     /// and screening geometry, standoff jammer arc spacing, line-circle intersection fixes,
@@ -45,6 +61,13 @@ namespace SPEAR.Core
         public const float DefaultJammerArcPairDeg = 60.0f;
         public const float MinJammerArcDeg = 10.0f;
         public const float MaxJammerArcDeg = 160.0f;
+
+        public const float DefaultEwCollinearHalfSpanDeg = 35.0f;
+        public const float MinEwAxisSeparationDeg = 30.0f;
+        public const float MaxEwAxisSeparationDeg = 140.0f;
+        public const float DefaultEwRacetrackWezBufferNm = DefaultSeadStandoffBufferNm;
+        public const float DefaultEwRacetrackMaxCenterDriftNm = 12.0f;
+        public const float DefaultEwRacetrackMaxBearingDriftDeg = 18.0f;
 
         public const float MetersToNmiFactor = 0.0005399568f;
         public const float DefaultTmaUncertaintyThresholdNm = 20.0f;
@@ -280,8 +303,8 @@ namespace SPEAR.Core
         }
 
         /// <summary>
-        /// Computes safe standoff orbit distance for JammerAttack reusing Wave 3B's
-        /// shared EW standoff math (eliminating the hardcoded 20 nmi suicide orbit).
+        /// Computes safe standoff orbit distance for JammerAttack reusing shared EW standoff math
+        /// (eliminating the hardcoded 20 nmi suicide orbit).
         /// </summary>
         public static EwStandoffDecision ComputeJammerOrbitDecision(
             bool hasRwrLockOrLaunch,
@@ -294,6 +317,257 @@ namespace SPEAR.Core
                 distToThreatNm,
                 estSamWezNm,
                 jammerMaxRangeNm);
+        }
+
+        /// <summary>
+        /// Computes desired standoff EW support aircraft count for a target's SAM threat tier.
+        /// Undefended and PointDefense-only targets always return 0 even for high-value naval contacts.
+        /// </summary>
+        public static int ComputeDesiredEwSupportCount(
+            AirOpsSamThreatTier targetSamTier,
+            bool isHighValueDefendedNaval,
+            int availableEwAircraft)
+        {
+            if (availableEwAircraft <= 0)
+                return 0;
+
+            int desiredCap;
+            switch (targetSamTier)
+            {
+                case AirOpsSamThreatTier.MediumAreaSam:
+                    desiredCap = isHighValueDefendedNaval ? 4 : 2;
+                    break;
+                case AirOpsSamThreatTier.HeavyAreaSam:
+                    desiredCap = 4;
+                    break;
+                default:
+                    return 0;
+            }
+
+            return availableEwAircraft < desiredCap ? availableEwAircraft : desiredCap;
+        }
+
+        /// <summary>
+        /// Computes how EW support aircraft split across 1 or 2 jamming azimuth axes and whether
+        /// each axis retains a paired formation. For 4+ aircraft, both axes stay paired and sum to
+        /// <paramref name="jammerCount"/> (2 + 2 for 4 aircraft) so no aircraft is dropped.
+        /// </summary>
+        public static void ComputeEwAxisPairingLayout(
+            int jammerCount,
+            bool isMultiAxisOrHeavySam,
+            out int axisCount,
+            out int firstAxisSize,
+            out int secondAxisSize,
+            out bool firstAxisPaired,
+            out bool secondAxisPaired)
+        {
+            if (jammerCount <= 0)
+            {
+                axisCount = 0;
+                firstAxisSize = 0;
+                secondAxisSize = 0;
+                firstAxisPaired = false;
+                secondAxisPaired = false;
+                return;
+            }
+
+            if (jammerCount == 1)
+            {
+                axisCount = 1;
+                firstAxisSize = 1;
+                secondAxisSize = 0;
+                firstAxisPaired = false;
+                secondAxisPaired = false;
+                return;
+            }
+
+            if (jammerCount == 2)
+            {
+                if (isMultiAxisOrHeavySam)
+                {
+                    axisCount = 2;
+                    firstAxisSize = 1;
+                    secondAxisSize = 1;
+                    firstAxisPaired = false;
+                    secondAxisPaired = false;
+                }
+                else
+                {
+                    axisCount = 1;
+                    firstAxisSize = 2;
+                    secondAxisSize = 0;
+                    firstAxisPaired = true;
+                    secondAxisPaired = false;
+                }
+                return;
+            }
+
+            if (jammerCount == 3)
+            {
+                axisCount = 2;
+                firstAxisSize = 2;
+                secondAxisSize = 1;
+                firstAxisPaired = true;
+                secondAxisPaired = false;
+                return;
+            }
+
+            axisCount = 2;
+            firstAxisSize = (jammerCount + 1) / 2;
+            secondAxisSize = jammerCount / 2;
+            firstAxisPaired = true;
+            secondAxisPaired = true;
+        }
+
+        /// <summary>
+        /// Computes 1 or 2 standoff jamming axis bearings from live friendly bearings relative to
+        /// the target using circular mean vector summation (exact across North 350..10 deg) and
+        /// minimal signed arc offsets. Two-axis separation is clamped to [30, 140] deg with a
+        /// +/-35 deg fallback for single-bearing, collinear, empty, or antipodal inputs.
+        /// Guarantees finite output bearings in [0, 360).
+        /// </summary>
+        public static void ComputeFriendlySpanAxisBearings(
+            ReadOnlySpan<float> friendlyBearingsFromTargetDeg,
+            float fallbackApproachHeadingDeg,
+            int axisCount,
+            out float axis0BearingDeg,
+            out float axis1BearingDeg)
+        {
+            const float DegToRad = MathF.PI / 180f;
+            const float RadToDeg = 180f / MathF.PI;
+            const float MinMeanVectorLenSq = 1e-8f;
+            const float CollinearSpanEpsilonDeg = 1e-3f;
+
+            float sumSin = 0f;
+            float sumCos = 0f;
+            int validCount = 0;
+            for (int i = 0; i < friendlyBearingsFromTargetDeg.Length; i++)
+            {
+                float b = friendlyBearingsFromTargetDeg[i];
+                if (!float.IsFinite(b))
+                    continue;
+                float rad = b * DegToRad;
+                sumSin += MathF.Sin(rad);
+                sumCos += MathF.Cos(rad);
+                validCount++;
+            }
+
+            float centerDeg;
+            bool usedFallback = false;
+            if (validCount > 0)
+            {
+                float invCount = 1f / validCount;
+                float meanSin = sumSin * invCount;
+                float meanCos = sumCos * invCount;
+                if (meanSin * meanSin + meanCos * meanCos > MinMeanVectorLenSq)
+                {
+                    centerDeg = WrapBearing360(MathF.Atan2(meanSin, meanCos) * RadToDeg);
+                }
+                else
+                {
+                    float safeHeading = float.IsFinite(fallbackApproachHeadingDeg) ? fallbackApproachHeadingDeg : 0f;
+                    centerDeg = WrapBearing360(safeHeading + 180f);
+                    usedFallback = true;
+                }
+            }
+            else
+            {
+                float safeHeading = float.IsFinite(fallbackApproachHeadingDeg) ? fallbackApproachHeadingDeg : 0f;
+                centerDeg = WrapBearing360(safeHeading + 180f);
+                usedFallback = true;
+            }
+
+            if (axisCount <= 1)
+            {
+                axis0BearingDeg = centerDeg;
+                axis1BearingDeg = centerDeg;
+                return;
+            }
+
+            if (usedFallback || validCount == 1)
+            {
+                axis0BearingDeg = WrapBearing360(centerDeg - DefaultEwCollinearHalfSpanDeg);
+                axis1BearingDeg = WrapBearing360(centerDeg + DefaultEwCollinearHalfSpanDeg);
+                return;
+            }
+
+            float minOffset = 0f;
+            float maxOffset = 0f;
+            bool hasOffset = false;
+            for (int i = 0; i < friendlyBearingsFromTargetDeg.Length; i++)
+            {
+                float b = friendlyBearingsFromTargetDeg[i];
+                if (!float.IsFinite(b))
+                    continue;
+                float delta = AiSignatureAndDefenseMath.WrapDelta180(b - centerDeg);
+                if (!hasOffset)
+                {
+                    minOffset = delta;
+                    maxOffset = delta;
+                    hasOffset = true;
+                }
+                else
+                {
+                    if (delta < minOffset) minOffset = delta;
+                    if (delta > maxOffset) maxOffset = delta;
+                }
+            }
+
+            float rawSpan = maxOffset - minOffset;
+            float halfSpan;
+            float arcCenter = centerDeg;
+            if (!hasOffset || rawSpan < CollinearSpanEpsilonDeg)
+            {
+                halfSpan = DefaultEwCollinearHalfSpanDeg;
+            }
+            else
+            {
+                arcCenter = WrapBearing360(centerDeg + (minOffset + maxOffset) * 0.5f);
+                halfSpan = Clamp(rawSpan * 0.5f, MinEwAxisSeparationDeg * 0.5f, MaxEwAxisSeparationDeg * 0.5f);
+            }
+
+            axis0BearingDeg = WrapBearing360(arcCenter - halfSpan);
+            axis1BearingDeg = WrapBearing360(arcCenter + halfSpan);
+        }
+
+        /// <summary>
+        /// Hysteresis gate deciding whether an active EW racetrack remains valid without rebuilding
+        /// waypoints. Fails closed (false) on inactivity, RWR lock/launch, WEZ intrusion, excessive
+        /// center or bearing drift, or non-finite/negative inputs.
+        /// </summary>
+        public static bool ShouldKeepExistingEwRacetrack(
+            bool isActiveInRacetrack,
+            bool hasRwrLockOrLaunch,
+            float currentDistToThreatNm,
+            float estSamWezNm,
+            float currentCenterDistToDesiredNm,
+            float currentBearingErrorDeg,
+            float maxCenterDriftNm = DefaultEwRacetrackMaxCenterDriftNm,
+            float maxBearingDriftDeg = DefaultEwRacetrackMaxBearingDriftDeg)
+        {
+            if (!isActiveInRacetrack || hasRwrLockOrLaunch)
+                return false;
+
+            if (!float.IsFinite(currentDistToThreatNm) ||
+                !float.IsFinite(estSamWezNm) ||
+                !float.IsFinite(currentCenterDistToDesiredNm) ||
+                !float.IsFinite(currentBearingErrorDeg) ||
+                !float.IsFinite(maxCenterDriftNm) ||
+                !float.IsFinite(maxBearingDriftDeg))
+                return false;
+
+            if (currentDistToThreatNm < 0f ||
+                estSamWezNm < 0f ||
+                currentCenterDistToDesiredNm < 0f ||
+                maxCenterDriftNm < 0f ||
+                maxBearingDriftDeg < 0f)
+                return false;
+
+            if (currentDistToThreatNm < estSamWezNm + DefaultEwRacetrackWezBufferNm)
+                return false;
+
+            return currentCenterDistToDesiredNm <= maxCenterDriftNm &&
+                   MathF.Abs(currentBearingErrorDeg) <= maxBearingDriftDeg;
         }
 
         /// <summary>
@@ -443,6 +717,12 @@ namespace SPEAR.Core
                    airborneFriendlyTankerCount == 0 &&
                    pendingTankerLaunchCount == 0 &&
                    hasEmbarkedTankerLoadout;
+        }
+
+        private static float WrapBearing360(float deg)
+        {
+            float wrapped = AiSignatureAndDefenseMath.Wrap360(deg);
+            return wrapped >= 360f ? 0f : wrapped;
         }
 
         private static float Clamp(float v, float min, float max)

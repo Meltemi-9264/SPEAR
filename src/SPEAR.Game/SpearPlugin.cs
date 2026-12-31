@@ -21,6 +21,7 @@ using SPEAR.AirOps;
 using SPEAR.Radar;
 using SPEAR.Seeker;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SPEAR.Game
 {
@@ -32,11 +33,12 @@ namespace SPEAR.Game
     public sealed partial class SpearPlugin : BaseUnityPlugin
     {
         internal const string Id = "com.spear.seapower";
-        internal const string Version = "0.47.0.0";
+        internal const string Version = "0.48.0.0";
 
         private static SpearPlugin? _instance;
         private SensorCatalog? _catalog;
         private Harmony? _harmony;
+        private Harmony? _saveLoadHarmony;
         private MethodInfo? _seekerLoadMethod;
         private ConfigEntry<bool> _rcsEnabled = null!;
         private ConfigEntry<bool> _irEnabled = null!;
@@ -47,6 +49,8 @@ namespace SPEAR.Game
         private ConfigEntry<bool> _gunsEnabled = null!;
         private ConfigEntry<bool> _cicEnabled = null!;
         private ConfigEntry<bool> _aiEnabled = null!;
+        private ConfigEntry<bool> _aiEfficiencyTelemetryEnabled = null!;
+        private ConfigEntry<bool> _logAiDecisions = null!;
         private ConfigEntry<bool> _airOpsEnabled = null!;
 
         private void Awake()
@@ -65,10 +69,19 @@ namespace SPEAR.Game
             _gunsEnabled = BindPillar("Guns");
             _cicEnabled = BindPillar("CIC");
             _aiEnabled = BindPillar("AI", defaultEnabled: false);
+            _aiEfficiencyTelemetryEnabled = Config.Bind("AI", "EnableEfficiencyTelemetry", true,
+                "Record read-only AI operational efficiency telemetry, decision ring buffers, and mission-end scorecards. Does not alter AI behavior or gameplay.");
+            _logAiDecisions = Config.Bind("AI", "LogAiDecisions", true,
+                "Log discrete [AI-DECISION] events and tactical debug traces to the BepInEx log when efficiency telemetry is enabled.");
+            _aiEfficiencyTelemetryEnabled.SettingChanged += OnAiTelemetryConfigChanged;
+            _logAiDecisions.SettingChanged += OnAiTelemetryConfigChanged;
+            AiEfficiencyTelemetry.Configure(Logger, _aiEfficiencyTelemetryEnabled.Value, _logAiDecisions.Value);
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
             _airOpsEnabled = BindPillar("AirOps", defaultEnabled: false);
             UnitReference.UnitReferencePlugin.BindConfig(Config);
             SpearOverlayUi.Install(Id + ".overlayui");
             InstallSettingsMenu();
+            InstallSaveLoadLifecycleHooks();
             StartCoroutine(StartPillarsAfterLoaders());
 
             bool enablePrototype = Config.Bind("Seeker", "EnablePrototype", false,
@@ -234,10 +247,67 @@ namespace SPEAR.Game
             _instance!.Logger.LogInfo($"[Seeker] Classified {id} as {kind}; source={__0.getFilePath()}");
         }
 
+        private void OnAiTelemetryConfigChanged(object? sender, EventArgs e)
+        {
+            AiEfficiencyTelemetry.Configure(Logger, _aiEfficiencyTelemetryEnabled.Value, _logAiDecisions.Value);
+        }
+
+        private void InstallSaveLoadLifecycleHooks()
+        {
+            MethodInfo? loadMetadata = AccessTools.Method(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadMetadata));
+            MethodInfo? loadSensorAndDeck = AccessTools.Method(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadSensorAndFlightDeckData));
+            if (loadMetadata == null && loadSensorAndDeck == null)
+                return;
+
+            _saveLoadHarmony = new Harmony(Id + ".saveload");
+            if (loadMetadata != null)
+            {
+                _saveLoadHarmony.Patch(
+                    loadMetadata,
+                    prefix: new HarmonyMethod(typeof(SpearPlugin), nameof(OnSaveLoadMetadataPrefix)));
+            }
+            if (loadSensorAndDeck != null)
+            {
+                _saveLoadHarmony.Patch(
+                    loadSensorAndDeck,
+                    postfix: new HarmonyMethod(typeof(SpearPlugin), nameof(OnSaveLoadSensorAndFlightDeckDataPostfix)));
+            }
+        }
+
+        private static void OnSaveLoadMetadataPrefix()
+        {
+            SPEAR.Ai.Patches.AewAndTankerSupportPatch.Reset();
+            SPEAR.Ai.Patches.JammerAndStrikeFixesPatch.Reset();
+            AiEfficiencyTelemetry.Reset();
+        }
+
+        private static void OnSaveLoadSensorAndFlightDeckDataPostfix()
+        {
+            double now = GameTime.missionElapsedTime;
+            SPEAR.Ai.Patches.AewAndTankerSupportPatch.SyncMissionClockWithoutReset(now);
+            SPEAR.Ai.Patches.JammerAndStrikeFixesPatch.SyncMissionClockWithoutReset(now);
+            AiEfficiencyTelemetry.SyncMissionClockWithoutReset(now);
+        }
+
+        private static void OnSceneUnloaded(Scene scene)
+        {
+            AiEfficiencyTelemetry.EmitMissionSummary();
+            AiEfficiencyTelemetry.Reset();
+        }
+
         private void OnDestroy()
         {
             if (_instance != this)
                 return;
+
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            if (_aiEfficiencyTelemetryEnabled != null)
+                _aiEfficiencyTelemetryEnabled.SettingChanged -= OnAiTelemetryConfigChanged;
+            if (_logAiDecisions != null)
+                _logAiDecisions.SettingChanged -= OnAiTelemetryConfigChanged;
+            AiEfficiencyTelemetry.EmitMissionSummary();
+            AiEfficiencyTelemetry.Reset();
+            AiEfficiencyTelemetry.Configure(null, enabled: false, logDecisions: false);
 
             if (_resources != null) _resources.LanguageChanged -= OnLanguageChanged;
             if (_harmony != null && _seekerLoadMethod != null)
@@ -255,6 +325,7 @@ namespace SPEAR.Game
             CecPlugin.Shutdown();
             DynamicIrPlugin.Shutdown();
             DynamicRcsPlugin.Shutdown();
+            _saveLoadHarmony?.UnpatchSelf();
             _settingsHarmony?.UnpatchSelf();
             SpearOverlayUi.Uninstall();
             _instance = null;

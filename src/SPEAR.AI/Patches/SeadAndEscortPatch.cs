@@ -152,8 +152,14 @@ namespace SPEAR.Ai.Patches
                     else
                         wp._height = 25000f * FeetToUnityY;
 
-                    unit.RemoveWaypoints();
-                    unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                        unit, strike._ownTaskforce, wp,
+                        "WP_SEAD_Detour", "WP_SEAD_Standoff", (float)wp._height,
+                        allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+                    {
+                        unit.RemoveWaypoints();
+                        unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    }
                 }
             }
         }
@@ -381,8 +387,14 @@ namespace SPEAR.Ai.Patches
                     else
                         wp._height = 25000f * FeetToUnityY;
 
-                    unit.RemoveWaypoints();
-                    unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                        unit, strike._ownTaskforce, wp,
+                        "WP_SEAD_Detour", "WP_SEAD_Standoff", (float)wp._height,
+                        allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+                    {
+                        unit.RemoveWaypoints();
+                        unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    }
                 }
             }
 
@@ -467,6 +479,8 @@ namespace SPEAR.Ai.Patches
             AirStrike strike = RefWaitSupportAirStrike(__instance);
             if (strike == null || strike._loadedFromSave || strike._isSupportingAirstrike)
                 return;
+            if (SPEAR.AirOps.AirOpsPlugin.IsActive && SPEAR.AirOps.AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                return;
 
             if (strike._type != AirStrike.Type.Bomb && strike._type != AirStrike.Type.Missile)
                 return;
@@ -481,8 +495,8 @@ namespace SPEAR.Ai.Patches
                 }
             }
 
-            // Spawn supporting SEAD only when an active SAM/radar threat is plausible AND bases carry SEAD loadouts.
-            if (!HasPlausibleSamThreat(strike) || !HasAvailableLoadoutOnBases(strike, "SEAD"))
+            // Spawn supporting SEAD only when an active SAM/radar threat is plausible AND bases carry ARM-capable loadouts.
+            if (!HasPlausibleSamThreat(strike) || !HasAvailableArmLoadoutOnBases(strike))
                 return;
 
             __instance.CreateSupportAirStrike(AirStrike.Type.SEAD, 0);
@@ -500,6 +514,8 @@ namespace SPEAR.Ai.Patches
 
             AirStrike strike = RefAssigningAirStrike(__instance);
             if (strike == null || strike._loadedFromSave || strike._isSupportingAirstrike)
+                return;
+            if (SPEAR.AirOps.AirOpsPlugin.IsActive && SPEAR.AirOps.AirOpsRuntimeState.IsAtoPlannedStrike(strike))
                 return;
 
             bool eligible = strike._type == AirStrike.Type.Bomb ||
@@ -523,7 +539,14 @@ namespace SPEAR.Ai.Patches
                 return;
 
             AirStrike strike = RefLaunchAirStrike(__instance);
-            if (strike == null || !_plannedEscortCounts.TryGetValue(strike._id, out int desiredCount) || desiredCount <= 0)
+            if (strike == null)
+                return;
+            if (SPEAR.AirOps.AirOpsPlugin.IsActive && SPEAR.AirOps.AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+            {
+                _plannedEscortCounts.Remove(strike._id);
+                return;
+            }
+            if (!_plannedEscortCounts.TryGetValue(strike._id, out int desiredCount) || desiredCount <= 0)
                 return;
 
             _plannedEscortCounts.Remove(strike._id);
@@ -571,6 +594,8 @@ namespace SPEAR.Ai.Patches
                     {
                         continue;
                     }
+                    if (vtob._unitRoles == null || !vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter))
+                        continue;
 
                     Loadout chosen = SelectBestEscortLoadout(vtob, isDark);
                     if (chosen == null)
@@ -689,20 +714,26 @@ namespace SPEAR.Ai.Patches
                     }
                 }
 
-                // Otherwise maintain forward/flank screen relative to the strike leader (outside the bomber Vic).
+                // Otherwise maintain forward/flank screen relative to the strike leader (outside the bomber Vic)
+                // and match the strike's active Hi-Lo-Lo-Hi altitude profile (note: low alt breaks shipboard
+                // illuminator horizon, not enemy AEW such as E-2C).
                 if (escort._currentEngageTasks.Count == 0 && escort._ai?._objectToDestroy == null)
                 {
+                    float escortAltFt = SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.GetEscortAltitudeFt(__instance, leader);
+                    float escortAltUnity = escortAltFt * FeetToUnityY;
+                    escort.DesiredAltitude.Value = escortAltUnity;
+
                     AiSupportAndStrikeMath.ComputeEscortScreenOffsetNm(i, out float fwdNm, out float latNm);
                     float fwdRad = strikeHeadingDeg * Mathf.Deg2Rad;
                     float rightRad = (strikeHeadingDeg + 90f) * Mathf.Deg2Rad;
                     Vector3 relOffset = new Vector3(
                         (Mathf.Sin(fwdRad) * fwdNm + Mathf.Sin(rightRad) * latNm) * UnityPerNmi,
-                        (EscortDefaultAltFt * FeetToUnityY) - leader.transform.position.y,
+                        escortAltUnity - leader.transform.position.y,
                         (Mathf.Cos(fwdRad) * fwdNm + Mathf.Cos(rightRad) * latNm) * UnityPerNmi);
 
                     GeoPosition screenGeo = Utils.worldPositionFromUnityToLongLat(
                         leader.transform.position + relOffset, Globals._currentCenterTile);
-                    screenGeo._height = EscortDefaultAltFt * FeetToUnityY;
+                    screenGeo._height = escortAltUnity;
 
                     bool needsWpUpdate = escort.GetNumberOfWaypoints() == 0 || !escort.CommandPosition.HasValue ||
                                          (escort.CommandPosition.Value.GetDistance(screenGeo) / UnityPerNmi) > 1.5;
@@ -987,20 +1018,40 @@ namespace SPEAR.Ai.Patches
             }
         }
 
-        private static bool HasAvailableLoadoutOnBases(AirStrike strike, string loadoutName)
+        private static bool HasAvailableArmLoadoutOnBases(AirStrike strike)
         {
-            if (strike._participatingAirBases == null)
+            if (strike?._participatingAirBases == null)
                 return false;
             for (int i = 0; i < strike._participatingAirBases.Count; i++)
             {
                 ObjectBase ab = strike._participatingAirBases[i];
-                if (ab == null || ab.IsDestroyed)
+                FlightDeck deck = ab?._obp?._flightDeck;
+                if (ab == null || ab.IsDestroyed || deck?._vehiclesOnBoard == null)
                     continue;
-                var list = ab.FlightDeckGetUnitAndNumberForLoadout(
-                    loadoutName, VehicleTypeOnBoard.PermittedUsage.Airstrike,
-                    strike._allowLarge, strike._allowSmall, strike._allowVeryLarge);
-                if (list != null && list.Count > 0)
-                    return true;
+                deck.UpdateLoadoutsAvailability();
+                for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+                {
+                    VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                    if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                        vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                        continue;
+                    if ((vtob._isVeryLarge && !strike._allowVeryLarge) ||
+                        (vtob._isLarge && !strike._allowLarge) ||
+                        (!vtob._isLarge && !strike._allowSmall))
+                        continue;
+                    if (vtob._permittedUsages != null && vtob._permittedUsages.Count > 0 &&
+                        (vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.None) ||
+                         (!vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.All) &&
+                          !vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.Airstrike))))
+                        continue;
+                    for (int l = 0; l < vtob.Loadouts.Count; l++)
+                    {
+                        Loadout ld = vtob.Loadouts[l];
+                        if (ld != null && ld.Available.Value >= 1 &&
+                            AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM))
+                            return true;
+                    }
+                }
             }
             return false;
         }
@@ -1011,10 +1062,16 @@ namespace SPEAR.Ai.Patches
             float bestRange = -1f;
             bool bestPureAa = false;
 
+            bool hasFighterRole = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter);
+            if (!hasFighterRole)
+                return null;
+
             for (int i = 0; i < vtob.Loadouts.Count; i++)
             {
                 Loadout l = vtob.Loadouts[i];
-                if (l == null || l.Available.Value < 1 || !l._loadoutCapabilities.HasAAM)
+                if (l == null || l.Available.Value < 1 ||
+                    !AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, l.Name) ||
+                    !l._loadoutCapabilities.HasAAM)
                     continue;
 
                 if (isDark)
@@ -1206,7 +1263,7 @@ namespace SPEAR.Ai.Patches
 
         internal static float ReadStaticSamMaxRangeNm(ObjectBase identifiedTarget)
         {
-            if (identifiedTarget == null)
+            if (identifiedTarget == null || (!(identifiedTarget is Vessel) && !(identifiedTarget is LandUnit)))
                 return 0f;
 
             float maxNm = 0f;

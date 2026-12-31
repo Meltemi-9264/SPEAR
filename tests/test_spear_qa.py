@@ -1,6 +1,7 @@
 """Offline tests only. All game and process calls are replaced with test doubles."""
 import contextlib
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -440,3 +441,176 @@ class MatrixTests(unittest.TestCase):
                 with batch.session("server", self.game, set()):
                     pass
             self.assertEqual(call.call_count, 1)
+
+
+def _extract_method_body(source: str, signature_pattern: str) -> str:
+    match = re.search(signature_pattern, source)
+    if not match:
+        raise AssertionError(f"Method not found matching: {signature_pattern}")
+    brace_start = source.index("{", match.end())
+    depth = 0
+    for idx in range(brace_start, len(source)):
+        ch = source[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[brace_start:idx + 1]
+    raise AssertionError(f"Unbalanced braces for method matching: {signature_pattern}")
+
+
+class AirOpsContractTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_airops_lifecycle_resets_wired(self):
+        plugin_src = (self.ROOT / "src/SPEAR.AirOps/AirOpsPlugin.cs").read_text(encoding="utf-8-sig")
+        for method_pat in (
+            r"private\s+static\s+void\s+OnSceneUnloaded\s*\(",
+            r"internal\s+static\s+void\s+Shutdown\s*\(",
+        ):
+            body = _extract_method_body(plugin_src, method_pat)
+            self.assertIn("Patches.CsgPackageAndTotPatch.Reset();", body)
+            self.assertIn("Patches.CapAndAlertPatch.Reset();", body)
+
+        ato_patch_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        load_body = _extract_method_body(
+            ato_patch_src,
+            r"private\s+static\s+void\s+LoadTaskforceDataPrefix\s*\(",
+        )
+        self.assertIn("CsgPackageAndTotPatch.Reset();", load_body)
+        self.assertIn("CapAndAlertPatch.Reset();", load_body)
+
+    def test_airops_no_live_enemy_sam_ammo_peek(self):
+        for rel in (
+            "src/SPEAR.AirOps/AirOpsAtoCoordinator.cs",
+            "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs",
+        ):
+            src = (self.ROOT / rel).read_text(encoding="utf-8-sig")
+            self.assertNotIn("AmmunitionAmountDictionary", src, f"{rel} must use static SAM range helper")
+            self.assertIn("ReadStaticSamMaxRangeNm", src, f"{rel} should delegate to ReadStaticSamMaxRangeNm")
+
+    def test_airops_mid_hold_reload_includes_assemble_and_depart(self):
+        ato_patch_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        body = _extract_method_body(
+            ato_patch_src,
+            r"private\s+static\s+bool\s+IsPreLaunchHoldState\s*\(",
+        )
+        self.assertIn("AssembleAndDepart", body)
+
+    def test_save_load_reset_covers_ai_patches_and_telemetry(self):
+        spear_plugin_src = (
+            self.ROOT / "src/SPEAR.Game/SpearPlugin.cs"
+        ).read_text(encoding="utf-8-sig")
+        install_body = _extract_method_body(
+            spear_plugin_src,
+            r"private\s+void\s+InstallSaveLoadLifecycleHooks\s*\(",
+        )
+        self.assertIn("LoadMetadata", install_body)
+        self.assertIn("LoadSensorAndFlightDeckData", install_body)
+
+        reset_body = _extract_method_body(
+            spear_plugin_src,
+            r"private\s+static\s+void\s+OnSaveLoadMetadataPrefix\s*\(",
+        )
+        self.assertIn("AewAndTankerSupportPatch.Reset();", reset_body)
+        self.assertIn("JammerAndStrikeFixesPatch.Reset();", reset_body)
+        self.assertIn("AiEfficiencyTelemetry.Reset();", reset_body)
+
+        sync_body = _extract_method_body(
+            spear_plugin_src,
+            r"private\s+static\s+void\s+OnSaveLoadSensorAndFlightDeckDataPostfix\s*\(",
+        )
+        self.assertIn("AewAndTankerSupportPatch.SyncMissionClockWithoutReset(", sync_body)
+        self.assertIn("JammerAndStrikeFixesPatch.SyncMissionClockWithoutReset(", sync_body)
+        self.assertIn("AiEfficiencyTelemetry.SyncMissionClockWithoutReset(", sync_body)
+
+    def test_multi_base_deck_flush_abort_and_standoff_tot_contracts(self):
+        csg_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/CsgPackageAndTotPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+
+        release_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+void\s+ReleaseTasksForStrikeOnDeck\s*\(",
+        )
+        self.assertIn("RemoveHeldStrikeIdForAirbase", release_body)
+
+        await_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+bool\s+AreAllTasksAtAwaitSpawn\s*\(",
+        )
+        self.assertIn("ReferenceEquals(plt._flightDeck, deck)", await_body)
+
+        barrier_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+void\s+FlightDeckOnUpdateBarrierPostfix\s*\(",
+        )
+        abort_idx = barrier_body.index("AbortDeckClosed")
+        abort_section = barrier_body[abort_idx:abort_idx + 500]
+        self.assertIn("DecrementStrikeCountersForActiveHeldTasks(strike, tasks, __instance);", abort_section)
+        self.assertLess(
+            abort_section.index("DecrementStrikeCountersForActiveHeldTasks(strike, tasks, __instance);"),
+            abort_section.index("AirOpsRuntimeState.AbortDeckHeldTasks(strikeId, __instance);"),
+        )
+
+        arrival_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+void\s+HandleTransitionArrival\s*\(",
+        )
+        self.assertIn("tag.PlannedWeaponFlightSec", arrival_body)
+        self.assertIn("estimatedImpactSec", arrival_body)
+        self.assertIn("Math.Abs(estimatedImpactSec - lockedTot)", arrival_body)
+        self.assertIn("(estimatedImpactSec - supArr) >= SupportLeadComplianceMinSec", arrival_body)
+
+        target_eval_body = _extract_method_body(
+            csg_src,
+            r"private\s+static\s+bool\s+EvaluateTargetClusterInvalidOrOutOfRange\s*\(",
+        )
+        self.assertNotIn("track == null || track.IsDormant.Value", target_eval_body)
+        self.assertIn("if (!track.IsDormant.Value", target_eval_body)
+
+        ato_coord_src = (
+            self.ROOT / "src/SPEAR.AirOps/AirOpsAtoCoordinator.cs"
+        ).read_text(encoding="utf-8-sig")
+        self.assertIn("AirOpsFuelAndReachHelper.LoadoutHasOffensiveJammer(vtob, ld)", ato_coord_src)
+        self.assertNotIn('string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase)', ato_coord_src)
+
+    def test_live_qa_regression_guards(self):
+        cap_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/CapAndAlertPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        cap_math_src = (
+            self.ROOT / "src/SPEAR.Core/AirOpsCapAndAlertMath.cs"
+        ).read_text(encoding="utf-8-sig")
+        # Emergency CAP bypass must only apply to upward escalations (with hysteresis/cooldown in Core math).
+        self.assertIn("AirOpsCapAndAlertMath.EvaluateCapPostureTransition(", cap_src)
+        self.assertIn("CapPostureAction.EmergencyEscalate", cap_src)
+        self.assertIn("if (target > prev)", cap_math_src)
+        self.assertIn("hasInboundMissile || (hasCloseHostileAir && sinceLast >= safeEmgCd)", cap_math_src)
+
+        runtime_src = (
+            self.ROOT / "src/SPEAR.AirOps/AirOpsRuntimeState.cs"
+        ).read_text(encoding="utf-8-sig")
+        valid_id_body = _extract_method_body(
+            runtime_src,
+            r"internal\s+static\s+bool\s+HasValidStrikeId\s*\(",
+        )
+        # Uninitialized new AirStrike() has _id == 0 and StateMachine == null; require StateMachine != null.
+        self.assertIn("strike.StateMachine != null", valid_id_body)
+        self.assertIn("RegisterInitializedStrike", runtime_src)
+
+        ato_patch_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        self.assertIn("AirStrikeInitPostfix", ato_patch_src)
+        self.assertIn("AirOpsWaitForSupportTimeLimit", ato_patch_src)
+        self.assertIn("AirOpsEwAxisCount", ato_patch_src)
+        self.assertIn("AirOpsTargetClusterUids", ato_patch_src)
+        self.assertIn("!IsPreLaunchTasksUnqueuedState(strike)", ato_patch_src)
+
+

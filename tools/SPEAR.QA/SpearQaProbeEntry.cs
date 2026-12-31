@@ -102,6 +102,20 @@ namespace SPEAR.QA
                 case "trigger_airops_eval":
                     result = AirOpsProbe.RunEval(JsonConvert.DeserializeObject<AirOpsEvalPayload>(json, ProbeHelpers.JsonSettings) ?? new AirOpsEvalPayload());
                     break;
+                case "set_airops_test_state":
+                    result = AirOpsProbe.RunSetTestState(JsonConvert.DeserializeObject<AirOpsTestStatePayload>(json, ProbeHelpers.JsonSettings) ?? new AirOpsTestStatePayload());
+                    break;
+                case "get_ai_efficiency_report":
+                    {
+                        var asm = ProbeHelpers.FindSpearGameAssembly();
+                        var telType = asm?.GetType("SPEAR.Game.AiEfficiencyTelemetry", false);
+                        var method = telType?.GetMethod("GetReportJson", ProbeHelpers.AnyFlags);
+                        resultJson = method?.Invoke(null, null) as string ?? "{\"enabled\":false,\"error\":\"AiEfficiencyTelemetry not found\"}";
+                        return true;
+                    }
+                case "control_ai_efficiency_telemetry":
+                    result = AirOpsProbe.RunControlEfficiencyTelemetry(JsonConvert.DeserializeObject<AiEfficiencyControlPayload>(json, ProbeHelpers.JsonSettings) ?? new AiEfficiencyControlPayload());
+                    break;
                 case "set_asw_patrol_test_state":
                     result = AiProbe.RunSetAswPatrolTestState(JsonConvert.DeserializeObject<SetAswPatrolTestStatePayload>(json, ProbeHelpers.JsonSettings) ?? new SetAswPatrolTestStatePayload());
                     break;

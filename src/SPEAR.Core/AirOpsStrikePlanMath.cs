@@ -137,6 +137,7 @@ namespace SPEAR.Core
         public const float MediumSamFallbackRangeNm = 20f;
         public const float MinMissileStandoffRatioForHeavySam = 0.50f;
         public const float MinMissileStandoffForMediumSamNm = 18f;
+        public const float MinStandoffHoldThresholdNm = 30f;
 
         public static AirOpsSamThreatTier ClassifySamRangeNm(float maxSamRangeNm)
         {
@@ -199,6 +200,32 @@ namespace SPEAR.Core
                 default:
                     return true;
             }
+        }
+
+        /// <summary>
+        /// Holds/scrubs short-range penetrating AShM wings (e.g. AS-13 at 21.6 nmi) against a
+        /// MediumAreaSam or HeavyAreaSam cluster when a viable long-range standoff missile
+        /// (e.g. Kh-22 at 250 nmi or AGM-84 at 65 nmi) is already available in the pooled package.
+        /// </summary>
+        public static bool ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier tier,
+            float targetMaxSamRangeNm,
+            float candidateMissileStandoffNm,
+            bool packageHasViableStandoffMissile)
+        {
+            if (!packageHasViableStandoffMissile ||
+                (tier != AirOpsSamThreatTier.MediumAreaSam && tier != AirOpsSamThreatTier.HeavyAreaSam))
+            {
+                return false;
+            }
+
+            float samNm = AirOpsReachMath.SanitizePositive(targetMaxSamRangeNm);
+            float effSam = tier == AirOpsSamThreatTier.HeavyAreaSam
+                ? (samNm > MediumAreaSamMaxRangeNm ? samNm : HeavySamFallbackRangeNm)
+                : (samNm > PointDefenseMaxRangeNm ? samNm : MediumSamFallbackRangeNm);
+            float holdThresholdNm = Math.Max(MinStandoffHoldThresholdNm, effSam);
+            float wepNm = AirOpsReachMath.SanitizePositive(candidateMissileStandoffNm);
+            return wepNm < holdThresholdNm;
         }
 
         public static bool IsSeadViable(
@@ -380,6 +407,51 @@ namespace SPEAR.Core
             if (float.IsNaN(multiplier) || float.IsInfinity(multiplier) || multiplier <= 0f)
                 return 1f;
             return multiplier;
+        }
+
+        /// <summary>
+        /// Sizes an ATO-planned ASuW missile strike wing realistically (4-8 missile-carriers
+        /// against Medium/Heavy area-SAM clusters or carriers/capital ships) instead of vanilla's
+        /// 1 jet/ship (+1 if >4000 t) 2-ship trickle, while conserving AShMs against light targets
+        /// and respecting available airframes.
+        /// </summary>
+        public static int ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier samTier,
+            int targetVesselCount,
+            bool hasCarrierOrCapitalTarget,
+            int vanillaRequestedCount,
+            int availableMissileAircraft,
+            int mainWingCount,
+            int maxVehiclesCap)
+        {
+            int vessels = Math.Max(1, targetVesselCount);
+            int vanilla = Math.Max(1, vanillaRequestedCount);
+            int wings = Math.Max(1, mainWingCount);
+            int cap = Math.Clamp(maxVehiclesCap, 1, 36);
+
+            int packageDesired;
+            if (samTier == AirOpsSamThreatTier.HeavyAreaSam)
+                packageDesired = (vessels >= 3 || hasCarrierOrCapitalTarget) ? 8 : 6;
+            else if (samTier == AirOpsSamThreatTier.MediumAreaSam)
+                packageDesired = (vessels >= 3 || hasCarrierOrCapitalTarget) ? 6 : 4;
+            else if (hasCarrierOrCapitalTarget)
+                packageDesired = 4;
+            else
+                packageDesired = vanilla;
+
+            int perWingDesired = (packageDesired + wings - 1) / wings;
+            bool highThreatOrCapital = samTier >= AirOpsSamThreatTier.MediumAreaSam || hasCarrierOrCapitalTarget;
+            if (highThreatOrCapital && packageDesired >= 4 && perWingDesired < 4)
+                perWingDesired = 4;
+
+            int desired = vanilla > 8
+                ? Math.Max(vanilla, perWingDesired)
+                : Math.Min(8, perWingDesired);
+
+            if (availableMissileAircraft > 0)
+                desired = Math.Min(desired, availableMissileAircraft);
+
+            return Math.Clamp(desired, 1, cap);
         }
     }
 }

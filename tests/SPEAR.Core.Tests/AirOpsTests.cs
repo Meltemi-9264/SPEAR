@@ -9,6 +9,9 @@ internal static class AirOpsTests
         CheckReachMath();
         CheckStrikePlanMath();
         CheckCapAndAlertMath();
+        CheckTotAndMarshalMath();
+        CheckWave1BStrikeFixesAndFlightProfile();
+        CheckThreatRoutingAndCoordinationMath();
         CheckZeroGcAllocations();
     }
 
@@ -347,6 +350,236 @@ internal static class AirOpsTests
         Console.WriteLine("PASS: AirOpsCapAndAlertMath launch counts, Alert-5 quotas, AShM CAP bug fix, sections, kinematics");
     }
 
+    private static void CheckTotAndMarshalMath()
+    {
+        // Operational difficulty cadence (Globals._currentDificulty 0..4 => 480..120s)
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(4) == 120f, "Difficulty 4 must map to 120s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(3) == 210f, "Difficulty 3 must map to 210s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(2) == 300f, "Difficulty 2 must map to 300s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(1) == 390f, "Difficulty 1 must map to 390s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(0) == 480f, "Difficulty 0 must map to 480s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(-2) == 480f, "Difficulty below 0 must clamp to 480s.");
+        Expect(AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(9) == 120f, "Difficulty above 4 must clamp to 120s.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(120f, 2) == 300f, "Floor must raise 120s to 300s at difficulty 2.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(180f, 4) == 180f, "Floor must preserve 180s at difficulty 4.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(float.NaN, 2) == 300f, "NaN base cooldown must fall back to floor.");
+        Expect(AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(float.PositiveInfinity, 1) == 390f, "Infinity base cooldown must fall back to floor.");
+
+        // Support wait timeout scaling (clamped 180..1200s)
+        float realisticSmallDeck = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, 1.0f, 2, 2, 1);
+        Expect(realisticSmallDeck >= 180f && realisticSmallDeck <= 1200f,
+            $"Realistic 4-aircraft small-deck timeout must be in [180, 1200], got {realisticSmallDeck}.");
+        float cheaterTimeout = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, 10.0f, 2, 2, 1);
+        Expect(cheaterTimeout == 180f, $"Cheater (>=10x) timeout must clamp to 180s, got {cheaterTimeout}.");
+        float hugeSlowQueue = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(24, 1.0f, 1, 1, 1);
+        Expect(hugeSlowQueue == 1200f, $"Huge slow queue timeout must clamp to 1200s, got {hugeSlowQueue}.");
+        float zeroAndNan = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(0, float.NaN, 0, 0, 0);
+        Expect(!float.IsNaN(zeroAndNan) && !float.IsInfinity(zeroAndNan) && zeroAndNan == 180f,
+            $"Zero/NaN support wait inputs must yield 180s without NaN, got {zeroAndNan}.");
+        float nanWithQueue = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, float.NaN, 0, 0, 0);
+        Expect(!float.IsNaN(nanWithQueue) && nanWithQueue >= 180f && nanWithQueue <= 1200f,
+            $"NaN multiplier with queued aircraft must sanitize safely, got {nanWithQueue}.");
+        float casualTimeout = AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(8, 2.0f, 2, 2, 1);
+        Expect(casualTimeout >= 180f && casualTimeout < AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(8, 1.0f, 2, 2, 1),
+            "Higher timings multiplier (2x vs 1x) must reduce support wait timeout.");
+
+        // CSG 20-minute package delta (1200s)
+        Expect(AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 2199f), "Delta 1199s must be inside 1200s window.");
+        Expect(AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(2199f, 1000f), "Symmetric delta 1199s must be inside 1200s window.");
+        Expect(AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 2200f), "Exact boundary delta 1200s must be inside window.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 2201f), "Delta 1201s must be outside 1200s window.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(-10f, 100f), "Negative anchor must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(100f, -10f), "Negative candidate must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(100f, 200f, -1f), "Negative maxDelta must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(float.NaN, 100f), "NaN anchor must return false.");
+        Expect(!AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(100f, float.PositiveInfinity), "Infinity candidate must return false.");
+
+        // Multi-axis flank bearings
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 1) == 0f, "Single main wing must use 0 deg.");
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 2) == -45f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(1, 2) == 45f,
+            "Two main wings must use -45/+45 deg.");
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 3) == -50f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(1, 3) == 0f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(2, 3) == 50f,
+            "Three main wings must use -50/0/+50 deg.");
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(0, 4) == -55f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(1, 4) == -35f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(2, 4) == 35f
+            && AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(3, 4) == 55f,
+            "Four main wings must use -55/-35/+35/+55 deg.");
+        for (int i = 0; i < 6; i++)
+        {
+            float absDeg = Math.Abs(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(i, 6));
+            Expect(absDeg >= 35f && absDeg <= 60f, $"Six-wing flank {i} offset {absDeg} must stay in [35, 60].");
+        }
+        Expect(AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(2, 5) == 0f, "Middle of 5 main wings must be 0 deg.");
+
+        // Locked TOT schedule synchronization
+        const double lockedTot = 7200.0;
+        var jamSched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.Jam, 180f, 360f, 0f, 0f, 240f);
+        var seadSched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.Sead, 180f, 450f, 60f, 0f, 240f);
+        var wingA = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.MainStrike, 200f, 400f, 120f, 300f, 300f);
+        var wingB = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            lockedTot, AirOpsPackageElementKind.MainStrike, 240f, 480f, 90f, 0f, 360f);
+        Expect(Math.Abs(jamSched.ArrivalTimeSec - (lockedTot - 210.0)) < 0.001, "Jam must arrive at TOT - 210s.");
+        Expect(Math.Abs(seadSched.ArrivalTimeSec - (lockedTot - 150.0)) < 0.001, "SEAD must arrive at TOT - 150s.");
+        Expect(Math.Abs(wingA.ArrivalTimeSec - lockedTot) < 0.001
+            && Math.Abs(wingB.ArrivalTimeSec - lockedTot) < 0.001
+            && Math.Abs(wingA.ArrivalTimeSec - wingB.ArrivalTimeSec) < 1.0,
+            "Sibling MainStrike wings at different ranges/speeds must synchronize arrival at TOT.");
+        Expect(Math.Abs(wingA.DeckReleaseTimeSec - (wingA.PushTimeSec - 300.0)) < 0.001,
+            "DeckReleaseTimeSec must equal PushTimeSec - deckSpotAndAssembleSec.");
+        Expect(Math.Abs(wingA.PushTimeSec - (lockedTot - 1800.0 - 120.0 - 300.0)) < 0.001,
+            "Wing A PushTimeSec must subtract transit, weapon flight, and outbound refuel time.");
+        Expect(Math.Abs(wingB.DeckReleaseTimeSec - (wingB.PushTimeSec - 360.0)) < 0.001,
+            "Wing B DeckReleaseTimeSec must equal PushTimeSec - deckSpotAndAssembleSec.");
+        var nanSched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+            double.NaN, AirOpsPackageElementKind.MainStrike, float.NaN, 0f, -10f, float.PositiveInfinity, float.NaN);
+        Expect(!double.IsNaN(nanSched.PushTimeSec) && !double.IsNaN(nanSched.DeckReleaseTimeSec) && !double.IsNaN(nanSched.ArrivalTimeSec),
+            "Schedule math must sanitize NaN/Infinity/zero-speed inputs.");
+
+        // Spotted deck barrier (including small-deck deadlock flush)
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: true, targetInvalidOrOutOfRange: true, elementAllReady: true,
+            nowSec: 5000.0, elementDeckReleaseSec: 4000.0, maxHoldDeadlineSec: 4500.0,
+            freeDeckParkSlots: 1, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.AbortDeckClosed,
+            "Closed deck must take highest priority and return AbortDeckClosed.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: true, elementAllReady: true,
+            nowSec: 5000.0, elementDeckReleaseSec: 4000.0, maxHoldDeadlineSec: 4500.0,
+            freeDeckParkSlots: 1, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.AbortTargetInvalid,
+            "Invalid/out-of-range target must return AbortTargetInvalid.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 5000.0, elementDeckReleaseSec: 4000.0, maxHoldDeadlineSec: 4900.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.AbortTimeout,
+            "Past maxHoldDeadlineSec must return AbortTimeout.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 2, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.FlushEarliestReady,
+            "Critically full deck with freeDeckParkSlots=2 <= minReserve=2 must flush to break deadlock.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 4, alert5Quota: 4, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.Hold,
+            "Trimmed deck with freeDeckParkSlots=4 > minReserve=2 must NOT flush piecemeal even with alert5Quota=4.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 3, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.FlushEarliestReady,
+            "Urgent recovery with freeDeckParkSlots=3 <= minReserve+1=3 must trigger FlushEarliestReady.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
+            nowSec: 1500.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.ReleaseElement,
+            "Ready element at elementDeckReleaseSec must release.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
+            nowSec: 1410.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.ReleaseElement,
+            "Ready element within tightened 90s alignment window must release.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
+            nowSec: 1409.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.Hold,
+            "Ready element earlier than elementDeckReleaseSec - 90s must hold on deck.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 4, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.Hold,
+            "Incomplete element with adequate free deck slots (4 > minReserve+1=3) must keep holding.");
+
+        // Marshal fuel bailout & support-failure rules
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.MediumAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 5000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortSupportFailed,
+            "Bomb vs MediumAreaSam with failed support must AbortSupportFailed.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 5000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortSupportFailed,
+            "Bomb vs HeavyAreaSam with failed support must AbortSupportFailed.");
+        var missileSolo2 = AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 4000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 2, requestedStrikers: 4);
+        Expect(missileSolo2 == AirOpsMarshalAction.PushOnSchedule || missileSolo2 == AirOpsMarshalAction.ForceEarlyPush,
+            $"2-ship Missile vs HeavyAreaSam with failed support and safe fuel must push solo, got {missileSolo2}.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 4000f, requiredDepartureFuelKg: 3000f, airborneStrikers: 1, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortToRtb,
+            "Solo 1-ship Missile vs HeavyAreaSam with failed support must AbortToRtb.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 1050f, requiredDepartureFuelKg: 1000f, airborneStrikers: 2, requestedStrikers: 4)
+            == AirOpsMarshalAction.ForceEarlyPush,
+            "5% fuel floor with 2/4 airborne (50%) must ForceEarlyPush.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 1040f, requiredDepartureFuelKg: 1000f, airborneStrikers: 1, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortToRtb,
+            "5% fuel floor with 1/4 airborne (<50% and <2) must AbortToRtb.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, requiredSupportFailed: false,
+            nowSec: 200.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 999f, requiredDepartureFuelKg: 1000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.AbortToRtb,
+            "Fuel strictly below requiredDepartureFuelKg must AbortToRtb even with full strike count.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 200.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 2000f, requiredDepartureFuelKg: 1000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.PushOnSchedule,
+            "Healthy strike at scheduledPushSec must PushOnSchedule.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: false,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 2000f, requiredDepartureFuelKg: 1000f, airborneStrikers: 4, requestedStrikers: 4)
+            == AirOpsMarshalAction.Hold,
+            "Healthy strike before scheduledPushSec must Hold.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, requiredSupportFailed: true,
+            nowSec: 100.0, scheduledPushSec: 200.0, maxMarshalDeadlineSec: 400.0,
+            lowestAirborneFuelKg: 2000f, requiredDepartureFuelKg: 1000f, airborneStrikers: 2, requestedStrikers: 2)
+            == AirOpsMarshalAction.Hold,
+            "PointDefense target must not abort on failed support when fuel is safe.");
+
+        // Outbound refuel split & lone tanker guard
+        Expect(AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(true, 420f, 350f, 5000f, 4000f),
+            "Tanker-required leg exceeding usable combat radius must need outbound refuel.");
+        Expect(AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(false, 250f, 350f, 3500f, 4000f),
+            "Short-fuel aircraft below release+recovery fuel must need outbound refuel.");
+        Expect(!AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(false, 250f, 350f, 5000f, 4000f),
+            "Organic reach with sufficient fuel must not need outbound refuel.");
+        Expect(!AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(true, 250f, 350f, 5000f, 4000f),
+            "Within usable radius with sufficient fuel must not need outbound refuel even if requiresTanker flag is set.");
+        Expect(!AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(false, float.NaN, 350f, float.NaN, 4000f),
+            "NaN inputs to NeedsOutboundRefuelLeg must return false.");
+
+        Expect(AirOpsTotAndMarshalMath.CanPushLoneTankerForward(2, true),
+            "Two or more compatible tankers may push forward even with CAP/recovery near Joker.");
+        Expect(AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, false),
+            "Single tanker may push forward when no CAP/recovery is near Joker.");
+        Expect(!AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, true),
+            "Single tanker must NOT push forward when CAP/recovery is near Joker.");
+        Expect(!AirOpsTotAndMarshalMath.CanPushLoneTankerForward(0, false),
+            "Zero compatible tankers must never push forward.");
+
+        Console.WriteLine("PASS: AirOpsTotAndMarshalMath cadence, timeout, CSG delta, flanks, TOT, barrier, marshal, refuel");
+    }
+
     private static void CheckZeroGcAllocations()
     {
         const int iterations = 100_000;
@@ -378,8 +611,503 @@ internal static class AirOpsTests
                 sum += AirOpsCapAndAlertMath.ComputeStrikeSectionSize(6, 4, 4);
                 if (AirOpsCapAndAlertMath.IsKinematicsThreatInbound(1200f, 2000f, 800f, 30f))
                     sum += 1f;
+                sum += AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(i & 3);
+                sum += AirOpsTotAndMarshalMath.ApplyOperationalCadenceFloor(150f, i & 3);
+                sum += AirOpsTotAndMarshalMath.ComputeSupportWaitTimeoutSec(4, 1f, 2, 2, 1);
+                if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(1000f, 1800f))
+                    sum += 1f;
+                sum += AirOpsTotAndMarshalMath.ComputeFlankBearingOffsetDeg(i & 3, 4);
+                var sched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
+                    7200.0, AirOpsPackageElementKind.MainStrike, 200f, 400f, 90f, 0f, 240f);
+                sum += (float)(sched.ArrivalTimeSec - sched.DeckReleaseTimeSec);
+                if (AirOpsTotAndMarshalMath.EvaluateDeckBarrier(false, false, true, 1500.0, 1500.0, 2000.0, 8, 2, false)
+                    == AirOpsDeckBarrierAction.ReleaseElement)
+                    sum += 1f;
+                if (AirOpsTotAndMarshalMath.EvaluateMarshalState(
+                    AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.PointDefense, false,
+                    150.0, 200.0, 400.0, 2000f, 1000f, 4, 4) == AirOpsMarshalAction.Hold)
+                    sum += 1f;
+                if (AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(true, 400f, 350f, 5000f, 4000f))
+                    sum += 1f;
+                if (AirOpsTotAndMarshalMath.CanPushLoneTankerForward(1, false))
+                    sum += 1f;
+                sum += AirOpsReachMath.ReconcileCruiseFuelKgPerKm(8.5f, 5000f, 500f, 360f);
+                if (AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.HeavyAreaSam))
+                    sum += 1f;
+                sum += AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+                    AirOpsSamThreatTier.HeavyAreaSam, 3, true, 2, 12, 2, 36);
+                var ingress = new AirOpsIngressProfileInput(
+                    AirOpsStrikeKind.Missile, 180f, 21.6f, 90f, true, 90f, 25000f, 200f, 165f, 16400f, -1f);
+                sum += AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in ingress, out _);
+                var egress = new AirOpsEgressProfileInput(true, 10f, 200f, 25000f);
+                sum += AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egress, out _);
             }
             return sum;
         }
+    }
+
+    private static void CheckWave1BStrikeFixesAndFlightProfile()
+    {
+        // Fix 1: Cruise-altitude fuel reconciliation caps inflated low-alt/climb rates against combat radius.
+        float normalRate = AirOpsReachMath.ReconcileCruiseFuelKgPerKm(3.0f, 5000f, 500f, 360f);
+        // radiusRate = 4500 / (2 * 360 * 1.852) = 3.3747 kg/km -> 1.10x cap = 3.7122 kg/km
+        Expect(Math.Abs(normalRate - 3.0f) < 0.001f, $"Normal cruise rate should pass through, got {normalRate}");
+
+        float inflatedRate = AirOpsReachMath.ReconcileCruiseFuelKgPerKm(8.2f, 5000f, 500f, 360f);
+        float expectedCap = (4500f / (2f * 360f * AirOpsReachMath.NmiToKm)) * 1.10f;
+        Expect(Math.Abs(inflatedRate - expectedCap) < 0.01f, $"Inflated climb rate must be capped at {expectedCap:0.00}, got {inflatedRate:0.00}");
+
+        Expect(AirOpsReachMath.ReconcileCruiseFuelKgPerKm(float.NaN, 5000f, 500f, 360f) > 0f,
+            "NaN cruise rate should fall back to radius rate.");
+        Expect(AirOpsReachMath.ReconcileCruiseFuelKgPerKm(0f, 400f, 500f, 360f) == 0f,
+            "Reserve >= maxFuel must return 0 when cruise rate is invalid.");
+        Console.WriteLine("PASS: ReconcileCruiseFuelKgPerKm normal/cap/NaN/reserve bounds");
+
+        // Fix 2: AShM anchor priority over dumb-bomb Strike on Medium/Heavy naval clusters.
+        Expect(AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.MediumAreaSam),
+            "MediumAreaSam naval cluster must prefer viable Missile anchor.");
+        Expect(AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.HeavyAreaSam),
+            "HeavyAreaSam naval cluster must prefer viable Missile anchor.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(true, AirOpsSamThreatTier.PointDefense),
+            "PointDefense naval cluster should not force Missile anchor.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldPreferViableMissileAnchor(false, AirOpsSamThreatTier.HeavyAreaSam),
+            "Land cluster should not force naval Missile anchor.");
+        Expect(AirOpsTotAndMarshalMath.ShouldPreferSeadAnchorFallback(true, AirOpsSamThreatTier.HeavyAreaSam),
+            "HeavyAreaSam fallback should anchor on SEAD.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldPreferSeadAnchorFallback(true, AirOpsSamThreatTier.MediumAreaSam),
+            "MediumAreaSam fallback should not force SEAD anchor.");
+        Console.WriteLine("PASS: AShM anchor priority and SEAD fallback predicates");
+
+        // Fix 3: Realistic ASuW missile salvo sizing (4-8 missile-carriers).
+        int heavyCapital = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.HeavyAreaSam, 3, true, 2, 12, 1, 36);
+        Expect(heavyCapital == 8, $"HeavyAreaSam + capital 1-wing should request 8, got {heavyCapital}");
+
+        int heavySplit = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.HeavyAreaSam, 3, true, 2, 12, 2, 36);
+        Expect(heavySplit == 4, $"HeavyAreaSam + capital 2-wing split should request 4/wing, got {heavySplit}");
+
+        int medSmall = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.MediumAreaSam, 2, false, 2, 12, 1, 36);
+        Expect(medSmall == 4, $"MediumAreaSam 2-ship cluster should request 4, got {medSmall}");
+
+        int medCapped = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.MediumAreaSam, 3, true, 2, 3, 1, 36);
+        Expect(medCapped == 3, $"Available airframes (3) must cap salvo size, got {medCapped}");
+
+        int lightConserve = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.PointDefense, 1, false, 1, 12, 1, 36);
+        Expect(lightConserve == 1, $"PointDefense single non-capital ship should conserve AShMs, got {lightConserve}");
+
+        int carrierLight = AirOpsStrikePlanMath.ComputeAsuwMissileSalvoAircraftCount(
+            AirOpsSamThreatTier.PointDefense, 1, true, 2, 12, 1, 36);
+        Expect(carrierLight == 4, $"Carrier target should request 4 carriers even at PointDefense, got {carrierLight}");
+        Console.WriteLine("PASS: ComputeAsuwMissileSalvoAircraftCount doctrine sizing and caps");
+
+        // Fix 4: Threat-based Hi-Lo-Lo-Hi ingress/egress flight profiles.
+        // Tu-22M2 Kh-22 (250 nmi, minLaunchAlt 10,000 ft) vs Bunker Hill 90 nmi SAM -> StandoffHigh
+        var kh22 = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 180f, 250f, 90f, true, 90f, 30000f, 200f, 10000f, 65000f, -1f);
+        float kh22Alt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh22, out AirOpsFlightProfileMode kh22Mode);
+        Expect(kh22Mode == AirOpsFlightProfileMode.StandoffHigh && kh22Alt >= 29000f,
+            $"Kh-22 must stay StandoffHigh near cruise, got mode={kh22Mode} alt={kh22Alt}");
+
+        // SEAD stays StandoffHigh
+        var sead = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Sead, 110f, 86f, 90f, true, 20f, 28000f, 200f, 50f, 85000f, 33000f);
+        float seadAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in sead, out AirOpsFlightProfileMode seadMode);
+        Expect(seadMode == AirOpsFlightProfileMode.StandoffHigh && seadAlt >= 32000f,
+            $"SEAD Kh-58 must stay StandoffHigh honoring TypicalFiringAlt, got mode={seadMode} alt={seadAlt}");
+
+        // Taifun Kh-59 (21.6 nmi, min 165 ft, max 16,400 ft) vs 90 nmi SAM:
+        // - High cruise far outside SAM edge (clearance = 60 nmi > lead ~21.5 nmi)
+        var kh59Far = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 150f, 21.6f, 90f, true, 60f, 25000f, 200f, 165f, 16400f, -1f);
+        float kh59FarAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh59Far, out AirOpsFlightProfileMode kh59FarMode);
+        Expect(kh59FarMode == AirOpsFlightProfileMode.PenetratingHiLoLoHi && kh59FarAlt == 25000f,
+            $"Kh-59 far outside SAM must cruise high, got mode={kh59FarMode} alt={kh59FarAlt}");
+
+        // - Dive low just outside SAM edge (clearance = 12 nmi <= lead ~21.5 nmi)
+        var kh59Edge = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 102f, 21.6f, 90f, true, 12f, 25000f, 200f, 165f, 16400f, -1f);
+        float kh59EdgeAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh59Edge, out _);
+        Expect(kh59EdgeAlt <= 400f, $"Kh-59 entering SAM edge must dive low, got {kh59EdgeAlt}");
+
+        // - Kh-29T (minLaunchAlt 650 ft) inside release range must lift floor above 650 ft
+        var kh29Release = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 15f, 16.2f, 25f, true, -10f, 25000f, 200f, 650f, 35000f, 33000f);
+        float kh29RelAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh29Release, out _);
+        Expect(kh29RelAlt >= 800f && kh29RelAlt <= 1200f,
+            $"Kh-29T inside release envelope must respect MinLaunchAltitude 650 ft + margin, got {kh29RelAlt}");
+
+        // - Kh-59 against undefended ship inside approach range clamps below MaxLaunchAlt (16,400 ft)
+        var kh59NoSam = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 25f, 21.6f, 0f, false, float.MaxValue, 25000f, 200f, 165f, 16400f, -1f);
+        float kh59NoSamAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in kh59NoSam, out _);
+        Expect(kh59NoSamAlt <= 15900f && kh59NoSamAlt >= 15000f,
+            $"Kh-59 vs undefended target must descend below 16,400 ft max launch alt, got {kh59NoSamAlt}");
+
+        // Egress: penetrating aircraft stays low inside SAM bubble, climbs to cruise once >= 5 nmi outside
+        var egressIn = new AirOpsEgressProfileInput(true, 2f, 200f, 25000f);
+        float egressInAlt = AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egressIn, out bool climbIn);
+        Expect(!climbIn && egressInAlt == 200f, $"Penetrating aircraft inside SAM egress must stay low, got {egressInAlt} climb={climbIn}");
+
+        var egressOut = new AirOpsEgressProfileInput(true, 6f, 200f, 25000f);
+        float egressOutAlt = AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egressOut, out bool climbOut);
+        Expect(climbOut && egressOutAlt == 25000f, $"Penetrating aircraft outside SAM egress must climb to cruise, got {egressOutAlt} climb={climbOut}");
+
+        var egressHigh = new AirOpsEgressProfileInput(true, -20f, 28000f, 28000f);
+        float egressHighAlt = AirOpsFlightProfileMath.ComputeEgressAltitudeFt(in egressHigh, out bool climbHigh);
+        Expect(climbHigh && egressHighAlt == 28000f, $"Standoff high aircraft must stay high on egress, got {egressHighAlt} climb={climbHigh}");
+
+        // Boundary NaN check
+        var nanInput = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Bomb, float.NaN, float.NaN, float.NaN, true, float.NaN, float.NaN);
+        float nanAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in nanInput, out _);
+        Expect(float.IsFinite(nanAlt) && nanAlt >= 50f, $"NaN ingress input produced invalid altitude {nanAlt}");
+        Console.WriteLine("PASS: AirOpsFlightProfileMath Hi-Lo-Lo-Hi, weapon envelopes, egress, and NaN safety");
+    }
+
+    private static void CheckThreatRoutingAndCoordinationMath()
+    {
+        // Option A umbrella clustering: Bunker Hill (90 nmi) <-> Forrestal (~88 nmi) merge into one package.
+        Expect(AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(88.0f, 90.0f, 4.5f),
+            "Bunker Hill (90 nmi) and Forrestal (88 nmi) must merge into one strike cluster.");
+        Expect(!AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(95.0f, 90.0f, 4.5f),
+            "Ships 95 nmi apart outside 90 nmi SAM umbrella must not merge.");
+        Expect(AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(20.0f, 0f, 0f),
+            "Undefended ships within 25 nmi close cluster radius must merge.");
+        Expect(AirOpsThreatRoutingMath.ComputeUmbrellaClusterRadiusNm(88.0f, 4) == 91.0f,
+            "Umbrella cluster radius must pad max sibling distance by +3 nmi.");
+
+        // Short-range penetrating AShM scrubbed when standoff missile exists vs BOTH MediumAreaSam and HeavyAreaSam.
+        Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must be held/scrubbed vs 90 nmi HeavyAreaSam when Kh-22 standoff exists.");
+        Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 20f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must be held/scrubbed vs 20 nmi MediumAreaSam (unidentified Bunker Hill) when Kh-22 standoff exists.");
+        Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 25f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must be held/scrubbed vs 25 nmi MediumAreaSam (Kidd) when Kh-22 standoff exists.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.HeavyAreaSam, 90f, 250f, packageHasViableStandoffMissile: true),
+            "Kh-22 (250 nmi) must NOT be held/scrubbed vs 90 nmi HeavyAreaSam.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 20f, 250f, packageHasViableStandoffMissile: true),
+            "Kh-22 (250 nmi) must NOT be held/scrubbed vs MediumAreaSam.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 20f, 65f, packageHasViableStandoffMissile: true),
+            "AGM-84C (65 nmi) must NOT be held/scrubbed vs MediumAreaSam.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.PointDefense, 8f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must NOT be held vs PointDefense-only targets.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, packageHasViableStandoffMissile: false),
+            "ShouldHoldShortRangePenetratingAshm must return false when no standoff missile exists.");
+
+        // Regression 4: Jammer corridor stays on jammer's own launch side (never flips to opposite-side airbase).
+        float jamSameSide = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 55f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamSameSide - 55f) < 0.01f,
+            $"Same-hemisphere main wing (55 deg vs 35 deg anchor) must align corridor, got {jamSameSide}.");
+        float jamOppositeRejected = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 248f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamOppositeRejected - 35f) < 0.01f,
+            $"Opposite-hemisphere parent airbase (248 deg vs 35 deg NE anchor) MUST be rejected, got {jamOppositeRejected}.");
+        float jamBoundary90 = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 125f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamBoundary90 - 125f) < 0.01f,
+            $"Exact 90 deg hemisphere boundary must align, got {jamBoundary90}.");
+        float jamBoundary91 = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 126f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamBoundary91 - 35f) < 0.01f,
+            $"91 deg outside hemisphere must hold anchor bearing, got {jamBoundary91}.");
+        float jamNoCandidate = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 248f, hasCandidateMainWing: false);
+        Expect(Math.Abs(jamNoCandidate - 35f) < 0.01f,
+            $"No same-side candidate must hold jammer anchor bearing (35 deg), got {jamNoCandidate}.");
+
+        // Jammer standoff hold/push logic:
+        float jamFar = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+            248f, 90f, 158f, hasKnownSam: true, out bool holdFar);
+        Expect(!holdFar && Math.Abs(jamFar - 105f) < 0.01f,
+            $"Carrier-launched jammer at 248 nmi must advance to 105 nmi (90+15), got {jamFar} hold={holdFar}.");
+        float jamAtStandoff = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+            112f, 90f, 22f, hasKnownSam: true, out bool holdAtStandoff);
+        Expect(holdAtStandoff && Math.Abs(jamAtStandoff - 112f) < 0.01f,
+            $"Jammer already in standoff band outside SAM (112 nmi, clr=22) must hold, got {jamAtStandoff} hold={holdAtStandoff}.");
+        float jamInsideSam = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+            65f, 90f, -25f, hasKnownSam: true, out bool holdInside);
+        Expect(!holdInside && Math.Abs(jamInsideSam - 105f) < 0.01f,
+            $"Jammer inside 90 nmi SAM (65 nmi) must pull back to 105 nmi, got {jamInsideSam} hold={holdInside}.");
+
+        // Regression 5: Aircraft contacts (e.g. F-14A 38 nmi AAMs) must NEVER enter SAM-bubble scans.
+        Expect(!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: false, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: true, isHostile: true),
+            "Hostile classified Aircraft must be excluded from SAM bubble / clearance checks.");
+        Expect(AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: true, isHostile: true),
+            "Hostile classified Vessel must be included in SAM bubble checks.");
+        Expect(AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: false, isLandUnit: true, isDestroyed: false, isDormant: false, isClassified: true, isHostile: true),
+            "Hostile classified LandUnit must be included in SAM bubble checks.");
+        Expect(!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: true, isClassified: true, isHostile: true),
+            "Dormant Vessel track must be excluded from SAM bubble checks.");
+        Expect(!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: false, isHostile: true),
+            "Unclassified Vessel track must be excluded from SAM bubble checks.");
+
+        // Regression 6: Non-raider filtering, Alert-5 burst cap, and CAP posture hysteresis/cooldown.
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, isHelicopter: true, false, false, 100f, 500f, 800f, 10f),
+            "Helicopters must never trigger Alert-5 scrambles.");
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, isSupportRole: true, false, 100f, 500f, 800f, 10f),
+            "AEW/Tanker/MPA/EW support aircraft must never trigger Alert-5 scrambles.");
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, isReconLoadout: true, 100f, 500f, 800f, 10f),
+            "Recon-loadout aircraft must never trigger Alert-5 scrambles.");
+        Expect(AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, false, 200f, 500f, 100f, 30f),
+            "Inbound hostile raider inside defense zone must trigger Alert-5.");
+        Expect(!AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, false, 200f, 500f, 100f, 120f),
+            "Outbound hostile fighter far outside close radius must not trigger Alert-5.");
+
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 1, availableFighters: 6) == 1,
+            "1 unmatched threat should scramble at most 1 interceptor.");
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 2, availableFighters: 6) == 2,
+            "2 unmatched threats should scramble a 2-ship section.");
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 6, availableFighters: 6) == 2,
+            "Per-trigger scramble burst must cap at 2 jets per trigger pass.");
+        Expect(AirOpsCapAndAlertMath.ComputeInterceptBurstCap(unmatchedThreats: 2, availableFighters: 1) == 1,
+            "Burst cap must respect scarce available fighters.");
+
+        // Hysteresis / cooldown prevents CAP_POSTURE_REDUCE <-> CAP_EMERGENCY_ESCALATE thrashing.
+        var capBase = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            false, 0, 2, false, false, 0.0, -1.0, -1.0, -1.0, 120f, out int capNext);
+        Expect(capBase == CapPostureAction.Baseline && capNext == 2, "Initial CAP must set Baseline.");
+        var capCloseHold = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 2, 6, hasInboundMissile: false, hasCloseHostileAir: true, 15.0, 0.0, 15.0, -1.0, 120f, out capNext);
+        Expect(capCloseHold == CapPostureAction.Hold && capNext == 2,
+            "Close-air emergency within 60s cooldown must Hold to avoid rapid oscillation.");
+        var capCloseEsc = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 2, 6, hasInboundMissile: false, hasCloseHostileAir: true, 65.0, 0.0, 15.0, -1.0, 120f, out capNext);
+        Expect(capCloseEsc == CapPostureAction.EmergencyEscalate && capNext == 6,
+            "Close-air emergency after 60s cooldown must escalate.");
+        var capMslEsc = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 2, 6, hasInboundMissile: true, hasCloseHostileAir: false, 5.0, 0.0, -1.0, -1.0, 120f, out capNext);
+        Expect(capMslEsc == CapPostureAction.EmergencyEscalate && capNext == 6,
+            "Inbound missile emergency must ALWAYS bypass emergency cooldown immediately.");
+        var capRedEarly = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 6, 4, false, false, 150.0, 65.0, -1.0, 100.0, 120f, out capNext);
+        Expect(capRedEarly == CapPostureAction.Hold && capNext == 6,
+            "CAP reduce before reduce cooldown/persistence (180s) must Hold.");
+        var capRedReady = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 6, 4, false, false, 290.0, 65.0, -1.0, 100.0, 120f, out capNext);
+        Expect(capRedReady == CapPostureAction.ScheduledReduce && capNext == 4,
+            "CAP reduce >= 2 after persistence & cooldown must reduce cleanly.");
+        var capRedTiny = AirOpsCapAndAlertMath.EvaluateCapPostureTransition(
+            true, 4, 3, false, false, 400.0, 65.0, -1.0, 100.0, 120f, out capNext);
+        Expect(capRedTiny == CapPostureAction.Hold && capNext == 4,
+            "1-fighter drop below hysteresis count (2) must Hold.");
+
+        // Regression 7: Mid-transit RequiredSupportFailed abort vs. committed/standoff press-on.
+        Expect(AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, true, 0f, 90f, true, 40f),
+            "Penetrating Bomb outside HeavyAreaSam with failed support must abort RTB.");
+        Expect(AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, true, 21.6f, 90f, true, 30f),
+            "Short-range AS-13 (21.6 nmi) outside 90 nmi SAM with failed support must abort RTB.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, true, 0f, 90f, true, -5f),
+            "Already-committed Bomb inside SAM envelope must press the attack.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Missile, AirOpsSamThreatTier.HeavyAreaSam, true, 250f, 90f, true, 40f),
+            "Standoff Kh-22 (250 nmi >= 90 nmi) must press on despite support failure.");
+        Expect(!AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(
+            AirOpsStrikeKind.Sead, AirOpsSamThreatTier.HeavyAreaSam, true, 80f, 90f, true, 40f),
+            "SEAD wing must never abort itself for missing support.");
+
+        // Regression 8: Capability flags, 1.0x standoff ratio, low-ceiling cruise-then-descend, glide bombs.
+        Expect(AirOpsCapAndAlertMath.IsSeadLoadoutCapable(true) && !AirOpsCapAndAlertMath.IsSeadLoadoutCapable(false),
+            "SEAD capability check must reflect _hasARM flag (not hardcoded loadout name).");
+        Expect(AirOpsCapAndAlertMath.IsEwLoadoutCapable(true) && !AirOpsCapAndAlertMath.IsEwLoadoutCapable(false),
+            "EW capability check must reflect offensive/universal ECM flag.");
+
+        Expect(AirOpsFlightProfileMath.StandoffRangeRatioThreshold == 1.0f,
+            "StandoffRangeRatioThreshold must be 1.0x SAM range.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Missile, 195f, 215f, 0f) == AirOpsFlightProfileMode.PenetratingHiLoLoHi,
+            "195 nmi missile vs 215 nmi Workshop SAM (<1.0x) must NOT stay StandoffHigh inside SAM.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Missile, 215f, 215f, 0f) == AirOpsFlightProfileMode.StandoffHigh,
+            "215 nmi missile vs 215 nmi SAM (==1.0x) must classify StandoffHigh.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Bomb, 60f, 50f, 0f) == AirOpsFlightProfileMode.StandoffHigh,
+            "Standoff glide bomb (60 nmi >= 50 nmi SAM) must classify StandoffHigh.");
+        Expect(AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Bomb, 5f, 50f, 0f) == AirOpsFlightProfileMode.PenetratingHiLoLoHi,
+            "Conventional dumb bomb (5 nmi) must remain PenetratingHiLoLoHi.");
+
+        // Low-MaxLaunchAltitude standoff missile cruises high outside release corridor, descends near release.
+        var lowCeilFar = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 200f, 120f, 90f, true, 110f, 30000f, 200f, 100f, 2000f, -1f);
+        float lowCeilFarAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in lowCeilFar, out AirOpsFlightProfileMode lcMode);
+        Expect(lcMode == AirOpsFlightProfileMode.StandoffHigh && lowCeilFarAlt == 30000f,
+            $"Low-ceiling standoff missile far outside release corridor must cruise high (30000 ft), got {lowCeilFarAlt}.");
+        var lowCeilNear = new AirOpsIngressProfileInput(
+            AirOpsStrikeKind.Missile, 125f, 120f, 90f, true, 35f, 30000f, 200f, 100f, 2000f, -1f);
+        float lowCeilNearAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in lowCeilNear, out _);
+        Expect(lowCeilNearAlt <= 1800f && lowCeilNearAlt >= 100f,
+            $"Low-ceiling standoff missile entering release corridor must descend below max launch alt, got {lowCeilNearAlt}.");
+
+        // Pure fighter role + Recon loadout exclusion.
+        Expect(AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, "AirToAir"),
+            "Fighter with AirToAir must be eligible.");
+        Expect(!AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, "Recon"),
+            "Fighter with Recon loadout must be excluded from CAP/Alert-5/escorts.");
+        Expect(!AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(false, "AirToAir"),
+            "Non-fighter (e.g. wp_taifun Bomber/SEAD) must be excluded from CAP/Alert-5/escorts.");
+        Expect(!AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(false, "Recon"),
+            "wp_taifun Recon loadout must be excluded.");
+
+        // Real per-weapon speed estimate (Kh-22 max=2400/term=1550 -> 1975 kt; AGM-84 max=540 -> 459 kt).
+        float kh22Kt = AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(2400f, 1550f);
+        Expect(Math.Abs(kh22Kt - 1975f) < 1f, $"Kh-22 avg speed expected 1975 kt, got {kh22Kt}");
+        float harpoonKt = AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(540f, 0f);
+        Expect(harpoonKt >= 450f && harpoonKt <= 500f, $"AGM-84 avg speed expected ~459 kt, got {harpoonKt}");
+        Expect(AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(float.NaN, -1f, 550f) == 550f,
+            "NaN weapon speed must sanitize to fallback 550 kt.");
+
+        // Lateral threat-bubble avoidance (+15 nmi margin): segment (0,0) -> (0,220) blocked by (0,100) r=90.
+        var bubbles = new[] { new ThreatBubble2D(0f, 100f, 90f) };
+        var wpX = new float[4];
+        var wpZ = new float[4];
+        int detCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+            0f, 0f, 0f, 220f, bubbles, 1, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+            allowGoalInsideBubble: false, wpX, wpZ, 4);
+        Expect(detCount >= 1 && detCount <= 2, $"Expected 1-2 sweeping detour waypoints around 90 nmi bubble, got {detCount}");
+        float wpDist = (float)Math.Sqrt(wpX[0] * wpX[0] + (wpZ[0] - 100f) * (wpZ[0] - 100f));
+        Expect(wpDist >= 105f, $"Detour waypoint must clear 90+15=105 nmi margin, got {wpDist:0.0} nmi");
+
+        // Regression 1: Near-side WP_Transition_End bearing (target -> base side, never far side).
+        float baseToTarget = 225f;
+        float targetToBase = 45f; // exact inverse (NE of target)
+        float nearLeft = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(targetToBase, -45f);
+        float nearRight = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(targetToBase, 45f);
+        float nearZero = AirOpsThreatRoutingMath.ComputeNearSideApproachBearingDeg(targetToBase, 0f);
+        Expect(Math.Abs(nearZero - 45f) < 0.01f && Math.Abs(nearZero - baseToTarget) > 170f,
+            $"Near-side approach bearing must stay on NE side (45 deg), never far SW (225 deg); got {nearZero}");
+        Expect(Math.Abs(nearLeft - 0f) < 0.01f && Math.Abs(nearRight - 90f) < 0.01f,
+            $"Near-side flank offsets must fan around 45 deg (0/90 deg); got {nearLeft}/{nearRight}");
+
+        // Regression 2: Multi-overlapping SAM cluster (Bunker Hill 90 + Kidd 25 + Knox 4.5 + Forrestal 4.5)
+        // must collapse to a clean monotonic 1-2 waypoint arc outside +15 nmi with zero hairpin doubling-back.
+        var overlapping = new[]
+        {
+            new ThreatBubble2D(0f, 120f, 90f),      // Bunker Hill
+            new ThreatBubble2D(12f, 129f, 25f),     // Kidd
+            new ThreatBubble2D(10f, 115f, 4.5f),    // Knox
+            new ThreatBubble2D(-58f, 54f, 4.5f)     // Forrestal (SW)
+        };
+        int ovCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+            0f, 0f, 0f, 260f, overlapping, overlapping.Length, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+            allowGoalInsideBubble: false, wpX, wpZ, 4);
+        Expect(ovCount >= 1 && ovCount <= 2,
+            $"Overlapping SAM cluster must produce 1-2 clean sweeping waypoints, got {ovCount}");
+        float prevX = 0f, prevZ = 0f;
+        for (int i = 0; i < ovCount; i++)
+        {
+            float dx = wpX[i] - prevX;
+            float dz = wpZ[i] - prevZ;
+            float gdx = 0f - prevX;
+            float gdz = 260f - prevZ;
+            Expect(dx * gdx + dz * gdz > 0f,
+                $"Detour waypoint {i} ({wpX[i]:0.0},{wpZ[i]:0.0}) doubled back (non-monotonic)!");
+            prevX = wpX[i];
+            prevZ = wpZ[i];
+        }
+        // Penetrating striker (allowGoalInsideBubble=true) into Bunker Hill near-side release point
+        // must fly straight in with 0 hairpin detour loops.
+        int penCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+            120f, 140f, 25f, 145f, overlapping, overlapping.Length, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+            allowGoalInsideBubble: true, wpX, wpZ, 4);
+        Expect(penCount == 0,
+            $"Penetrating Ko-45 approaching its near-side release corridor inside Bunker Hill must take 0 detours, got {penCount}");
+
+        // Regression 3: Same-side / closest-axis Jam base selection (NE carriers ahead of distant SW land airbase).
+        int cmpCarrierVsLand = AirOpsThreatRoutingMath.CompareSupportBasePriority(
+            distANm: 255f, targetToBaseABearingDeg: 35f,   // Vilnius NE
+            distBNm: 390f, targetToBaseBBearingDeg: 245f,  // Olenya/Cam Ranh SW
+            preferredTargetToStrikerBearingDeg: 35f, hasPreferredBearing: true);
+        Expect(cmpCarrierVsLand < 0,
+            $"NE carrier Ko-45E EW must sort ahead of distant SW Tu-16P airbase (got {cmpCarrierVsLand}).");
+        int cmpSameSideCloser = AirOpsThreatRoutingMath.CompareSupportBasePriority(
+            distANm: 250f, targetToBaseABearingDeg: 25f,   // closer NE carrier
+            distBNm: 280f, targetToBaseBBearingDeg: 35f,   // slightly farther NE carrier
+            preferredTargetToStrikerBearingDeg: 35f, hasPreferredBearing: true);
+        Expect(cmpSameSideCloser < 0,
+            $"Closer same-side carrier must sort ahead (got {cmpSameSideCloser}).");
+
+        // Verify PushPointOutsideBubbles pushes an orbit inside bubble out beyond r+15 nmi.
+        float ox = 0f, oz = 150f;
+        bool moved = AirOpsThreatRoutingMath.PushPointOutsideBubbles(
+            ref ox, ref oz, 0f, -1f, bubbles, 1, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+        Expect(moved && (float)Math.Sqrt(ox * ox + (oz - 100f) * (oz - 100f)) >= 105f,
+            $"Orbit inside bubble must push beyond 105 nmi, got moved={moved} ({ox:0.0},{oz:0.0})");
+
+        // Radar EMCON gate.
+        Expect(AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(100f, 21.6f, false, 99f, true),
+            "Striker outside weapon release range must keep radar silent.");
+        Expect(AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true),
+            "Striker holding valid plotted track (<=20 nmi error) must keep radar silent.");
+        Expect(!AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, false, 99f, true),
+            "Striker inside release range with no plotted track may turn radar on to acquire.");
+
+        // TOT pacing & IP hold.
+        Expect(AirOpsThreatRoutingMath.EvaluateTotPacing(40f, 1000.0, 2200.0, 420f, 20f, true) == TotPacingCommand.HoldIp,
+            "Early striker approaching SAM edge must HoldIp outside threat bubble.");
+        Expect(AirOpsThreatRoutingMath.EvaluateTotPacing(80f, 1000.0, 1400.0, 420f, 80f, true) == TotPacingCommand.Max,
+            "Late striker needing >1.28x cruise must command Max.");
+
+        // Synchronized salvo release gate + safety timeout.
+        Expect(AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1000.0, 1300.0, 120f),
+            "Early wing at release window -180s must hold salvo.");
+        Expect(!AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1170.0, 1300.0, 120f),
+            "Wing within 15s of scheduled release (1180s) must fire.");
+        Expect(!AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1700.0, 1300.0, 120f),
+            "Stuck wing past TOT+300s must time out and release (never hang forever).");
+
+        // Standoff release distance (never blind 25 nmi when Kh-22 can fire outside 90 nmi SAM).
+        float kh22Rel = AirOpsThreatRoutingMath.ComputeStandoffReleaseDistanceNm(250f, 90f, isStandoffHighProfile: true);
+        Expect(kh22Rel >= 105f && kh22Rel <= 235f,
+            $"Kh-22 vs 90 nmi SAM must release outside 105 nmi without diving to 25 nmi, got {kh22Rel}");
+
+        // Zero-GC allocation check on hot math loops.
+        var gcBubbles = new[] { new ThreatBubble2D(0f, 100f, 90f), new ThreatBubble2D(40f, 120f, 50f) };
+        var gx = new float[4];
+        var gz = new float[4];
+        for (int w = 0; w < 64; w++)
+        {
+            AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(0f, 0f, 0f, 240f, gcBubbles, 2, 15f, false, gx, gz, 4);
+            AirOpsThreatRoutingMath.EvaluateTotPacing(40f, 1000.0, 1400.0, 420f, 25f, true);
+            AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true);
+        }
+        long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(0f, 0f, 0f, 240f, gcBubbles, 2, 15f, false, gx, gz, 4);
+            AirOpsThreatRoutingMath.EvaluateTotPacing(40f, 1000.0, 1400.0, 420f, 25f, true);
+            AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true);
+            AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1100.0, 1300.0, 120f);
+            AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, true);
+            AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(AirOpsSamThreatTier.MediumAreaSam, 20f, 21.6f, true);
+            AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(35f, 248f, true);
+            AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(112f, 90f, 22f, true, out _);
+            AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(false, false, false, false, true, true);
+            AirOpsCapAndAlertMath.IsUrgentAirRaidCandidate(true, false, false, false, 200f, 500f, 100f, 30f);
+            AirOpsCapAndAlertMath.ComputeInterceptBurstCap(2, 6);
+            AirOpsCapAndAlertMath.EvaluateCapPostureTransition(true, 6, 4, false, false, 200.0, 65.0, -1.0, 100.0, 120f, out _);
+            AirOpsTotAndMarshalMath.ShouldAbortMidTransitForSupportFailure(AirOpsStrikeKind.Bomb, AirOpsSamThreatTier.HeavyAreaSam, true, 0f, 90f, true, 40f);
+            AirOpsFlightProfileMath.ClassifyProfileMode(AirOpsStrikeKind.Bomb, 60f, 50f, 0f);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
+        Expect(allocBytes == 0, $"AirOpsThreatRoutingMath hot loop allocated {allocBytes} B (expected 0 B).");
+
+        Console.WriteLine("PASS: Threat-bubble routing, umbrella clustering, standoff hold, pure-fighter filter, pacing & 0 B GC");
     }
 }

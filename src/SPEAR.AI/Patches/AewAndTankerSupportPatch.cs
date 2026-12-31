@@ -5,7 +5,9 @@ using System.Reflection;
 using AircraftStates;
 using HarmonyLib;
 using SeaPower;
+using SPEAR.AirOps;
 using SPEAR.Core;
+using SPEAR.Game;
 using UnityEngine;
 
 namespace SPEAR.Ai.Patches
@@ -14,8 +16,9 @@ namespace SPEAR.Ai.Patches
     /// Positions AEW stations aft/lateral (~155 deg off threat bearing, clamped 18-40 nm)
     /// instead of directly down threat bearing at 0.67 * _currentCAPRadius; lifts the player-only
     /// gate in Aircraft.TryStartEmergencyRefuel(); adds proactive pre-bingo top-off (~22% reserve
-    /// margin) for compatible AI aircraft; and auto-launches 1 AI tanker when a taskforce has
-    /// active AirStrike/CAP aircraft and an embarked tanker loadout. Zero allocations on hot paths.
+    /// margin) for compatible AI aircraft; coordinates aft CAP tankers with SPEAR.AirOps forward
+    /// strike tankers without double-launching; and recalls finished forward tankers aft.
+    /// Zero allocations on hot paths.
     /// </summary>
     [HarmonyPatch]
     internal static class AewAndTankerSupportPatch
@@ -25,6 +28,22 @@ namespace SPEAR.Ai.Patches
         private const double PreBingoCheckIntervalSec = 5.0;
         private const double PreBingoOrderCooldownSec = 30.0;
         private const float TankerOrbitAltFt = 22000f;
+        private const double RelocateEpsilonNm = 2.0;
+
+        private struct ForwardTankerAssignment
+        {
+            public int PackageId;
+            public int HomeAirbaseUid;
+            public bool IsLoneTanker;
+            public GeoPosition AftOrbitPos;
+            public bool HasAftOrbitPos;
+        }
+
+        private struct PendingForwardTankerEntry
+        {
+            public LaunchTaskParameters Ltp;
+            public ForwardTankerAssignment Assignment;
+        }
 
         private static readonly AccessTools.FieldRef<AI, ObjectBase> RefAiBaseObject =
             CreateFieldRef<AI, ObjectBase>("_baseObject");
@@ -32,9 +51,15 @@ namespace SPEAR.Ai.Patches
             CreateFieldRef<Aircraft, float>("_reserveFuelKg");
         private static readonly AccessTools.FieldRef<Aircraft, float> RefFuelPerKmCruise =
             CreateFieldRef<Aircraft, float>("_fuelPerKmCruise");
+        private static readonly AccessTools.FieldRef<Spawn, FlightDeckTask> RefSpawnFlightDeckTask =
+            CreateFieldRef<Spawn, FlightDeckTask>("_flightDeckTask");
 
         private static readonly Dictionary<int, double> _lastPreBingoCheckTime = new Dictionary<int, double>(64);
         private static readonly Dictionary<int, double> _lastPreBingoOrderTime = new Dictionary<int, double>(64);
+        private static readonly Dictionary<int, ForwardTankerAssignment> _forwardTankerAssignments =
+            new Dictionary<int, ForwardTankerAssignment>(8);
+        private static readonly List<PendingForwardTankerEntry> _pendingForwardTankers =
+            new List<PendingForwardTankerEntry>(8);
         private static double _lastGlobalTime = -1.0;
 
         private static AccessTools.FieldRef<T, TField> CreateFieldRef<T, TField>(string name)
@@ -47,13 +72,22 @@ namespace SPEAR.Ai.Patches
         {
             _lastPreBingoCheckTime.Clear();
             _lastPreBingoOrderTime.Clear();
+            _forwardTankerAssignments.Clear();
+            _pendingForwardTankers.Clear();
             _lastGlobalTime = -1.0;
+        }
+
+        internal static void SyncMissionClockWithoutReset(double now)
+        {
+            if (!double.IsNaN(now) && !double.IsInfinity(now))
+                _lastGlobalTime = now;
         }
 
         internal static void RemoveUnit(int unitId)
         {
             _lastPreBingoCheckTime.Remove(unitId);
             _lastPreBingoOrderTime.Remove(unitId);
+            _forwardTankerAssignments.Remove(unitId);
         }
 
         private static void CheckClockReset(double now)
@@ -94,9 +128,24 @@ namespace SPEAR.Ai.Patches
             Vector3 offset = new Vector3(0f, 0f, aewRangeUnity);
             offset = Quaternion.AngleAxis(aewBearingDeg, Vector3.up) * offset;
 
+            if (__instance._baseObject._taskforce != null &&
+                __instance._baseObject._taskforce != Globals._playerTaskforce)
+            {
+                GeoPosition rawAew = __instance._baseObject._geoPosition.GeoOffsetByDistanceOnHeading(
+                    aewRangeUnity / UnityPerNmi, aewBearingDeg);
+                GeoPosition safeAew = SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.ProjectPointOutsideKnownSamBubbles(
+                    __instance._baseObject._taskforce, rawAew, __instance._baseObject._geoPosition,
+                    AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                float safeDistNm = (float)__instance._baseObject._geoPosition.GetDistance(safeAew) / UnityPerNmi;
+                float safeBrg = __instance._baseObject._geoPosition.HeadingToPosition(safeAew);
+                if (safeDistNm > 0.1f && float.IsFinite(safeDistNm) && float.IsFinite(safeBrg))
+                {
+                    offset = Quaternion.AngleAxis(safeBrg, Vector3.up) * new Vector3(0f, 0f, safeDistNm * UnityPerNmi);
+                }
+            }
+
             if (unit is Aircraft aircraft && aircraft.Ap != null)
             {
-                // Preserve high-altitude AEW horizon (typically 25-30 kft) without exceeding cruise ceiling.
                 float cruiseFt = aircraft.Ap._cruiseAltitudeFeet;
                 offset.y = (cruiseFt > 0f ? cruiseFt : 25000f) * FeetToUnityY;
             }
@@ -186,7 +235,7 @@ namespace SPEAR.Ai.Patches
         }
 
         // -----------------------------------------------------------------
-        // 3. Proactive AI pre-bingo top-off (~22% reserve margin)
+        // 3. Proactive AI pre-bingo top-off (~22% reserve margin) + forward tanker recall
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(Aircraft), nameof(Aircraft.OnFixedUpdate))]
         [HarmonyPostfix]
@@ -209,12 +258,6 @@ namespace SPEAR.Ai.Patches
 
             if (__instance.ActiveRefuelTask != null || __instance.Ap == null || __instance._taskforce == null)
                 return;
-            // Never pull an active tanker serving receivers away to daisy-chain refuel another tanker.
-            if (__instance.IsTankerRefueling || __instance.TankerHasInbound)
-                return;
-
-            if (_lastPreBingoOrderTime.TryGetValue(uid, out double lastOrder) && (now - lastOrder) < PreBingoOrderCooldownSec)
-                return;
 
             IState curState = __instance.StateMachine?.CurrentState;
             if (curState is AdvancedMissileEvasion || curState is BingoFuel || curState is AircraftStates.ReturnToBase)
@@ -224,11 +267,45 @@ namespace SPEAR.Ai.Patches
             if (order != null && (order.OrderType == Order.Type.Refuel || order.OrderType == Order.Type.ReturnToBase || order.OrderType == Order.Type.Land))
                 return;
 
+            // Recall finished forward tankers once no receiver is plugged in or inbound.
+            if (_forwardTankerAssignments.TryGetValue(uid, out ForwardTankerAssignment assignment))
+            {
+                if (!__instance.IsTankerRefueling && !__instance.TankerHasInbound &&
+                    !IsPackageActiveInTaskforce(__instance._taskforce, assignment.PackageId))
+                {
+                    ObjectBase homeBase = FindUnitByUidInTaskforce(__instance._taskforce, assignment.HomeAirbaseUid);
+                    bool recalled = TryRecallTankerToAftOrbit(
+                        __instance, homeBase, assignment.AftOrbitPos, assignment.HasAftOrbitPos);
+                    if (recalled)
+                    {
+                        _forwardTankerAssignments.Remove(uid);
+                        float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(Globals._currentDificulty);
+                        AiEfficiencyTelemetry.RecordOperationalDecision(
+                            __instance._taskforce,
+                            __instance.DisplayNameShort ?? __instance.name,
+                            AiDecisionDomain.OperationalTanker,
+                            assignment.IsLoneTanker ? "TANKER_LONE_RECALL_AFT" : "TANKER_FORWARD_RECALL_AFT",
+                            actualLatencySec: -1.0,
+                            targetBudgetSec: cadenceSec,
+                            Globals._currentDificulty,
+                            $"Package {assignment.PackageId} finished; returning tanker to aft orbit");
+                        AiPlugin.Log?.LogInfo(
+                            $"[AI] {__instance.getUIDAndName()}: package {assignment.PackageId} complete — returning tanker to aft orbit.");
+                    }
+                }
+            }
+
+            // Never pull an active tanker serving receivers away to daisy-chain refuel another tanker.
+            if (__instance.IsTankerRefueling || __instance.TankerHasInbound)
+                return;
+
+            if (_lastPreBingoOrderTime.TryGetValue(uid, out double lastOrder) && (now - lastOrder) < PreBingoOrderCooldownSec)
+                return;
+
             float maxFuelKg = __instance.Ap._maxFuel;
             float curFuelKg = __instance.Ap._currentFuelMass;
             float reserveKg = RefReserveFuelKg != null ? RefReserveFuelKg(__instance) : __instance.ReserveFuelKg;
 
-            // Fast threshold check before scanning friendly tankers.
             if (!AiSupportAndStrikeMath.ShouldTriggerPreBingoRefuel(
                 curFuelKg, reserveKg, maxFuelKg,
                 isInFlight: true,
@@ -255,7 +332,33 @@ namespace SPEAR.Ai.Patches
         }
 
         // -----------------------------------------------------------------
-        // 4. Auto-launch 1 AI tanker when taskforce has active AirStrike/CAP
+        // 4. Promote spawned forward tanker launch tasks into active tracking
+        // -----------------------------------------------------------------
+        [HarmonyPatch(typeof(Spawn), nameof(Spawn.onExit))]
+        [HarmonyPostfix]
+        private static void SpawnOnExitForwardTankerPostfix(Spawn __instance)
+        {
+            if (!AiPlugin.IsActive || _pendingForwardTankers.Count == 0 || __instance == null || RefSpawnFlightDeckTask == null)
+                return;
+
+            FlightDeckTask fdt = RefSpawnFlightDeckTask(__instance);
+            if (fdt?._ltp == null || !(fdt.Vehicle is Aircraft ac))
+                return;
+
+            for (int i = _pendingForwardTankers.Count - 1; i >= 0; i--)
+            {
+                if (ReferenceEquals(_pendingForwardTankers[i].Ltp, fdt._ltp))
+                {
+                    _forwardTankerAssignments[ac.UniqueID] = _pendingForwardTankers[i].Assignment;
+                    _pendingForwardTankers.RemoveAt(i);
+                    return;
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 5. Auto-launch 1 aft AI CAP tanker without double-launching
+        //    against AirOps dedicated forward strike tankers
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(AI), "CheckAEWLaunch")]
         [HarmonyPostfix]
@@ -268,7 +371,6 @@ namespace SPEAR.Ai.Patches
             if (airbase == null || airbase.IsDestroyed || airbase._taskforce == null || airbase._obp?._flightDeck == null)
                 return;
 
-            // Only AI taskforces auto-launch tankers.
             if (airbase._taskforce == Globals._playerTaskforce)
                 return;
 
@@ -276,26 +378,29 @@ namespace SPEAR.Ai.Patches
             if (deck.TotalVehiclesOnBoard() < 1)
                 return;
 
-            int activeStrikeOrCap = CountActiveStrikeOrCapAircraft(airbase._taskforce);
-            int airborneTankers = CountAirborneFriendlyTankers(airbase._taskforce);
-            int pendingTankers = CountPendingTankerLaunches(deck);
+            Taskforce tf = airbase._taskforce;
+            double now = GameTime.missionElapsedTime;
+            CheckClockReset(now);
 
-            if (activeStrikeOrCap == 0 || airborneTankers > 0 || pendingTankers > 0)
+            int activeStrikeOrCap = CountActiveStrikeOrCapAircraft(tf);
+            if (activeStrikeOrCap == 0)
                 return;
 
+            // Keep 1 aft CAP tanker separate from AirOps forward strike tankers when 2+ tankers exist.
+            int airborneAftTankers = CountAirborneFriendlyTankers(tf, excludeForwardAssigned: true);
+            int pendingAftTankers = CountPendingTankerLaunchesInTaskforce(tf, excludeForwardPending: true);
+            if (airborneAftTankers > 0 || pendingAftTankers > 0)
+                return;
+
+            // 1-tanker vs 2-tanker coordination: CreatePendingLaunchTask decrements vtob.Numbers/sq.Numbers
+            // immediately, so TryFindBestTankerLoadout naturally returns false when no unqueued tanker remains.
             if (!TryFindBestTankerLoadout(deck, out VehicleTypeOnBoard vtob, out Loadout loadout, out Squadron squadron))
                 return;
 
-            if (!AiSupportAndStrikeMath.ShouldLaunchAiTanker(activeStrikeOrCap, airborneTankers, pendingTankers, true))
+            if (!AiSupportAndStrikeMath.ShouldLaunchAiTanker(activeStrikeOrCap, airborneAftTankers, pendingAftTankers, true))
                 return;
 
-            float capRadiusNm = deck._currentCAPRadius / UnityPerNmi;
-            AiSupportAndStrikeMath.ComputeTankerOrbitOffsetNm(
-                deck._threatBearing, capRadiusNm, out float orbitBearingDeg, out float orbitRangeNm);
-
-            GeoPosition orbitPos = airbase._geoPosition.GeoOffsetByDistanceOnHeading(orbitRangeNm, orbitBearingDeg);
-            orbitPos._height = TankerOrbitAltFt * FeetToUnityY;
-
+            GeoPosition orbitPos = ComputeAftOrbitPos(airbase, out float orbitBearingDeg, out float orbitRangeNm);
             var ltp = new LaunchTaskParameters
             {
                 _missionType = FlightDeckTask.MissionType.None
@@ -303,16 +408,343 @@ namespace SPEAR.Ai.Patches
             ltp._waypoints.Add(orbitPos);
 
             PendingLaunchTask task = deck.createLaunchTask(vtob, loadout, squadron, squadron.Callsigns[0], ltp);
-            if (task != null && AiPlugin.Log != null)
+            if (task != null)
             {
-                AiPlugin.Log.LogInfo(
-                    $"[AI] {airbase.getUIDAndName()}: auto-launched tanker {vtob.DisplayName} ({loadout.Name}) to aft orbit {orbitBearingDeg:0} deg / {orbitRangeNm:0.0} nm.");
+                AiEfficiencyTelemetry.RecordOrderIssued(tf, airbase.UniqueID, now, isReplacementOrCancel: false);
+                if (AiPlugin.Log != null)
+                {
+                    AiPlugin.Log.LogInfo(
+                        $"[AI] {airbase.getUIDAndName()}: auto-launched aft tanker {vtob.DisplayName} ({loadout.Name}) to orbit {orbitBearingDeg:0} deg / {orbitRangeNm:0.0} nm.");
+                }
             }
         }
 
         // -----------------------------------------------------------------
-        // Helpers (zero-GC)
+        // Cross-pillar coordination helpers for SPEAR.AirOps (internal, zero-GC)
         // -----------------------------------------------------------------
+        internal static int CountAvailableCompatibleTankers(Taskforce tf, AerialRefuelingEquipment receiverEq = null)
+        {
+            if (tf == null)
+                return 0;
+
+            int total = CountAirborneCompatibleTankers(tf, receiverEq);
+            total += CountDeckCompatibleTankersForList(tf._taskforceVessels, receiverEq);
+            total += CountDeckCompatibleTankersForList(tf._taskforceLandUnits, receiverEq);
+            return total;
+        }
+
+        internal static Aircraft FindBestAirborneCompatibleTanker(
+            Taskforce tf,
+            AerialRefuelingEquipment receiverEq,
+            bool preferNonForward = false,
+            int excludeTankerUid = 0)
+        {
+            if (tf?._taskforceAircraft == null)
+                return null;
+
+            Aircraft best = null;
+            float bestUnclaimed = 0f;
+            bool bestIsFree = false;
+            List<ObjectBase> list = tf._taskforceAircraft;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!(list[i] is Aircraft tanker) || tanker.IsDestroyed || !tanker._isInFlight || tanker._obp == null)
+                    continue;
+                if (excludeTankerUid > 0 && tanker.UniqueID == excludeTankerUid)
+                    continue;
+
+                AerialRefuelingEquipment tankerEq = tanker._obp._aerialRefuelingEquipment;
+                if (tankerEq == null || !tankerEq.CanTanker)
+                    continue;
+                if (receiverEq != null && !AerialRefuelingEquipment.TryGetCompatibleSystem(tankerEq, receiverEq, out _))
+                    continue;
+
+                SupplySystem supply = SupplySystem.FindAerialRefuelSystem(tanker);
+                float unclaimed = supply?.Budget != null ? supply.Budget.UnclaimedKg : 0f;
+                if (unclaimed <= 0f)
+                    continue;
+
+                bool isFree = !_forwardTankerAssignments.ContainsKey(tanker.UniqueID);
+                if (preferNonForward && !isFree && bestIsFree)
+                    continue;
+
+                if (best == null || (preferNonForward && isFree && !bestIsFree) || unclaimed > bestUnclaimed)
+                {
+                    best = tanker;
+                    bestUnclaimed = unclaimed;
+                    bestIsFree = isFree;
+                }
+            }
+            return best;
+        }
+
+        internal static bool TryFindEmbarkedCompatibleTanker(
+            Taskforce tf,
+            AerialRefuelingEquipment receiverEq,
+            out ObjectBase bestBase,
+            out VehicleTypeOnBoard bestVtob,
+            out Loadout bestLoadout,
+            out Squadron bestSquadron)
+        {
+            bestBase = null;
+            bestVtob = null;
+            bestLoadout = null;
+            bestSquadron = null;
+            if (tf == null)
+                return false;
+
+            if (TryFindEmbarkedTankerInList(tf._taskforceVessels, receiverEq, ref bestBase, ref bestVtob, ref bestLoadout, ref bestSquadron))
+                return true;
+            return TryFindEmbarkedTankerInList(tf._taskforceLandUnits, receiverEq, ref bestBase, ref bestVtob, ref bestLoadout, ref bestSquadron);
+        }
+
+        internal static bool IsTankerAssignedForward(int tankerUid)
+        {
+            return tankerUid > 0 && _forwardTankerAssignments.ContainsKey(tankerUid);
+        }
+
+        internal static void RegisterPendingForwardTanker(
+            LaunchTaskParameters ltp,
+            int packageId,
+            int homeAirbaseUid,
+            bool isLoneTanker,
+            GeoPosition aftOrbitPos)
+        {
+            if (ltp == null || packageId <= 0)
+                return;
+
+            var assignment = new ForwardTankerAssignment
+            {
+                PackageId = packageId,
+                HomeAirbaseUid = homeAirbaseUid,
+                IsLoneTanker = isLoneTanker,
+                AftOrbitPos = aftOrbitPos,
+                HasAftOrbitPos = true
+            };
+
+            for (int i = 0; i < _pendingForwardTankers.Count; i++)
+            {
+                if (ReferenceEquals(_pendingForwardTankers[i].Ltp, ltp))
+                {
+                    _pendingForwardTankers[i] = new PendingForwardTankerEntry { Ltp = ltp, Assignment = assignment };
+                    return;
+                }
+            }
+            _pendingForwardTankers.Add(new PendingForwardTankerEntry { Ltp = ltp, Assignment = assignment });
+        }
+
+        internal static void RegisterActiveForwardTanker(
+            int tankerUid,
+            int packageId,
+            int homeAirbaseUid,
+            bool isLoneTanker,
+            GeoPosition aftOrbitPos)
+        {
+            if (tankerUid <= 0 || packageId <= 0)
+                return;
+
+            _forwardTankerAssignments[tankerUid] = new ForwardTankerAssignment
+            {
+                PackageId = packageId,
+                HomeAirbaseUid = homeAirbaseUid,
+                IsLoneTanker = isLoneTanker,
+                AftOrbitPos = aftOrbitPos,
+                HasAftOrbitPos = true
+            };
+        }
+
+        internal static bool IsAnyFriendlyCapOrRecoveryNearJoker(Taskforce tf)
+        {
+            if (tf?._taskforceAircraft == null)
+                return false;
+
+            List<ObjectBase> list = tf._taskforceAircraft;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!(list[i] is Aircraft ac) || ac.IsDestroyed || !ac._isInFlight || ac._unlimitedFuel || ac.Ap == null)
+                    continue;
+                if (ac._obp?._aerialRefuelingEquipment == null || !ac._obp._aerialRefuelingEquipment.CanReceive)
+                    continue;
+
+                bool isCap = ac.FormationStation != null &&
+                             (ac.FormationStation.Role == StationRole.CAP || ac.FormationStation.Role == StationRole.Intercept);
+                Order order = ac.CurrentOrder.Value;
+                bool isRecovering = ac.isLanding || ac.ActiveRefuelTask != null ||
+                                    (order != null && (order.OrderType == Order.Type.ReturnToBase || order.OrderType == Order.Type.Land));
+                bool isBingoState = ac.StateMachine?.CurrentState is BingoFuel;
+
+                if (!isCap && !isRecovering && !isBingoState)
+                    continue;
+                if (isBingoState)
+                    return true;
+
+                float maxFuelKg = ac.Ap._maxFuel;
+                float curFuelKg = ac.Ap._currentFuelMass;
+                float reserveKg = RefReserveFuelKg != null ? RefReserveFuelKg(ac) : ac.ReserveFuelKg;
+
+                if (reserveKg > 0f && curFuelKg <= reserveKg * 1.25f)
+                    return true;
+
+                if (AiSupportAndStrikeMath.ShouldTriggerPreBingoRefuel(
+                    curFuelKg, reserveKg, maxFuelKg,
+                    isInFlight: true,
+                    isUnlimitedFuel: false,
+                    isPlayerObject: false,
+                    isEvading: false,
+                    isRefueling: false,
+                    hasCompatibleTanker: true))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal static GeoPosition ComputeAftOrbitPos(ObjectBase airbase)
+        {
+            return ComputeAftOrbitPos(airbase, out _, out _);
+        }
+
+        internal static GeoPosition ComputeAftOrbitPos(ObjectBase airbase, out float orbitBearingDeg, out float orbitRangeNm)
+        {
+            FlightDeck deck = airbase?._obp?._flightDeck;
+            float threatBearing = deck != null ? deck._threatBearing : 361f;
+            float capRadiusNm = deck != null ? deck._currentCAPRadius / UnityPerNmi : 60f;
+            AiSupportAndStrikeMath.ComputeTankerOrbitOffsetNm(threatBearing, capRadiusNm, out orbitBearingDeg, out orbitRangeNm);
+
+            GeoPosition orbitPos = airbase != null
+                ? airbase._geoPosition.GeoOffsetByDistanceOnHeading(orbitRangeNm, orbitBearingDeg)
+                : GeoPosition.zero;
+            if (airbase?._taskforce != null && airbase._taskforce != Globals._playerTaskforce)
+            {
+                orbitPos = SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.ProjectPointOutsideKnownSamBubbles(
+                    airbase._taskforce, orbitPos, airbase._geoPosition, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+            }
+            orbitPos._height = TankerOrbitAltFt * FeetToUnityY;
+            return orbitPos;
+        }
+
+        internal static bool TryRelocateTankerOrbit(Aircraft tanker, GeoPosition orbitPos)
+        {
+            if (tanker == null || tanker.IsDestroyed || !tanker._isInFlight)
+                return false;
+            if (tanker.IsPlayerObject || tanker._playerCommandOverride || tanker.isLanding)
+                return false;
+            if (tanker.IsTankerRefueling || tanker.TankerHasInbound)
+                return false;
+
+            IState curState = tanker.StateMachine?.CurrentState;
+            if (curState is AdvancedMissileEvasion || curState is BingoFuel || curState is AircraftStates.ReturnToBase)
+                return false;
+
+            Order order = tanker.CurrentOrder.Value;
+            if (order != null && (order.OrderType == Order.Type.ReturnToBase ||
+                                  order.OrderType == Order.Type.Land ||
+                                  order.OrderType == Order.Type.Refuel))
+            {
+                return false;
+            }
+
+            if (tanker.CommandPosition.HasValue &&
+                (tanker.CommandPosition.Value.GetDistance(orbitPos) / UnityPerNmi) <= RelocateEpsilonNm)
+            {
+                return true;
+            }
+
+            if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                tanker, tanker._taskforce, orbitPos,
+                "WP_Tanker_Detour", "WP_Tanker_Orbit", (float)orbitPos._height,
+                allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+            {
+                tanker.RemoveWaypoints();
+                tanker.setWaypointTask(orbitPos, "WP_Tanker_Orbit");
+            }
+            AiEfficiencyTelemetry.RecordOrderIssued(
+                tanker._taskforce, tanker.UniqueID, GameTime.missionElapsedTime, isReplacementOrCancel: false);
+            return true;
+        }
+
+        internal static bool TryRecallTankerToAftOrbit(
+            Aircraft tanker,
+            ObjectBase homeAirbase,
+            GeoPosition fallbackAftOrbitPos,
+            bool hasFallbackAftOrbit)
+        {
+            if (tanker == null || tanker.IsDestroyed || !tanker._isInFlight)
+                return false;
+
+            GeoPosition aftPos;
+            if (homeAirbase != null && !homeAirbase.IsDestroyed && homeAirbase._obp?._flightDeck != null)
+                aftPos = ComputeAftOrbitPos(homeAirbase);
+            else if (hasFallbackAftOrbit)
+                aftPos = fallbackAftOrbitPos;
+            else
+                return false;
+
+            return TryRelocateTankerOrbit(tanker, aftPos);
+        }
+
+        // -----------------------------------------------------------------
+        // Private helpers (zero-GC)
+        // -----------------------------------------------------------------
+        private static bool IsPackageActiveInTaskforce(Taskforce tf, int packageId)
+        {
+            if (tf?._airStrikes == null || packageId <= 0)
+                return false;
+
+            for (int i = 0; i < tf._airStrikes.Count; i++)
+            {
+                AirStrike s = tf._airStrikes[i];
+                if (s == null || s._isFinished || s._retreating)
+                    continue;
+                if (AirOpsRuntimeState.TryGetPackageForStrike(s, out AtoPackageState pkg) &&
+                    pkg != null && pkg.PackageId == packageId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static ObjectBase FindUnitByUidInTaskforce(Taskforce tf, int uid)
+        {
+            if (tf == null || uid <= 0)
+                return null;
+            if (tf._taskforceVessels != null)
+            {
+                for (int i = 0; i < tf._taskforceVessels.Count; i++)
+                {
+                    ObjectBase v = tf._taskforceVessels[i];
+                    if (v != null && v.UniqueID == uid)
+                        return v;
+                }
+            }
+            if (tf._taskforceLandUnits != null)
+            {
+                for (int i = 0; i < tf._taskforceLandUnits.Count; i++)
+                {
+                    ObjectBase lu = tf._taskforceLandUnits[i];
+                    if (lu != null && lu.UniqueID == uid)
+                        return lu;
+                }
+            }
+            return null;
+        }
+
+        private static bool IsLtpTrackedAsForwardPending(LaunchTaskParameters ltp)
+        {
+            if (ltp == null || _pendingForwardTankers.Count == 0)
+                return false;
+
+            for (int i = 0; i < _pendingForwardTankers.Count; i++)
+            {
+                if (ReferenceEquals(_pendingForwardTankers[i].Ltp, ltp))
+                    return true;
+            }
+            return false;
+        }
+
         private static Aircraft FindBestReachableCompatibleTanker(Aircraft receiver)
         {
             if (receiver?._taskforce?._taskforceAircraft == null)
@@ -380,7 +812,7 @@ namespace SPEAR.Ai.Patches
             return count;
         }
 
-        private static int CountAirborneFriendlyTankers(Taskforce tf)
+        private static int CountAirborneFriendlyTankers(Taskforce tf, bool excludeForwardAssigned)
         {
             if (tf._taskforceAircraft == null)
                 return 0;
@@ -389,6 +821,8 @@ namespace SPEAR.Ai.Patches
             for (int i = 0; i < tf._taskforceAircraft.Count; i++)
             {
                 if (!(tf._taskforceAircraft[i] is Aircraft ac) || ac.IsDestroyed || !ac._isInFlight)
+                    continue;
+                if (excludeForwardAssigned && _forwardTankerAssignments.ContainsKey(ac.UniqueID))
                     continue;
                 if (ac._obp?._aerialRefuelingEquipment != null && ac._obp._aerialRefuelingEquipment.CanTanker &&
                     SupplySystem.FindAerialRefuelSystem(ac) != null)
@@ -399,35 +833,274 @@ namespace SPEAR.Ai.Patches
             return count;
         }
 
-        private static int CountPendingTankerLaunches(FlightDeck deck)
+        private static int CountAirborneCompatibleTankers(Taskforce tf, AerialRefuelingEquipment receiverEq)
         {
-            if (deck.FlightDeckTasks == null)
+            if (tf._taskforceAircraft == null)
                 return 0;
 
             int count = 0;
-            for (int i = 0; i < deck.FlightDeckTasks.Count; i++)
+            for (int i = 0; i < tf._taskforceAircraft.Count; i++)
             {
-                FlightDeckTask task = deck.FlightDeckTasks[i];
-                if (task == null || task._isCancelled || task._isRTB || task.VehicleType == null)
+                if (!(tf._taskforceAircraft[i] is Aircraft ac) || ac.IsDestroyed || !ac._isInFlight)
+                    continue;
+                AerialRefuelingEquipment tankerEq = ac._obp?._aerialRefuelingEquipment;
+                if (tankerEq == null || !tankerEq.CanTanker)
+                    continue;
+                if (receiverEq != null && !AerialRefuelingEquipment.TryGetCompatibleSystem(tankerEq, receiverEq, out _))
+                    continue;
+                SupplySystem supply = SupplySystem.FindAerialRefuelSystem(ac);
+                if (supply?.Budget != null && supply.Budget.UnclaimedKg > 0f)
+                    count++;
+            }
+            return count;
+        }
+
+        private static int CountDeckCompatibleTankersForList(List<ObjectBase> bases, AerialRefuelingEquipment receiverEq)
+        {
+            if (bases == null)
+                return 0;
+
+            int total = 0;
+            for (int i = 0; i < bases.Count; i++)
+            {
+                ObjectBase ab = bases[i];
+                if (ab == null || ab.IsDestroyed || ab._obp?._flightDeck == null)
+                    continue;
+                FlightDeck deck = ab._obp._flightDeck;
+                if (!AirOpsDeckGateService.Evaluate(deck).CanLaunchFixedWing)
                     continue;
 
-                if (task.VehicleType._unitRoles != null && task.VehicleType._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Tanker))
-                {
-                    count++;
+                // CreatePendingLaunchTask decrements vtob.Numbers immediately, so unqueued embarked and pending are disjoint.
+                int embarked = CountEmbarkedCompatibleTankersOnBase(ab, receiverEq);
+                int pending = CountPendingTankerLaunchesOnDeck(deck, receiverEq, excludeForwardPending: false);
+                total += embarked + pending;
+            }
+            return total;
+        }
+
+        private static int CountPendingTankerLaunchesInTaskforce(Taskforce tf, bool excludeForwardPending)
+        {
+            if (tf == null)
+                return 0;
+
+            int total = 0;
+            total += CountPendingTankersInBaseList(tf._taskforceVessels, excludeForwardPending);
+            total += CountPendingTankersInBaseList(tf._taskforceLandUnits, excludeForwardPending);
+            return total;
+        }
+
+        private static int CountPendingTankersInBaseList(List<ObjectBase> bases, bool excludeForwardPending)
+        {
+            if (bases == null)
+                return 0;
+
+            int total = 0;
+            for (int i = 0; i < bases.Count; i++)
+            {
+                FlightDeck deck = bases[i]?._obp?._flightDeck;
+                if (deck != null)
+                    total += CountPendingTankerLaunchesOnDeck(deck, receiverEq: null, excludeForwardPending);
+            }
+            return total;
+        }
+
+        private static int CountPendingTankerLaunchesOnDeck(
+            FlightDeck deck,
+            AerialRefuelingEquipment receiverEq,
+            bool excludeForwardPending)
+        {
+            if (deck == null)
+                return 0;
+
+            return CountPendingTankerLaunchesInList(deck.FlightDeckTasks, receiverEq, excludeForwardPending) +
+                   CountPendingTankerLaunchesInList(deck._flightDeckTasksToAdd, receiverEq, excludeForwardPending);
+        }
+
+        private static int CountPendingTankerLaunchesInList(
+            IList<FlightDeckTask> tasks,
+            AerialRefuelingEquipment receiverEq,
+            bool excludeForwardPending)
+        {
+            if (tasks == null)
+                return 0;
+
+            int count = 0;
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                FlightDeckTask task = tasks[i];
+                if (task == null || task._isCancelled || task._isRTB || task.VehicleType == null)
                     continue;
-                }
+                if (excludeForwardPending && IsLtpTrackedAsForwardPending(task._ltp))
+                    continue;
 
                 int li = task is PendingLaunchTask plt ? plt._loadoutIndex : (task._ltp != null ? task._ltp._loadoutIndex : -1);
                 string loadoutName = (li >= 0 && task.VehicleType.Loadouts != null && li < task.VehicleType.Loadouts.Count)
-                    ? task.VehicleType.Loadouts[li]?.Name ?? ""
-                    : "";
-                if (!string.IsNullOrEmpty(loadoutName) &&
-                    AerialRefuelingCapability.ForAircraft(task.VehicleType._fileName, loadoutName).CanTank)
+                    ? task.VehicleType.Loadouts[li]?.Name ?? string.Empty
+                    : string.Empty;
+
+                bool isTankerTask = (task.VehicleType._unitRoles != null &&
+                                     task.VehicleType._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Tanker)) ||
+                                    (!string.IsNullOrEmpty(loadoutName) &&
+                                     AerialRefuelingCapability.ForAircraft(task.VehicleType._fileName, loadoutName).CanTank);
+                if (!isTankerTask)
+                    continue;
+
+                if (receiverEq != null)
                 {
-                    count++;
+                    IniHandler tankerIni = (li >= 0 && task.VehicleType.Loadouts != null && li < task.VehicleType.Loadouts.Count)
+                        ? (task.VehicleType.Loadouts[li]?.OwnerIni ?? Utils.GetSOP("aircraft", task.VehicleType._fileName)?._ini)
+                        : Utils.GetSOP("aircraft", task.VehicleType._fileName)?._ini;
+                    if (tankerIni == null)
+                        continue;
+                    AerialRefuelingEquipment tankerEq = AerialRefuelingEquipment.LoadFromIni(tankerIni, loadoutName);
+                    if (tankerEq == null || !tankerEq.CanTanker ||
+                        !AerialRefuelingEquipment.TryGetCompatibleSystem(tankerEq, receiverEq, out _))
+                    {
+                        continue;
+                    }
                 }
+
+                count += task is PendingLaunchTask pendingTask ? Mathf.Max(1, pendingTask.LaunchCount) : 1;
             }
             return count;
+        }
+
+        private static int CountEmbarkedCompatibleTankersOnBase(ObjectBase airbase, AerialRefuelingEquipment receiverEq)
+        {
+            FlightDeck deck = airbase?._obp?._flightDeck;
+            if (deck?._vehiclesOnBoard == null)
+                return 0;
+
+            int count = 0;
+            for (int i = 0; i < deck._vehiclesOnBoard.Count; i++)
+            {
+                VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[i];
+                if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft || vtob.Numbers < 1 || vtob.Loadouts == null)
+                    continue;
+
+                int sqNumbers = 0;
+                if (vtob.Squadrons != null)
+                {
+                    for (int s = 0; s < vtob.Squadrons.Count; s++)
+                    {
+                        Squadron sq = vtob.Squadrons[s];
+                        if (sq != null && sq.Numbers > 0 && sq.Callsigns != null && sq.Callsigns.Count > 0)
+                            sqNumbers += sq.Numbers;
+                    }
+                }
+                if (sqNumbers < 1)
+                    continue;
+
+                int loadoutAvail = 0;
+                for (int l = 0; l < vtob.Loadouts.Count; l++)
+                {
+                    Loadout ld = vtob.Loadouts[l];
+                    if (ld == null || ld.Available.Value < 1)
+                        continue;
+                    if (!AerialRefuelingCapability.ForAircraft(vtob._fileName, ld.Name).CanTank)
+                        continue;
+
+                    if (receiverEq != null)
+                    {
+                        IniHandler tankerIni = ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini;
+                        if (tankerIni == null)
+                            continue;
+                        AerialRefuelingEquipment tankerEq = AerialRefuelingEquipment.LoadFromIni(tankerIni, ld.Name);
+                        if (tankerEq == null || !tankerEq.CanTanker ||
+                            !AerialRefuelingEquipment.TryGetCompatibleSystem(tankerEq, receiverEq, out _))
+                        {
+                            continue;
+                        }
+                    }
+
+                    loadoutAvail += ld.Available.Value;
+                }
+
+                if (loadoutAvail > 0)
+                    count += Mathf.Min(vtob.Numbers, Mathf.Min(sqNumbers, loadoutAvail));
+            }
+            return count;
+        }
+
+        private static bool TryFindEmbarkedTankerInList(
+            List<ObjectBase> bases,
+            AerialRefuelingEquipment receiverEq,
+            ref ObjectBase bestBase,
+            ref VehicleTypeOnBoard bestVtob,
+            ref Loadout bestLoadout,
+            ref Squadron bestSquadron)
+        {
+            if (bases == null)
+                return false;
+
+            for (int i = 0; i < bases.Count; i++)
+            {
+                ObjectBase ab = bases[i];
+                if (ab == null || ab.IsDestroyed || ab._obp?._flightDeck == null)
+                    continue;
+                FlightDeck deck = ab._obp._flightDeck;
+                if (!AirOpsDeckGateService.Evaluate(deck).CanLaunchFixedWing || deck._vehiclesOnBoard == null)
+                    continue;
+
+                bool bestDedicated = false;
+                for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+                {
+                    VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                    if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft || vtob.Numbers < 1 || vtob.Loadouts == null)
+                        continue;
+
+                    Squadron sq = null;
+                    if (vtob.Squadrons != null)
+                    {
+                        for (int s = 0; s < vtob.Squadrons.Count; s++)
+                        {
+                            if (vtob.Squadrons[s] != null && vtob.Squadrons[s].Numbers >= 1 &&
+                                vtob.Squadrons[s].Callsigns != null && vtob.Squadrons[s].Callsigns.Count > 0)
+                            {
+                                sq = vtob.Squadrons[s];
+                                break;
+                            }
+                        }
+                    }
+                    if (sq == null)
+                        continue;
+
+                    bool isDedicated = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Tanker);
+                    for (int l = 0; l < vtob.Loadouts.Count; l++)
+                    {
+                        Loadout ld = vtob.Loadouts[l];
+                        if (ld == null || ld.Available.Value < 1)
+                            continue;
+                        if (!AerialRefuelingCapability.ForAircraft(vtob._fileName, ld.Name).CanTank)
+                            continue;
+
+                        if (receiverEq != null)
+                        {
+                            IniHandler tankerIni = ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini;
+                            if (tankerIni == null)
+                                continue;
+                            AerialRefuelingEquipment tankerEq = AerialRefuelingEquipment.LoadFromIni(tankerIni, ld.Name);
+                            if (tankerEq == null || !tankerEq.CanTanker ||
+                                !AerialRefuelingEquipment.TryGetCompatibleSystem(tankerEq, receiverEq, out _))
+                            {
+                                continue;
+                            }
+                        }
+
+                        if (bestVtob == null || (isDedicated && !bestDedicated))
+                        {
+                            bestBase = ab;
+                            bestVtob = vtob;
+                            bestLoadout = ld;
+                            bestSquadron = sq;
+                            bestDedicated = isDedicated;
+                            if (isDedicated)
+                                return true;
+                        }
+                    }
+                }
+            }
+            return bestVtob != null;
         }
 
         private static bool TryFindBestTankerLoadout(

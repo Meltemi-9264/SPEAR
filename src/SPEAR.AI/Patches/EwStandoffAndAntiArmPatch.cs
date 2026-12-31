@@ -87,8 +87,9 @@ namespace SPEAR.Ai.Patches
             if (!(owner is Aircraft ac) || !ac._isInFlight || !owner.HasRole(ObjectBaseParameters.UnitRoles.EW))
                 return true;
 
-            // Do not hijack strike waypoints while a Jam support flight is still assembling or transiting.
-            if (EwRacetrackManager.IsInAirStrikeAssemblyOrTransition(ac))
+            // Do not hijack strike waypoints while a Jam support flight is assembling, transiting, or executing JammerAttack.
+            if (EwRacetrackManager.IsInAirStrikeAssemblyOrTransition(ac) ||
+                EwRacetrackManager.IsInAirStrikeJammerAttack(ac))
                 return false;
 
             SensorSystemECM primaryEcm = FindPrimaryOffensiveEcm(owner);
@@ -206,9 +207,15 @@ namespace SPEAR.Ai.Patches
                     _lastStandoffShiftTime[ac.UniqueID] = now;
 
                     EwRacetrackManager.OnExitRacetrack(ac, isPermanentExit: false);
-                    // Replace stale shift waypoints instead of appending unboundedly.
-                    ac.RemoveWaypoints();
-                    ac.setWaypointTask(anchorGeo, "EwAiStandoffShift", WaypointData.WaypointHeightState.Number);
+                    if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                        ac, owner._taskforce, anchorGeo,
+                        "EwAiStandoffDetour", "EwAiStandoffShift", desiredAnchor.y,
+                        allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+                    {
+                        // Replace stale shift waypoints instead of appending unboundedly.
+                        ac.RemoveWaypoints();
+                        ac.setWaypointTask(anchorGeo, "EwAiStandoffShift", WaypointData.WaypointHeightState.Number);
+                    }
                 }
             }
 

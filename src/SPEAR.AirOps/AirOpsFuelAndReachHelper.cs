@@ -13,7 +13,9 @@ namespace SPEAR.AirOps
         public float OneWayOrganicReachNm;
         public float CruiseFuelKgPerNm;
         public float MaxStandoffWeaponNm;
+        public float MaxStandoffWeaponSpeedKt;
         public float MaxArmRangeNm;
+        public float MaxArmSpeedKt;
         public bool CanReceiveRefuel;
         public AerialRefuelingEquipment ReceiverEquipment;
     }
@@ -26,13 +28,355 @@ namespace SPEAR.AirOps
     {
         private static readonly Dictionary<string, AmmunitionParameters> _ammoParamCache =
             new Dictionary<string, AmmunitionParameters>(64, System.StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<(string FileName, string Loadout, string Nation), float> _combatRadiusNmCache =
+            new Dictionary<(string, string, string), float>(64);
+        private static readonly Dictionary<(string FileName, string Loadout), bool> _offensiveJammerCache =
+            new Dictionary<(string, string), bool>(64);
 
         internal static void ResetCache()
         {
             _ammoParamCache.Clear();
+            _combatRadiusNmCache.Clear();
+            _offensiveJammerCache.Clear();
         }
 
-        private static AmmunitionParameters GetCachedAmmoParams(string ammoKey)
+        /// <summary>
+        /// Checks whether a deck Loadout carries an active Offensive or Universal ECM pod
+        /// (cached per aircraft+loadout, zero hardcoded loadout-name strings).
+        /// Excludes Defensive-only DECM pods (e.g. AircraftDECM_Med).
+        /// </summary>
+        internal static bool LoadoutHasOffensiveJammer(VehicleTypeOnBoard vtob, Loadout loadout)
+        {
+            if (vtob == null || loadout == null)
+                return false;
+
+            if (AirOpsCapAndAlertMath.IsEwLoadoutCapable(loadout._loadoutCapabilities._hasJammer))
+                return true;
+
+            string fileName = vtob._fileName ?? string.Empty;
+            string loadoutName = loadout.Name ?? string.Empty;
+            var key = (fileName, loadoutName);
+            if (_offensiveJammerCache.TryGetValue(key, out bool cached))
+                return cached;
+
+            bool hasOffensive = false;
+            try
+            {
+                IniHandler unitIni = loadout.OwnerIni ?? (!string.IsNullOrEmpty(fileName) ? Utils.GetSOP("aircraft", fileName)?._ini : null);
+                if (unitIni != null)
+                {
+                    List<int> sensorsToRemove = !string.IsNullOrEmpty(loadoutName) && loadoutName != "None"
+                        ? unitIni.readValue("WeaponSystems", loadoutName + "_SensorsToRemove", new List<int>(), performLogging: false)
+                        : null;
+
+                    int numSensors = unitIni.readValue("SensorSystems", "NumberOfSensorSystems", 0, performLogging: false);
+                    for (int s = 1; s <= System.Math.Max(numSensors, 16); s++)
+                    {
+                        string section = "SensorSystem" + s;
+                        string type = unitIni.readValue(section, "Type", string.Empty, performLogging: false);
+                        if (!string.Equals(type, "ECM", System.StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (sensorsToRemove != null && sensorsToRemove.Contains(s))
+                            continue;
+
+                        string avail = unitIni.readValue(section, "AvailableLoadouts", string.Empty, performLogging: false);
+                        if (!string.IsNullOrEmpty(avail) && !IsLoadoutListed(avail, loadoutName))
+                            continue;
+
+                        string sysName = unitIni.readValue(section, "SystemName", string.Empty, performLogging: false);
+                        if (string.IsNullOrEmpty(sysName))
+                            continue;
+
+                        EcmRecord rec = SystemLibraries.Sensor<EcmRecord>(sysName);
+                        if (rec != null && !string.IsNullOrEmpty(rec.Type) &&
+                            (string.Equals(rec.Type, "offensive", System.StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(rec.Type, "universal", System.StringComparison.OrdinalIgnoreCase)))
+                        {
+                            hasOffensive = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                hasOffensive = false;
+            }
+
+            _offensiveJammerCache[key] = hasOffensive;
+            return AirOpsCapAndAlertMath.IsEwLoadoutCapable(hasOffensive);
+        }
+
+        private static bool IsLoadoutListed(string csv, string loadoutName)
+        {
+            if (string.IsNullOrEmpty(csv) || string.IsNullOrEmpty(loadoutName))
+                return false;
+
+            int start = 0;
+            while (start <= csv.Length)
+            {
+                int comma = csv.IndexOf(',', start);
+                int end = comma >= 0 ? comma : csv.Length;
+                string token = csv.Substring(start, end - start).Trim();
+                if (string.Equals(token, loadoutName, System.StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (comma < 0)
+                    break;
+                start = comma + 1;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Counts available aircraft on an airbase carrying any loadout satisfying the SEAD
+        /// (_hasARM) or EW (Offensive/Universal ECM) capability flag — never hardcoded loadout names.
+        /// </summary>
+        internal static int CountAvailableSupportCapabilityOnBase(
+            ObjectBase airbase,
+            bool isSead,
+            bool allowLarge = true,
+            bool allowSmall = true,
+            bool allowVeryLarge = true)
+        {
+            FlightDeck deck = airbase?._obp?._flightDeck;
+            if (airbase == null || airbase.IsDestroyed || deck?._vehiclesOnBoard == null)
+                return 0;
+
+            deck.UpdateLoadoutsAvailability();
+            int total = 0;
+            for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+            {
+                VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                    vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                {
+                    continue;
+                }
+                if ((vtob._isVeryLarge && !allowVeryLarge) || (vtob._isLarge && !allowLarge) || (!vtob._isLarge && !allowSmall))
+                    continue;
+                if (vtob._permittedUsages != null && vtob._permittedUsages.Count > 0 &&
+                    (vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.None) ||
+                     (!vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.All) &&
+                      !vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.Airstrike))))
+                {
+                    continue;
+                }
+
+                int bestForVtob = 0;
+                for (int l = 0; l < vtob.Loadouts.Count; l++)
+                {
+                    Loadout ld = vtob.Loadouts[l];
+                    if (ld == null || ld.Available.Value < 1)
+                        continue;
+
+                    bool match = isSead
+                        ? AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM)
+                        : LoadoutHasOffensiveJammer(vtob, ld);
+                    if (!match)
+                        continue;
+
+                    int count = Mathf.Min(vtob.Numbers, ld.Available.Value);
+                    if (count > bestForVtob)
+                        bestForVtob = count;
+                }
+                total += bestForVtob;
+            }
+            return total;
+        }
+
+        /// <summary>
+        /// Collects unique capability-matching loadout names across bases (sorted by ARM range
+        /// descending for SEAD so AGM-88A SEADAdvanced beats AGM-45 SEAD).
+        /// </summary>
+        internal static void CollectSupportLoadoutNames(
+            List<ObjectBase> bases,
+            bool isSead,
+            bool allowLarge,
+            bool allowSmall,
+            bool allowVeryLarge,
+            List<string> outNames,
+            List<float> scratchRanges)
+        {
+            outNames.Clear();
+            scratchRanges.Clear();
+            if (bases == null)
+                return;
+
+            for (int b = 0; b < bases.Count; b++)
+            {
+                ObjectBase ab = bases[b];
+                FlightDeck deck = ab?._obp?._flightDeck;
+                if (ab == null || ab.IsDestroyed || deck?._vehiclesOnBoard == null)
+                    continue;
+
+                deck.UpdateLoadoutsAvailability();
+                for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+                {
+                    VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                    if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                        vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                    {
+                        continue;
+                    }
+                    if ((vtob._isVeryLarge && !allowVeryLarge) || (vtob._isLarge && !allowLarge) || (!vtob._isLarge && !allowSmall))
+                        continue;
+                    if (vtob._permittedUsages != null && vtob._permittedUsages.Count > 0 &&
+                        (vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.None) ||
+                         (!vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.All) &&
+                          !vtob._permittedUsages.Contains(VehicleTypeOnBoard.PermittedUsage.Airstrike))))
+                    {
+                        continue;
+                    }
+
+                    for (int l = 0; l < vtob.Loadouts.Count; l++)
+                    {
+                        Loadout ld = vtob.Loadouts[l];
+                        if (ld == null || ld.Available.Value < 1 || string.IsNullOrEmpty(ld.Name))
+                            continue;
+
+                        bool match = isSead
+                            ? AirOpsCapAndAlertMath.IsSeadLoadoutCapable(ld._loadoutCapabilities._hasARM)
+                            : LoadoutHasOffensiveJammer(vtob, ld);
+                        if (!match)
+                            continue;
+
+                        float score = 0f;
+                        if (isSead && ld.AmmunitionAmounts != null)
+                        {
+                            foreach (KeyValuePair<string, int> kv in ld.AmmunitionAmounts)
+                            {
+                                if (kv.Value <= 0 || string.IsNullOrEmpty(kv.Key))
+                                    continue;
+                                AmmunitionParameters ap = GetCachedAmmoParams(kv.Key);
+                                if (ap != null && ap._type == Ammunition.Type.Missile &&
+                                    (ap._guidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
+                                     ap._landAttackGuidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
+                                     ap._vesselAttackGuidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming))
+                                {
+                                    float rng = ap._launchRangesInUnity.y * AirOpsReachMath.NmiPerUnity;
+                                    if (rng > score)
+                                        score = rng;
+                                }
+                            }
+                        }
+                        else if (!isSead)
+                        {
+                            // Strictly prefer dedicated EW loadouts (no ARMs) over dual-role SEAD/SEADLongRange
+                            // loadouts so vanilla AssigningAircraft never fills Type.Jam with non-jammer aircraft
+                            // that happen to share the same loadout name (e.g. wp_taifun SEAD vs wp_taifun_ew SEAD).
+                            bool hasArm = ld._loadoutCapabilities._hasARM;
+                            bool hasEwRole = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.EW);
+                            score = (!hasArm ? 100f : 10f) + (hasEwRole ? 50f : 0f);
+                        }
+
+                        int existingIdx = -1;
+                        for (int e = 0; e < outNames.Count; e++)
+                        {
+                            if (string.Equals(outNames[e], ld.Name, System.StringComparison.OrdinalIgnoreCase))
+                            {
+                                existingIdx = e;
+                                break;
+                            }
+                        }
+
+                        if (existingIdx >= 0)
+                        {
+                            if (score > scratchRanges[existingIdx])
+                                scratchRanges[existingIdx] = score;
+                        }
+                        else
+                        {
+                            outNames.Add(ld.Name);
+                            scratchRanges.Add(score);
+                        }
+                    }
+                }
+            }
+
+            // Simple insertion sort descending by range score (tiny list, 0 B GC).
+            for (int i = 1; i < outNames.Count; i++)
+            {
+                string nm = outNames[i];
+                float sc = scratchRanges[i];
+                int j = i - 1;
+                while (j >= 0 && scratchRanges[j] < sc)
+                {
+                    outNames[j + 1] = outNames[j];
+                    scratchRanges[j + 1] = scratchRanges[j];
+                    j--;
+                }
+                outNames[j + 1] = nm;
+                scratchRanges[j + 1] = sc;
+            }
+        }
+
+        /// <summary>
+        /// Computes cruise fuel required for <paramref name="distanceKm"/> using the aircraft's
+        /// planned cruise altitude (not current climb/marshal altitude, which vanilla
+        /// Aircraft.RefreshFuelRates() substitutes once airborne) reconciled with
+        /// LoadoutSummary.GetCombatRadiusNmi().
+        /// </summary>
+        internal static float EstimateFuelForDistanceAtPlannedCruiseKg(Aircraft ac, float distanceKm)
+        {
+            if (ac == null || ac.Ap == null || float.IsNaN(distanceKm) || float.IsInfinity(distanceKm) || distanceKm <= 0f)
+                return 0f;
+
+            float peakAltUnity = ac.PeakEfficiencyAltitude();
+            float cruiseAltM = peakAltUnity >= 0f
+                ? peakAltUnity * SpearUnits.MetersPerUnity
+                : ac.Ap._cruiseAltitudeFeet * 0.3048f;
+            if (float.IsNaN(cruiseAltM) || float.IsInfinity(cruiseAltM) || cruiseAltM < 0f)
+                cruiseAltM = Mathf.Max(0f, ac.Ap._cruiseAltitudeFeet * 0.3048f);
+
+            float ceilUnity = ac.ReachableCeilingAltitude();
+            if (ceilUnity > 0f && !float.IsNaN(ceilUnity) && !float.IsInfinity(ceilUnity))
+            {
+                float ceilM = ceilUnity * SpearUnits.MetersPerUnity;
+                if (cruiseAltM > ceilM)
+                    cruiseAltM = ceilM;
+            }
+
+            AircraftPerfData perf = ac.Ap.Perf;
+            float cruiseKgPerKm = FuelPlanning.CruiseKgPerKm(ac.Ap, in perf, cruiseAltM, ac.Ap.Mass, ac.UsesThrottleSpeedSteps);
+
+            float organicRadiusNm = GetCachedCombatRadiusNm(ac);
+            float reconciledRate = AirOpsReachMath.ReconcileCruiseFuelKgPerKm(
+                cruiseKgPerKm, ac.Ap._maxFuel, ac.ReserveFuelKg, organicRadiusNm);
+
+            if (reconciledRate > 0f && !float.IsNaN(reconciledRate) && !float.IsInfinity(reconciledRate))
+                return distanceKm * reconciledRate;
+
+            return ac.FuelForDistanceAtCruise(distanceKm);
+        }
+
+        private static float GetCachedCombatRadiusNm(Aircraft ac)
+        {
+            if (ac?._obp == null)
+                return 0f;
+
+            string fileName = ac._obp._objectIniName ?? string.Empty;
+            string loadout = ac._obp._loadoutVariant ?? string.Empty;
+            string nation = ac._obp._nation ?? string.Empty;
+            var key = (fileName, loadout, nation);
+            if (_combatRadiusNmCache.TryGetValue(key, out float cached))
+                return cached;
+
+            string folder = !string.IsNullOrEmpty(ac._obp._objectIniFolder) ? ac._obp._objectIniFolder : "aircraft";
+            IniHandler unitIni = !string.IsNullOrEmpty(fileName)
+                ? Utils.GetSOP(folder, fileName)?._ini
+                : null;
+
+            float radiusNm = unitIni != null
+                ? LoadoutSummary.GetCombatRadiusNmi(unitIni, loadout, nation, verticalLaunch: false, keepTanks: false)
+                : 0f;
+            if (float.IsNaN(radiusNm) || float.IsInfinity(radiusNm) || radiusNm < 0f)
+                radiusNm = 0f;
+
+            _combatRadiusNmCache[key] = radiusNm;
+            return radiusNm;
+        }
+
+        internal static AmmunitionParameters GetCachedAmmoParams(string ammoKey)
         {
             if (string.IsNullOrEmpty(ammoKey))
                 return null;
@@ -103,7 +447,9 @@ namespace SPEAR.AirOps
             }
 
             float maxStandoffNm = 0f;
+            float maxStandoffSpeedKt = 0f;
             float maxArmNm = 0f;
+            float maxArmSpeedKt = 0f;
             if (loadout.AmmunitionAmounts != null)
             {
                 foreach (KeyValuePair<string, int> kv in loadout.AmmunitionAmounts)
@@ -119,18 +465,27 @@ namespace SPEAR.AirOps
                     if (rangeNm <= 0f)
                         continue;
 
+                    float avgSpeedKt = AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(
+                        ap._maxVelocityInKnots, ap._terminalVelocityInKnots, fallbackSpeedKt: 550f);
+
                     bool isArm = ap._guidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
                                  ap._landAttackGuidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
                                  ap._vesselAttackGuidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming;
                     if (isArm && rangeNm > maxArmNm)
+                    {
                         maxArmNm = rangeNm;
+                        maxArmSpeedKt = avgSpeedKt;
+                    }
 
                     bool isAsuwOrLand = ap._targetType == Ammunition.Target.ASuW ||
                                         ap._secondaryTargetType == Ammunition.Target.ASuW ||
                                         (ap._landAttack != null && ap._landAttack.Count > 0 &&
                                          !(ap._landAttack.Count == 1 && ap._landAttack[0] == Ammunition.LandAttack.None));
                     if (isAsuwOrLand && rangeNm > maxStandoffNm)
+                    {
                         maxStandoffNm = rangeNm;
+                        maxStandoffSpeedKt = avgSpeedKt;
+                    }
                 }
             }
 
@@ -147,7 +502,9 @@ namespace SPEAR.AirOps
                 OneWayOrganicReachNm = oneWayNm,
                 CruiseFuelKgPerNm = cruiseKgPerNm,
                 MaxStandoffWeaponNm = maxStandoffNm,
+                MaxStandoffWeaponSpeedKt = maxStandoffSpeedKt,
                 MaxArmRangeNm = maxArmNm,
+                MaxArmSpeedKt = maxArmSpeedKt,
                 CanReceiveRefuel = receiverEq != null && receiverEq.CanReceive,
                 ReceiverEquipment = receiverEq
             };
