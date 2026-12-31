@@ -10,6 +10,7 @@ using DynamicEwMod.State;
 using Noesis;
 using SeaPower;
 using SPEAR.Core;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -303,8 +304,8 @@ namespace DynamicEwMod.UI
                 string.Empty,
                 EwIconKind.Gear,
                 OnToggleGearClick,
-                "EW Hub & Policy",
-                "Toggle Fleet Default Policy, Group Quick Actions, Auto-EW Crew, Shot Caller, and Quick-Jump Roster.",
+                Translate("EW Hub & Policy"),
+                Translate("Toggle Fleet Default Policy, Group Quick Actions, Auto-EW Crew, Shot Caller, and Quick-Jump Roster."),
                 minWidth: 24f);
             _gearBtn.Padding = new Thickness(5f, 3f, 5f, 3f);
             ExtractButtonParts(_gearBtn, out _gearBtnLabel, out _gearBtnIcon);
@@ -325,7 +326,7 @@ namespace DynamicEwMod.UI
                 Margin = new Thickness(0f, 4f, 0f, 0f),
                 Child = new TextBlock
                 {
-                    Text = "Select a friendly unit",
+                    Text = Translate("Select a friendly unit"),
                     Foreground = EwTheme.TextMuted,
                     FontSize = 11f,
                     FontWeight = FontWeights.SemiBold,
@@ -624,8 +625,8 @@ namespace DynamicEwMod.UI
                 _primaryEcmTotalBands = ep._frequencies != null && ep._frequencies.Count > 0 ? ep._frequencies.Count : 1;
 
                 EscortAndSurgeMath.GetSurgeThermalProfile(_primaryEcmProfile.Architecture, out float sDur, out float cDur, out float oThrottle);
-                _surgeTipTitle.Text = $"Surge Overdrive (~{sDur:0}s)";
-                _surgeTipBody.Text = $"+85% jam power & +20% missile deception until 100% heat (~{sDur:0}s), then cools at {oThrottle * 100f:0}% throttle (~{cDur:0}s) to 35%.\nCost: +36% enemy ESM range. Requires active jamming.";
+                _surgeTipTitle.Text = string.Format(Translate("Surge Overdrive (~{0:0}s)"), sDur);
+                _surgeTipBody.Text = string.Format(Translate("+85% jam power & +20% missile deception until 100% heat (~{0:0}s), then cools at {1:0}% throttle (~{2:0}s) to 35%.\nCost: +36% enemy ESM range. Requires active jamming."), sDur, oThrottle * 100f, cDur);
             }
 
             if (_hasDefensiveEcm)
@@ -643,21 +644,21 @@ namespace DynamicEwMod.UI
 
         private Border BuildGearPopover()
         {
-            Border card = EwUiPrimitives.MakeCard("HUB · FLEET & GROUP", EwIconKind.Gear, out StackPanel hdrRight, out StackPanel body);
+            Border card = EwUiPrimitives.MakeCard(Translate("HUB · FLEET & GROUP"), EwIconKind.Gear, out StackPanel hdrRight, out StackPanel body);
             card.BorderBrush = EwTheme.SandBorder;
 
-            StackPanel policyReadout = EwUiPrimitives.MakeStatusReadout("FLT", EwPillTone.Neutral, out _policyDot, out _policyText);
-            EwUiPrimitives.AttachTooltip(policyReadout, "Unit Policy Source", "FLT = Fleet Default Policy, OVR = Custom Unit Override, AUTO-EW = Auto-EW Crew managed.");
+            StackPanel policyReadout = EwUiPrimitives.MakeStatusReadout(Translate("FLT"), EwPillTone.Neutral, out _policyDot, out _policyText);
+            EwUiPrimitives.AttachTooltip(policyReadout, Translate("Unit Policy Source"), Translate("FLT = Fleet Default Policy, OVR = Custom Unit Override, AUTO-EW = Auto-EW Crew managed."));
             hdrRight.Children.Add(policyReadout);
 
             // Fleet Default Policy recessed trays
             _fleetStealthSeg = EwUiPrimitives.MakeSegButton("LPI", null, () => { EwUnitStateManager.SetMacroRadarMode(RadarEnergyMode.Lpi); TriggerImmediateRefresh(); },
-                "Fleet Default: Stealth", "Sets Stealth (LPI) mode for all units following Fleet Default Policy.");
-            _fleetBalSeg = EwUiPrimitives.MakeSegButton("BAL", null, () => { EwUnitStateManager.SetMacroRadarMode(RadarEnergyMode.Balanced); TriggerImmediateRefresh(); },
-                "Fleet Default: Balanced", "Sets Balanced 360° search mode for all units following Fleet Default Policy.");
-            _fleetBurnSeg = EwUiPrimitives.MakeSegButton("BURN", null, () => { EwUnitStateManager.SetMacroRadarMode(RadarEnergyMode.BurnThrough); TriggerImmediateRefresh(); },
-                "Fleet Default: Burn-Through", "Sets Burn-Through mode for all steerable radars following Fleet Default Policy.");
-            Grid fleetRdrRow = EwUiPrimitives.MakeLabeledTrayRow("FLT RDR", out _, _fleetStealthSeg, _fleetBalSeg, _fleetBurnSeg);
+                Translate("Fleet Default: Stealth"), Translate("Sets Stealth (LPI) mode for all units following Fleet Default Policy."));
+            _fleetBalSeg = EwUiPrimitives.MakeSegButton(Translate("BAL"), null, () => { EwUnitStateManager.SetMacroRadarMode(RadarEnergyMode.Balanced); TriggerImmediateRefresh(); },
+                Translate("Fleet Default: Balanced"), Translate("Sets Balanced 360° search mode for all units following Fleet Default Policy."));
+            _fleetBurnSeg = EwUiPrimitives.MakeSegButton(Translate("BURN"), null, () => { EwUnitStateManager.SetMacroRadarMode(RadarEnergyMode.BurnThrough); TriggerImmediateRefresh(); },
+                Translate("Fleet Default: Burn-Through"), Translate("Sets Burn-Through mode for all steerable radars following Fleet Default Policy."));
+            Grid fleetRdrRow = EwUiPrimitives.MakeLabeledTrayRow(Translate("FLT RDR"), out _, _fleetStealthSeg, _fleetBalSeg, _fleetBurnSeg);
             fleetRdrRow.Margin = new Thickness(0f, 0f, 0f, 4f);
             body.Children.Add(fleetRdrRow);
 
@@ -666,21 +667,21 @@ namespace DynamicEwMod.UI
             fleetJamGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4f, GridUnitType.Pixel) });
             fleetJamGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            _fleetWideSeg = EwUiPrimitives.MakeSegButton("WIDE", null, () => { EwUnitStateManager.SetMacroJammerMode(JammerEnergyMode.Wide); TriggerImmediateRefresh(); },
-                "Fleet Default: Wide", "Wide barrage jamming across all bands for units following Fleet Default Policy.");
-            _fleetSpotSeg = EwUiPrimitives.MakeSegButton("SPOT", null, () => { EwUnitStateManager.SetMacroJammerMode(JammerEnergyMode.Spot); TriggerImmediateRefresh(); },
-                "Fleet Default: Spot", "Concentrated spot jamming for units following Fleet Default Policy.");
-            Grid fleetJamRow = EwUiPrimitives.MakeLabeledTrayRow("FLT JAM", out _, _fleetWideSeg, _fleetSpotSeg);
+            _fleetWideSeg = EwUiPrimitives.MakeSegButton(Translate("WIDE"), null, () => { EwUnitStateManager.SetMacroJammerMode(JammerEnergyMode.Wide); TriggerImmediateRefresh(); },
+                Translate("Fleet Default: Wide"), Translate("Wide barrage jamming across all bands for units following Fleet Default Policy."));
+            _fleetSpotSeg = EwUiPrimitives.MakeSegButton(Translate("SPOT"), null, () => { EwUnitStateManager.SetMacroJammerMode(JammerEnergyMode.Spot); TriggerImmediateRefresh(); },
+                Translate("Fleet Default: Spot"), Translate("Concentrated spot jamming for units following Fleet Default Policy."));
+            Grid fleetJamRow = EwUiPrimitives.MakeLabeledTrayRow(Translate("FLT JAM"), out _, _fleetWideSeg, _fleetSpotSeg);
             Grid.SetColumn(fleetJamRow, 0);
             fleetJamGrid.Children.Add(fleetJamRow);
 
-            _resetFleetBtn = EwUiPrimitives.MakeButton("RESET", null, () =>
+            _resetFleetBtn = EwUiPrimitives.MakeButton(Translate("RESET"), null, () =>
             {
                 if (_unit == null) return;
                 EwAutoCrewManager.ResetPolicy(_unit);
                 EwUnitStateManager.ClearAllUnitOverrides(_unit);
                 TriggerImmediateRefresh();
-            }, "Reset to Fleet Policy", "Clears custom unit overrides and Auto-EW manual locks. Crew resumes at its next review if enabled.");
+            }, Translate("Reset to Fleet Policy"), Translate("Clears custom unit overrides and Auto-EW manual locks. Crew resumes at its next review if enabled."));
             Grid.SetColumn(_resetFleetBtn, 2);
             fleetJamGrid.Children.Add(_resetFleetBtn);
             body.Children.Add(fleetJamGrid);
@@ -688,16 +689,16 @@ namespace DynamicEwMod.UI
             // Group Quick Actions
             var grpStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0f, 0f, 0f, 5f) };
             grpStack.Children.Add(MakeDivider());
-            grpStack.Children.Add(MakeMicroLabel("GROUP QUICK ACTIONS"));
+            grpStack.Children.Add(MakeMicroLabel(Translate("GROUP QUICK ACTIONS")));
             var grpGrid = MakeEvenRow(3f,
-                _grpEmconBtn = EwUiPrimitives.MakeButton("Grp EMCON", null, () => { if (_unit != null) { EwUnitStateManager.SetFormationEmcon(_unit, true); TriggerImmediateRefresh(); } },
-                    "Group EMCON", "Turns all radars and jammers OFF across every ship in this Task Group."),
-                _grpStealthBtn = EwUiPrimitives.MakeButton("Grp LPI", null, () => { if (_unit != null) { EwUnitStateManager.SetFormationRadarMode(_unit, RadarEnergyMode.Lpi, wakeFromEmcon: true); TriggerImmediateRefresh(); } },
-                    "Group Stealth", "Wakes all ships in this Task Group and sets phased-array radars to Stealth (LPI)."),
-                _grpBalBtn = EwUiPrimitives.MakeButton("Grp BAL", null, () => { if (_unit != null) { EwUnitStateManager.SetFormationRadarMode(_unit, RadarEnergyMode.Balanced, wakeFromEmcon: true); TriggerImmediateRefresh(); } },
-                    "Group Balanced", "Wakes all ships in this Task Group to Balanced 360° search."),
-                _grpBurnBtn = EwUiPrimitives.MakeButton("Grp BURN", null, () => { if (_unit != null) { EwUnitStateManager.SetFormationRadarMode(_unit, RadarEnergyMode.BurnThrough, wakeFromEmcon: true); TriggerImmediateRefresh(); } },
-                    "Group Burn-Through", "Wakes all ships in this Task Group and sets phased-array radars to Burn-Through."));
+                _grpEmconBtn = EwUiPrimitives.MakeButton(Translate("Grp EMCON"), null, () => { if (_unit != null) { EwUnitStateManager.SetFormationEmcon(_unit, true); TriggerImmediateRefresh(); } },
+                    Translate("Group EMCON"), Translate("Turns all radars and jammers OFF across every ship in this Task Group.")),
+                _grpStealthBtn = EwUiPrimitives.MakeButton(Translate("Grp LPI"), null, () => { if (_unit != null) { EwUnitStateManager.SetFormationRadarMode(_unit, RadarEnergyMode.Lpi, wakeFromEmcon: true); TriggerImmediateRefresh(); } },
+                    Translate("Group Stealth"), Translate("Wakes all ships in this Task Group and sets phased-array radars to Stealth (LPI).")),
+                _grpBalBtn = EwUiPrimitives.MakeButton(Translate("Grp BAL"), null, () => { if (_unit != null) { EwUnitStateManager.SetFormationRadarMode(_unit, RadarEnergyMode.Balanced, wakeFromEmcon: true); TriggerImmediateRefresh(); } },
+                    Translate("Group Balanced"), Translate("Wakes all ships in this Task Group to Balanced 360° search.")),
+                _grpBurnBtn = EwUiPrimitives.MakeButton(Translate("Grp BURN"), null, () => { if (_unit != null) { EwUnitStateManager.SetFormationRadarMode(_unit, RadarEnergyMode.BurnThrough, wakeFromEmcon: true); TriggerImmediateRefresh(); } },
+                    Translate("Group Burn-Through"), Translate("Wakes all ships in this Task Group and sets phased-array radars to Burn-Through.")));
             grpGrid.Margin = new Thickness(0f, 3f, 0f, 0f);
             grpStack.Children.Add(grpGrid);
             _groupActionsRow = grpStack;
@@ -706,8 +707,8 @@ namespace DynamicEwMod.UI
             // Auto-EW Crew
             var crewStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0f, 0f, 0f, 5f) };
             crewStack.Children.Add(MakeDivider());
-            crewStack.Children.Add(MakeMicroLabel("AUTO-EW CREW"));
-            _crewToggleKey = EwUiPrimitives.MakePushKey("AUTO: OFF", null, () =>
+            crewStack.Children.Add(MakeMicroLabel(Translate("AUTO-EW CREW")));
+            _crewToggleKey = EwUiPrimitives.MakePushKey(Translate("AUTO: OFF"), null, () =>
             {
                 if (_unit != null && EwAutoCrewManager.TryGetUnitView(_unit, out var view))
                 {
@@ -716,22 +717,22 @@ namespace DynamicEwMod.UI
                 }
             }, null, null, compact: true);
             AttachDynamicTooltip(_crewToggleKey.Button, out _crewTipTitle, out _crewTipBody);
-            _crewApplyGrpBtn = EwUiPrimitives.MakeButton("Apply Grp", null, () =>
+            _crewApplyGrpBtn = EwUiPrimitives.MakeButton(Translate("Apply Grp"), null, () =>
             {
                 if (_unit != null && EwAutoCrewManager.TryGetUnitView(_unit, out var view))
                 {
                     EwAutoCrewManager.SetGroupEnabled(_unit, view.Enabled);
                     TriggerImmediateRefresh();
                 }
-            }, "Apply Auto-EW to Group", "Copies this unit's Auto-EW ON/OFF setting to all eligible friendly units in this formation.");
-            _crewUnlockBtn = EwUiPrimitives.MakeButton("Unlock", null, () =>
+            }, Translate("Apply Auto-EW to Group"), Translate("Copies this unit's Auto-EW ON/OFF setting to all eligible friendly units in this formation."));
+            _crewUnlockBtn = EwUiPrimitives.MakeButton(Translate("Unlock"), null, () =>
             {
                 if (_unit != null)
                 {
                     EwAutoCrewManager.ClearManualLocks(_unit);
                     TriggerImmediateRefresh();
                 }
-            }, "Release Manual Locks", "Clears manual knob locks so Auto-EW Crew resumes managing all controls at its next review.");
+            }, Translate("Release Manual Locks"), Translate("Clears manual knob locks so Auto-EW Crew resumes managing all controls at its next review."));
             var crewGrid = MakeEvenElements(3f, _crewToggleKey.Button, _crewApplyGrpBtn, _crewUnlockBtn);
             crewGrid.Margin = new Thickness(0f, 3f, 0f, 0f);
             crewStack.Children.Add(crewGrid);
@@ -744,7 +745,7 @@ namespace DynamicEwMod.UI
             var scHdr = new Grid { Margin = new Thickness(0f, 0f, 0f, 2f) };
             scHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
             scHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            scHdr.Children.Add(MakeMicroLabel("SHOT CALLER"));
+            scHdr.Children.Add(MakeMicroLabel(Translate("SHOT CALLER")));
             _scEmiText = new TextBlock
             {
                 FontSize = 9f,
@@ -753,12 +754,12 @@ namespace DynamicEwMod.UI
                 Visibility = Visibility.Collapsed,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            EwUiPrimitives.AttachTooltip(_scEmiText, "Tight-Formation Backlobe EMI", "Formation members are radiating inside each other's backlobe cone. Increase spacing or adjust jamming geometry.");
+            EwUiPrimitives.AttachTooltip(_scEmiText, Translate("Tight-Formation Backlobe EMI"), Translate("Formation members are radiating inside each other's backlobe cone. Increase spacing or adjust jamming geometry."));
             Grid.SetColumn(_scEmiText, 1);
             scHdr.Children.Add(_scEmiText);
             scStack.Children.Add(scHdr);
 
-            _scCoordKey = EwUiPrimitives.MakePushKey("COORD: ON", null, () =>
+            _scCoordKey = EwUiPrimitives.MakePushKey(Translate("COORD: ON"), null, () =>
             {
                 if (_unit == null) return;
                 ShotCallerGroupState g = EwShotCallerManager.GetOrCreateGroupState(_unit);
@@ -767,15 +768,15 @@ namespace DynamicEwMod.UI
                     EwShotCallerManager.SetGroupCoordinationEnabled(_unit, !g.CoordinationEnabled);
                     TriggerImmediateRefresh();
                 }
-            }, "Cooperative Shot Caller", "Automatically splits radar bands across EW wingmen/consorts and warns against tight-formation backlobe EMI.", compact: true);
-            _scRetUnitBtn = EwUiPrimitives.MakeButton("Unit Auto", null, () =>
+            }, Translate("Cooperative Shot Caller"), Translate("Automatically splits radar bands across EW wingmen/consorts and warns against tight-formation backlobe EMI."), compact: true);
+            _scRetUnitBtn = EwUiPrimitives.MakeButton(Translate("Unit Auto"), null, () =>
             {
                 if (_unit != null) { EwShotCallerManager.ReturnUnitToShotCaller(_unit); TriggerImmediateRefresh(); }
-            }, "Return Unit to Auto", "Clears MANUAL override on this unit so Shot Caller resumes automatic assignment.");
-            _scRetGrpBtn = EwUiPrimitives.MakeButton("Grp Auto", null, () =>
+            }, Translate("Return Unit to Auto"), Translate("Clears MANUAL override on this unit so Shot Caller resumes automatic assignment."));
+            _scRetGrpBtn = EwUiPrimitives.MakeButton(Translate("Grp Auto"), null, () =>
             {
                 if (_unit != null) { EwShotCallerManager.ReturnGroupToShotCaller(_unit); TriggerImmediateRefresh(); }
-            }, "Return Group to Auto", "Clears all MANUAL overrides across this flight or task group.");
+            }, Translate("Return Group to Auto"), Translate("Clears all MANUAL overrides across this flight or task group."));
             scStack.Children.Add(MakeEvenElements(3f, _scCoordKey.Button, _scRetUnitBtn, _scRetGrpBtn));
 
             _scChipsWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0f, 3f, 0f, 0f) };
@@ -808,7 +809,7 @@ namespace DynamicEwMod.UI
             // Quick-Jump Roster
             var rosStack = new StackPanel { Orientation = Orientation.Vertical };
             rosStack.Children.Add(MakeDivider());
-            _tgRosterLabel = MakeMicroLabel("TASK GROUP");
+            _tgRosterLabel = MakeMicroLabel(Translate("TASK GROUP"));
             rosStack.Children.Add(_tgRosterLabel);
             _tgRosterWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0f, 2f, 0f, 3f) };
             for (int i = 0; i < MaxTaskGroupChips; i++)
@@ -819,7 +820,7 @@ namespace DynamicEwMod.UI
             }
             rosStack.Children.Add(_tgRosterWrap);
 
-            _airRosterLabel = MakeMicroLabel("AIRBORNE EW");
+            _airRosterLabel = MakeMicroLabel(Translate("AIRBORNE EW"));
             rosStack.Children.Add(_airRosterLabel);
             _airRosterWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0f, 2f, 0f, 0f) };
             for (int i = 0; i < MaxAirRosterChips; i++)
@@ -896,11 +897,11 @@ namespace DynamicEwMod.UI
             bool custom = EwUnitStateManager.HasAnyUnitOverride(_unit);
             bool crewOn = EwConfig.EnableAutoEwCrew && EwAutoCrewManager.TryGetUnitView(_unit, out var crewView) && crewView.Enabled;
             if (crewOn)
-                EwUiPrimitives.SetStatusReadout(_policyDot, _policyText, "AUTO-EW", EwPillTone.Ok);
+                EwUiPrimitives.SetStatusReadout(_policyDot, _policyText, Translate("AUTO-EW"), EwPillTone.Ok);
             else if (custom)
-                EwUiPrimitives.SetStatusReadout(_policyDot, _policyText, "OVERRIDE", EwPillTone.Warn);
+                EwUiPrimitives.SetStatusReadout(_policyDot, _policyText, Translate("OVERRIDE"), EwPillTone.Warn);
             else
-                EwUiPrimitives.SetStatusReadout(_policyDot, _policyText, "FLEET DEFAULT", EwPillTone.Neutral);
+                EwUiPrimitives.SetStatusReadout(_policyDot, _policyText, Translate("FLEET DEFAULT"), EwPillTone.Neutral);
 
             RadarEnergyMode macroR = EwUnitStateManager.MacroRadarMode;
             EwUiPrimitives.SetSegButtonState(_fleetStealthSeg, macroR == RadarEnergyMode.Lpi);
@@ -925,7 +926,7 @@ namespace DynamicEwMod.UI
             SetVisibility(_crewSection, showCrew ? Visibility.Visible : Visibility.Collapsed);
             if (showCrew)
             {
-                EwUiPrimitives.SetPushKeyState(_crewToggleKey, cv.Enabled ? EwKeyTone.Active : EwKeyTone.Off, cv.Enabled ? "AUTO: ON" : "AUTO: OFF");
+                EwUiPrimitives.SetPushKeyState(_crewToggleKey, cv.Enabled ? EwKeyTone.Active : EwKeyTone.Off, cv.Enabled ? Translate("AUTO: ON") : Translate("AUTO: OFF"));
                 bool hasMulti = (_unit.Formation?.Stations?.Count ?? 0) > 1;
                 SetVisibility(_crewApplyGrpBtn, hasMulti ? Visibility.Visible : Visibility.Collapsed);
                 bool hasLocks = cv.Enabled && cv.LockedKnobs != AutoEwKnob.None;
@@ -933,13 +934,13 @@ namespace DynamicEwMod.UI
                 _crewUnlockBtn.Opacity = hasLocks ? 1f : 0.4f;
 
                 string tip = cv.Enabled
-                    ? $"Next review: {cv.SecondsToNextEval:0.0}s" + (cv.C2Slowed ? " (C2 slowed)" : string.Empty) +
-                      $"\nLast: {cv.LastAction}\nLocks: {cv.LockedKnobs}"
-                    : "Delegates posture, jammer focus, airborne power, and Surge. Manual changes lock individual knobs.";
+                    ? string.Format(Translate("Next review: {0:0.0}s"), cv.SecondsToNextEval) + (cv.C2Slowed ? Translate(" (C2 slowed)") : string.Empty) +
+                      string.Format(Translate("\nLast: {0}\nLocks: {1}"), Translate(cv.LastAction), FormatLocks(cv.LockedKnobs))
+                    : Translate("Delegates posture, jammer focus, airborne power, and Surge. Manual changes lock individual knobs.");
                 if (!string.Equals(_lastCrewTip, tip, StringComparison.Ordinal))
                 {
                     _lastCrewTip = tip;
-                    _crewTipTitle.Text = cv.Enabled ? "Auto-EW Crew: ON" : "Auto-EW Crew: OFF";
+                    _crewTipTitle.Text = cv.Enabled ? Translate("Auto-EW Crew: ON") : Translate("Auto-EW Crew: OFF");
                     _crewTipBody.Text = tip;
                 }
             }
@@ -950,7 +951,7 @@ namespace DynamicEwMod.UI
             {
                 ShotCallerGroupState g = EwShotCallerManager.GetOrCreateGroupState(_unit);
                 bool coordOn = g == null || g.CoordinationEnabled;
-                EwUiPrimitives.SetPushKeyState(_scCoordKey, coordOn ? EwKeyTone.Active : EwKeyTone.Off, coordOn ? "COORD: ON" : "COORD: OFF");
+                EwUiPrimitives.SetPushKeyState(_scCoordKey, coordOn ? EwKeyTone.Active : EwKeyTone.Off, coordOn ? Translate("COORD: ON") : Translate("COORD: OFF"));
 
                 bool unitMan = EwShotCallerManager.HasUnitManualOverride(_unit);
                 bool grpMan = EwShotCallerManager.HasAnyManualOverrideInGroup(_unit);
@@ -980,11 +981,11 @@ namespace DynamicEwMod.UI
                         _tmpSb.Clear();
                         if (isWarn) _tmpSb.Append("▲ ");
                         else if (isSelf) _tmpSb.Append("▸ ");
-                        string n = string.IsNullOrEmpty(mv.UnitName) ? "Unit" : mv.UnitName;
+                        string n = string.IsNullOrEmpty(mv.UnitName) ? Translate("Unit") : mv.UnitName;
                         if (n.Length > 10) n = n.Substring(0, 10);
                         _tmpSb.Append(n).Append(' ');
                         if (mv.IsManualOverride)
-                            _tmpSb.Append(string.Equals(mv.StatusNote, "EMCON", StringComparison.OrdinalIgnoreCase) ? "EMC" : "MAN");
+                            _tmpSb.Append(string.Equals(mv.StatusNote, "EMCON", StringComparison.OrdinalIgnoreCase) ? Translate("EMC") : Translate("MAN"));
                         else
                             _tmpSb.Append(ShortRoleCode(mv.Role));
 
@@ -1027,7 +1028,7 @@ namespace DynamicEwMod.UI
                 if (anyEmiWarn)
                 {
                     SetVisibility(_scEmiText, Visibility.Visible);
-                    SetText(_scEmiText, worstEmiPct >= 1f ? $"● EMI -{worstEmiPct:0}%" : "● EMI");
+                    SetText(_scEmiText, worstEmiPct >= 1f ? string.Format(Translate("● EMI -{0:0}%"), worstEmiPct) : Translate("● EMI"));
                 }
                 else
                 {
@@ -1045,7 +1046,7 @@ namespace DynamicEwMod.UI
             SetVisibility(_tgRosterWrap, showTg ? Visibility.Visible : Visibility.Collapsed);
             if (showTg)
             {
-                string hdr = string.IsNullOrEmpty(tgName) ? $"TASK GROUP ({_tgRosterScratch.Count})" : $"{tgName.ToUpperInvariant()} ({_tgRosterScratch.Count})";
+                string hdr = string.IsNullOrEmpty(tgName) ? string.Format(Translate("TASK GROUP ({0})"), _tgRosterScratch.Count) : $"{tgName.ToUpperInvariant()} ({_tgRosterScratch.Count})";
                 SetText(_tgRosterLabel, hdr);
                 for (int i = 0; i < MaxTaskGroupChips; i++)
                 {
@@ -1058,11 +1059,11 @@ namespace DynamicEwMod.UI
                         bool emcon = EwUnitStateManager.IsUnitEmconCommanded(s) || shipRangeNm <= 0.5f;
                         bool jammed = !emcon && EwUnitStateManager.EvaluateLiveIncomingJammers(
                             s, sRad, in sProf, out _, out _, out _, out _, out _);
-                        string tag = jammed ? "JAM" : (emcon ? "EMC" : "OK");
+                        string tag = jammed ? Translate("JAM") : (emcon ? Translate("EMC") : Translate("OK"));
                         int stateKey = (isSelected ? 1 : 0) | (emcon ? 2 : 0) | (jammed ? 4 : 0);
                         UpdateRosterChip(slot, s, tag,
                             jammed ? EwTheme.RedFg : (emcon ? EwTheme.SandActive : EwTheme.GreenFg),
-                            isSelected, stateKey, "Click to select this ship and focus its EW panel.");
+                            isSelected, stateKey, Translate("Click to select this ship and focus its EW panel."));
                         SetVisibility(slot.Button, Visibility.Visible);
                     }
                     else
@@ -1077,7 +1078,7 @@ namespace DynamicEwMod.UI
             SetVisibility(_airRosterWrap, showAir ? Visibility.Visible : Visibility.Collapsed);
             if (showAir)
             {
-                SetText(_airRosterLabel, $"AIRBORNE EW ({_airRosterScratch.Count})");
+                SetText(_airRosterLabel, string.Format(Translate("AIRBORNE EW ({0})"), _airRosterScratch.Count));
                 for (int i = 0; i < MaxAirRosterChips; i++)
                 {
                     RosterChipSlot slot = _airChipPool[i];
@@ -1089,12 +1090,12 @@ namespace DynamicEwMod.UI
                         bool jamming = EwMultiPodAndSurgeManager.IsUnitActivelyOffensivelyJamming(ac);
                         AirbornePodStrategy ps = EwUnitStateManager.GetEffectivePodStrategy(ac);
                         string tag = jamming
-                            ? (ps == AirbornePodStrategy.EcoLoiter ? "ECO" : (ps == AirbornePodStrategy.FullCorridor ? "COR" : "JAM"))
-                            : (emcon ? "EMC" : "STB");
+                            ? (ps == AirbornePodStrategy.EcoLoiter ? Translate("ECO") : (ps == AirbornePodStrategy.FullCorridor ? Translate("COR") : Translate("JAM")))
+                            : (emcon ? Translate("EMC") : Translate("STB"));
                         int stateKey = (isSelected ? 1 : 0) | (emcon ? 2 : 0) | (jamming ? 4 : 0) | ((int)ps << 4);
                         UpdateRosterChip(slot, ac, tag,
                             emcon ? EwTheme.SandActive : (jamming ? EwTheme.PurpleFg : EwTheme.GreenFg),
-                            isSelected, stateKey, "Click to select this airborne EW platform and focus its EW panel.");
+                            isSelected, stateKey, Translate("Click to select this airborne EW platform and focus its EW panel."));
                         SetVisibility(slot.Button, Visibility.Visible);
                     }
                     else
@@ -1114,7 +1115,7 @@ namespace DynamicEwMod.UI
 
             slot.LastUnitId = target.UniqueID;
             slot.LastStateKey = stateKey;
-            string name = !string.IsNullOrEmpty(target.DisplayNameShort) ? target.DisplayNameShort : (target.name ?? "Unit");
+            string name = !string.IsNullOrEmpty(target.DisplayNameShort) ? target.DisplayNameShort : (target.name ?? Translate("Unit"));
             string shortName = name.Length > 12 ? name.Substring(0, 12) : name;
             slot.NameText.Text = shortName;
             slot.TagText.Text = tag;
@@ -1143,7 +1144,7 @@ namespace DynamicEwMod.UI
 
             var label = new TextBlock
             {
-                Text = "DCM YIELD ACTIVE",
+                Text = Translate("DCM YIELD ACTIVE"),
                 Foreground = EwTheme.SandText,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.Bold,
@@ -1174,7 +1175,7 @@ namespace DynamicEwMod.UI
                 Child = grid
             };
             AttachDynamicTooltip(banner, out TextBlock tipTitle, out tipBody);
-            tipTitle.Text = "DCM Jammer Control Yield";
+            tipTitle.Text = Translate("DCM Jammer Control Yield");
             return banner;
         }
 
@@ -1191,17 +1192,17 @@ namespace DynamicEwMod.UI
                 return;
 
             _tmpSb.Clear();
-            if (yieldJam) _tmpSb.Append("JAM");
-            if (yieldPos) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append("POS"); }
-            if (yieldOrb) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append("ORB"); }
-            if (suppressSplit) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append("SPLIT"); }
+            if (yieldJam) _tmpSb.Append(Translate("JAM"));
+            if (yieldPos) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(Translate("POS")); }
+            if (yieldOrb) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(Translate("ORB")); }
+            if (suppressSplit) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(Translate("SPLIT")); }
             string flags = _tmpSb.ToString();
             SetText(_dcmFlagsText, flags);
 
             if (!string.Equals(_lastDcmTip, flags, StringComparison.Ordinal))
             {
                 _lastDcmTip = flags;
-                _dcmTipBody.Text = $"Yielded to Dynamic Campaign Mod ({flags}). SPEAR keeps EW physics, band focus, Surge, C2 Attack, and passive ESM/ELINT active.\nStatus: {DcmEwBridge.GetDiagnosticsSummary()}";
+                _dcmTipBody.Text = string.Format(Translate("Yielded to Dynamic Campaign Mod ({0}). SPEAR keeps EW physics, band focus, Surge, C2 Attack, and passive ESM/ELINT active.\nStatus: {1}"), flags, DcmEwBridge.GetDiagnosticsSummary());
             }
         }
 
@@ -1211,13 +1212,13 @@ namespace DynamicEwMod.UI
 
         private Border BuildJammerCard()
         {
-            Border card = EwUiPrimitives.MakeCard("JAMMERS / EA", EwIconKind.Jam, out StackPanel hdrRight, out StackPanel body);
+            Border card = EwUiPrimitives.MakeCard(Translate("JAMMERS / EA"), EwIconKind.Jam, out StackPanel hdrRight, out StackPanel body);
 
             // Grab the title TextBlock so defensive-only ships can read DEFENSIVE ECM
             if (card.Child is StackPanel rs && rs.Children[0] is Border hb && hb.Child is Grid hg && hg.Children[0] is StackPanel hl && hl.Children.Count > 1 && hl.Children[1] is TextBlock tt)
                 _jamCardTitle = tt;
 
-            StackPanel statusReadout = EwUiPrimitives.MakeStatusReadout("STBY", EwPillTone.Neutral, out _jamStatusDot, out _jamStatusText);
+            StackPanel statusReadout = EwUiPrimitives.MakeStatusReadout(Translate("STBY"), EwPillTone.Neutral, out _jamStatusDot, out _jamStatusText);
             hdrRight.Children.Add(statusReadout);
 
             var offStack = new StackPanel { Orientation = Orientation.Vertical };
@@ -1230,19 +1231,19 @@ namespace DynamicEwMod.UI
 
             var leftTrays = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
 
-            _jamWideSeg = EwUiPrimitives.MakeSegButton("WIDE", null, () => SetJammerMode(JammerEnergyMode.Wide),
-                "Wide Barrage", "Spreads jammer energy across all threat bands simultaneously.");
-            _jamSpotSeg = EwUiPrimitives.MakeSegButton("SPOT", null, () => SetJammerMode(JammerEnergyMode.Spot),
-                "Spot Focus", "Concentrates 100% of jammer power into the selected priority band.");
-            leftTrays.Children.Add(EwUiPrimitives.MakeLabeledTrayRow("MODE", out _, _jamWideSeg, _jamSpotSeg));
+            _jamWideSeg = EwUiPrimitives.MakeSegButton(Translate("WIDE"), null, () => SetJammerMode(JammerEnergyMode.Wide),
+                Translate("Wide Barrage"), Translate("Spreads jammer energy across all threat bands simultaneously."));
+            _jamSpotSeg = EwUiPrimitives.MakeSegButton(Translate("SPOT"), null, () => SetJammerMode(JammerEnergyMode.Spot),
+                Translate("Spot Focus"), Translate("Concentrates 100% of jammer power into the selected priority band."));
+            leftTrays.Children.Add(EwUiPrimitives.MakeLabeledTrayRow(Translate("MODE"), out _, _jamWideSeg, _jamSpotSeg));
 
-            _stratSplitSeg = EwUiPrimitives.MakeSegButton("SPLIT", null, () => SetPodStrategy(AirbornePodStrategy.AutoSplit),
-                "Pod Strategy: Auto Split", "Allocates spare pods or Multi-Beam AESA virtual beams to off-axis SAM/FCR threats while holding primary corridor.");
-            _stratCorrSeg = EwUiPrimitives.MakeSegButton("CORR", null, () => SetPodStrategy(AirbornePodStrategy.FullCorridor),
-                "Pod Strategy: Full Corridor", "Locks all pods and beams onto the primary bearing for maximum burn-through suppression.");
-            _stratEcoSeg = EwUiPrimitives.MakeSegButton("ECO", EwIconKind.Eco, () => SetPodStrategy(AirbornePodStrategy.EcoLoiter),
-                "Pod Strategy: Eco Loiter", "Throttles output to 65% to cut pod drag (+3% fuel) and shrink passive ESM exposure during patrols.");
-            Grid podRow = EwUiPrimitives.MakeLabeledTrayRow("PODS", out _, _stratSplitSeg, _stratCorrSeg, _stratEcoSeg);
+            _stratSplitSeg = EwUiPrimitives.MakeSegButton(Translate("SPLIT"), null, () => SetPodStrategy(AirbornePodStrategy.AutoSplit),
+                Translate("Pod Strategy: Auto Split"), Translate("Allocates spare pods or Multi-Beam AESA virtual beams to off-axis SAM/FCR threats while holding primary corridor."));
+            _stratCorrSeg = EwUiPrimitives.MakeSegButton(Translate("CORR"), null, () => SetPodStrategy(AirbornePodStrategy.FullCorridor),
+                Translate("Pod Strategy: Full Corridor"), Translate("Locks all pods and beams onto the primary bearing for maximum burn-through suppression."));
+            _stratEcoSeg = EwUiPrimitives.MakeSegButton(Translate("ECO"), EwIconKind.Eco, () => SetPodStrategy(AirbornePodStrategy.EcoLoiter),
+                Translate("Pod Strategy: Eco Loiter"), Translate("Throttles output to 65% to cut pod drag (+3% fuel) and shrink passive ESM exposure during patrols."));
+            Grid podRow = EwUiPrimitives.MakeLabeledTrayRow(Translate("PODS"), out _, _stratSplitSeg, _stratCorrSeg, _stratEcoSeg);
             podRow.Margin = new Thickness(0f, 5f, 0f, 0f);
             _podStratRow = podRow;
             leftTrays.Children.Add(podRow);
@@ -1251,7 +1252,7 @@ namespace DynamicEwMod.UI
             topGrid.Children.Add(leftTrays);
 
             _surgeKey = EwUiPrimitives.MakePushKey(
-                "SURGE",
+                Translate("SURGE"),
                 EwIconKind.Surge,
                 () =>
                 {
@@ -1262,7 +1263,7 @@ namespace DynamicEwMod.UI
                 },
                 null,
                 null,
-                initialSub: "HEAT 0%",
+                initialSub: Translate("HEAT 0%"),
                 compact: false);
             AttachDynamicTooltip(_surgeKey.Button, out _surgeTipTitle, out _surgeTipBody);
             Grid.SetColumn(_surgeKey.Button, 2);
@@ -1270,15 +1271,15 @@ namespace DynamicEwMod.UI
             offStack.Children.Add(topGrid);
 
             // Contextual FOCUS tray (active in Spot mode)
-            _focusAutoSeg = EwUiPrimitives.MakeSegButton("AUTO", null, () => SetFocusBand(JammerFocusBand.Auto),
-                "Focus: Auto", "Detects live enemy radar bands painting your package (FC/Seekers first) and splits multi-pod capacity.");
-            _focusAirSeg = EwUiPrimitives.MakeSegButton("AIR", null, () => SetFocusBand(JammerFocusBand.AirSearch),
-                "Focus: Air Search (VHF/UHF/L/S)", "Concentrates jammer power against long-range early warning & air search radars.");
-            _focusFcSeg = EwUiPrimitives.MakeSegButton("FC", null, () => SetFocusBand(JammerFocusBand.FireControl),
-                "Focus: Fire Control (C/X)", "Concentrates jammer power against SAM & ship fire-control tracking radars.");
-            _focusSeekSeg = EwUiPrimitives.MakeSegButton("SEEK", null, () => SetFocusBand(JammerFocusBand.MissileSeekers),
-                "Focus: Seekers (X/Ku/K/Ka)", "Concentrates jammer power against active radar missile seekers.");
-            Grid focRow = EwUiPrimitives.MakeLabeledTrayRow("FOCUS", out _, _focusAutoSeg, _focusAirSeg, _focusFcSeg, _focusSeekSeg);
+            _focusAutoSeg = EwUiPrimitives.MakeSegButton(Translate("AUTO"), null, () => SetFocusBand(JammerFocusBand.Auto),
+                Translate("Focus: Auto"), Translate("Detects live enemy radar bands painting your package (FC/Seekers first) and splits multi-pod capacity."));
+            _focusAirSeg = EwUiPrimitives.MakeSegButton(Translate("AIR"), null, () => SetFocusBand(JammerFocusBand.AirSearch),
+                Translate("Focus: Air Search (VHF/UHF/L/S)"), Translate("Concentrates jammer power against long-range early warning & air search radars."));
+            _focusFcSeg = EwUiPrimitives.MakeSegButton(Translate("FC"), null, () => SetFocusBand(JammerFocusBand.FireControl),
+                Translate("Focus: Fire Control (C/X)"), Translate("Concentrates jammer power against SAM & ship fire-control tracking radars."));
+            _focusSeekSeg = EwUiPrimitives.MakeSegButton(Translate("SEEK"), null, () => SetFocusBand(JammerFocusBand.MissileSeekers),
+                Translate("Focus: Seekers (X/Ku/K/Ka)"), Translate("Concentrates jammer power against active radar missile seekers."));
+            Grid focRow = EwUiPrimitives.MakeLabeledTrayRow(Translate("FOCUS"), out _, _focusAutoSeg, _focusAirSeg, _focusFcSeg, _focusSeekSeg);
             focRow.Margin = new Thickness(0f, 0f, 0f, 6f);
             _focusBandRow = focRow;
             offStack.Children.Add(focRow);
@@ -1288,13 +1289,13 @@ namespace DynamicEwMod.UI
             eaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
             eaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6f, GridUnitType.Pixel) });
             eaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _eaRdrSeg = EwUiPrimitives.MakeSegButton("RDR", null, () => SetEaMode(AirborneEaMode.RadarEa),
-                "EA Mode: Radar EA", "100% Radar Jamming · 0% C2 Attack.");
+            _eaRdrSeg = EwUiPrimitives.MakeSegButton(Translate("RDR"), null, () => SetEaMode(AirborneEaMode.RadarEa),
+                Translate("EA Mode: Radar EA"), Translate("100% Radar Jamming · 0% C2 Attack."));
             _eaC2Seg = EwUiPrimitives.MakeSegButton("C2", null, () => SetEaMode(AirborneEaMode.C2Attack),
-                "EA Mode: C2 Attack", "0% Radar Jamming · 100% Hostile Comms / C2 Disruption.");
-            _eaMixSeg = EwUiPrimitives.MakeSegButton("MIX", null, () => SetEaMode(AirborneEaMode.Hybrid),
-                "EA Mode: Hybrid", "65% Radar Jamming · 65% Hostile Comms / C2 Disruption.");
-            Grid eaTray = EwUiPrimitives.MakeLabeledTrayRow("EA MODE", out _, _eaRdrSeg, _eaC2Seg, _eaMixSeg);
+                Translate("EA Mode: C2 Attack"), Translate("0% Radar Jamming · 100% Hostile Comms / C2 Disruption."));
+            _eaMixSeg = EwUiPrimitives.MakeSegButton(Translate("MIX"), null, () => SetEaMode(AirborneEaMode.Hybrid),
+                Translate("EA Mode: Hybrid"), Translate("65% Radar Jamming · 65% Hostile Comms / C2 Disruption."));
+            Grid eaTray = EwUiPrimitives.MakeLabeledTrayRow(Translate("EA MODE"), out _, _eaRdrSeg, _eaC2Seg, _eaMixSeg);
             Grid.SetColumn(eaTray, 0);
             eaGrid.Children.Add(eaTray);
             _eaDisruptText = new TextBlock
@@ -1317,9 +1318,9 @@ namespace DynamicEwMod.UI
             bandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
             bandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7f, GridUnitType.Pixel) });
             bandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
-            UIElement bAirEl = MakeCompactBar("AIR", out _bandAirBar, out _bandAirFill, out _, out _bandAirText);
-            UIElement bFcEl = MakeCompactBar("FC", out _bandFcBar, out _bandFcFill, out _, out _bandFcText);
-            UIElement bSeekEl = MakeCompactBar("SEEK", out _bandSeekBar, out _bandSeekFill, out _, out _bandSeekText);
+            UIElement bAirEl = MakeCompactBar(Translate("AIR"), out _bandAirBar, out _bandAirFill, out _, out _bandAirText);
+            UIElement bFcEl = MakeCompactBar(Translate("FC"), out _bandFcBar, out _bandFcFill, out _, out _bandFcText);
+            UIElement bSeekEl = MakeCompactBar(Translate("SEEK"), out _bandSeekBar, out _bandSeekFill, out _, out _bandSeekText);
             Grid.SetColumn(bAirEl, 0);
             Grid.SetColumn(bFcEl, 2);
             Grid.SetColumn(bSeekEl, 4);
@@ -1355,7 +1356,7 @@ namespace DynamicEwMod.UI
 
             _jamLcdStrip = EwUiPrimitives.MakeLcdStrip(_jamLcdWrap);
             AttachDynamicTooltip(_jamLcdStrip, out _lcdTipTitle, out _lcdTipBody);
-            _lcdTipTitle.Text = "EA & Airframe Telemetry";
+            _lcdTipTitle.Text = Translate("EA & Airframe Telemetry");
             body.Children.Add(_jamLcdStrip);
 
             // Split jammer emitter mini-switches
@@ -1377,7 +1378,7 @@ namespace DynamicEwMod.UI
             if (!show)
                 return;
 
-            SetText(_jamCardTitle, _hasOffensiveEcm ? "JAMMERS / EA" : "DEFENSIVE ECM");
+            SetText(_jamCardTitle, _hasOffensiveEcm ? Translate("JAMMERS / EA") : Translate("DEFENSIVE ECM"));
             SetVisibility(_offJamSection, _hasOffensiveEcm ? Visibility.Visible : Visibility.Collapsed);
 
             bool emcon = EwUnitStateManager.IsUnitEmconCommanded(_unit);
@@ -1392,28 +1393,28 @@ namespace DynamicEwMod.UI
                 hasPodState = EwMultiPodAndSurgeManager.GetPodAndEscortSummary(_unit, out st);
                 EwMultiPodAndSurgeManager.GetThermalState(_unit, out float heat, out bool isSurging, out bool isOverheated);
                 int heatPct = (int)Math.Round(Clamp01(heat) * 100f);
-                string heatSub = isOverheated ? $"COOL {heatPct}%" : $"HEAT {heatPct}%";
+                string heatSub = isOverheated ? string.Format(Translate("COOL {0}%"), heatPct) : string.Format(Translate("HEAT {0}%"), heatPct);
 
                 isActivelyJamming = hasPodState && st.PrimaryJammer != null;
                 if (isOverheated)
                 {
-                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Alert, "COOL", heatSub, enabled: false);
-                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, "COOLING", EwPillTone.Bad);
+                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Alert, Translate("COOL"), heatSub, enabled: false);
+                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, Translate("COOLING"), EwPillTone.Bad);
                 }
                 else if (isSurging)
                 {
-                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Active, "SURGE!", heatSub, enabled: true);
-                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, "SURGING", EwPillTone.Warn);
+                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Active, Translate("SURGE!"), heatSub, enabled: true);
+                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, Translate("SURGING"), EwPillTone.Warn);
                 }
                 else if (!isActivelyJamming)
                 {
-                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Off, "SURGE", heatSub, enabled: false);
-                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, emcon ? "EMCON" : "STANDBY", emcon ? EwPillTone.Warn : EwPillTone.Neutral);
+                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Off, Translate("SURGE"), heatSub, enabled: false);
+                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, emcon ? Translate("EMCON") : Translate("STANDBY"), emcon ? EwPillTone.Warn : EwPillTone.Neutral);
                 }
                 else
                 {
-                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Off, "SURGE", heatSub, enabled: true);
-                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, "JAMMING", EwPillTone.Purple);
+                    EwUiPrimitives.SetPushKeyState(_surgeKey, EwKeyTone.Off, Translate("SURGE"), heatSub, enabled: true);
+                    EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, Translate("JAMMING"), EwPillTone.Purple);
                 }
 
                 // Wide / Spot & Focus Band trays
@@ -1454,7 +1455,7 @@ namespace DynamicEwMod.UI
                     EwUiPrimitives.SetSegButtonState(_eaC2Seg, eaMode == AirborneEaMode.C2Attack);
                     EwUiPrimitives.SetSegButtonState(_eaMixSeg, eaMode == AirborneEaMode.Hybrid);
                     EwC2AttackManager.GetJammerDisruptedSummary(_unit, out int totalC2, out int isoC2);
-                    SetText(_eaDisruptText, isoC2 > 0 ? $"{totalC2} C2 · {isoC2} ISO" : $"{totalC2} C2");
+                    SetText(_eaDisruptText, isoC2 > 0 ? string.Format(Translate("{0} C2 · {1} ISO"), totalC2, isoC2) : $"{totalC2} C2");
                     _eaDisruptText.Foreground = isoC2 > 0 ? EwTheme.RedFg : (totalC2 > 0 ? EwTheme.SandActive : EwTheme.TextMuted);
                 }
 
@@ -1507,20 +1508,20 @@ namespace DynamicEwMod.UI
                     SetVisibility(_lcdPodText, showPod ? Visibility.Visible : Visibility.Collapsed);
                     if (showPod)
                     {
-                        SetText(_lcdPodText, isActivelyJamming ? $"POD {activePods}/{st.TotalOffensivePods}" : $"POD 0/{st.TotalOffensivePods}");
+                        SetText(_lcdPodText, isActivelyJamming ? string.Format(Translate("POD {0}/{1}"), activePods, st.TotalOffensivePods) : string.Format(Translate("POD 0/{0}"), st.TotalOffensivePods));
                         _lcdPodText.Foreground = isActivelyJamming ? EwTheme.TextLight : EwTheme.TextMuted;
                         hasAnyLcdItem = true;
                     }
 
                     bool showEsc = isActivelyJamming && st.EffectiveCoverRangeNm > 0.1f;
                     SetLcdSlot(_lcdEscSep, _lcdEscText, showEsc, hasAnyLcdItem,
-                        $"ESC {st.EffectiveCoverRangeNm:0}nm ({st.ScreenedFriendlyCount})",
+                        string.Format(Translate("ESC {0:0}nm ({1})"), st.EffectiveCoverRangeNm, st.ScreenedFriendlyCount),
                         st.ScreenedFriendlyCount > 0 ? EwTheme.GreenFg : EwTheme.CyanFg);
                     if (showEsc) hasAnyLcdItem = true;
 
                     bool showSplit = isActivelyJamming && st.SecondaryPodCount > 0;
                     SetLcdSlot(_lcdSplitSep, _lcdSplitText, showSplit, hasAnyLcdItem,
-                        $"COR {st.CorridorPodCount} / SEC {st.SecondaryPodCount}", EwTheme.PurpleFg);
+                        string.Format(Translate("COR {0} / SEC {1}"), st.CorridorPodCount, st.SecondaryPodCount), EwTheme.PurpleFg);
                     if (showSplit) hasAnyLcdItem = true;
 
                     bool showBeam = isActivelyJamming && st.PrimaryArchitecture == EcmArchitecture.MultiBeamAESA;
@@ -1528,8 +1529,8 @@ namespace DynamicEwMod.UI
                     {
                         int activeB = Math.Max(1, st.ActiveVirtualBeamCount);
                         string bTxt = st.UncoveredThreatBearingCount > 0
-                            ? $"BM {activeB}/3 SAT+{st.UncoveredThreatBearingCount}"
-                            : $"BM {activeB}/3";
+                            ? string.Format(Translate("BM {0}/3 SAT+{1}"), activeB, st.UncoveredThreatBearingCount)
+                            : string.Format(Translate("BM {0}/3"), activeB);
                         SetLcdSlot(_lcdBeamSep, _lcdBeamText, true, hasAnyLcdItem, bTxt,
                             st.UncoveredThreatBearingCount > 0 ? EwTheme.SandActive : EwTheme.CyanFg);
                         hasAnyLcdItem = true;
@@ -1541,7 +1542,7 @@ namespace DynamicEwMod.UI
 
                     string bands = isActivelyJamming ? EwBands.Format(st.FocusedBandMask) : string.Empty;
                     bool showThr = !string.IsNullOrEmpty(bands);
-                    SetLcdSlot(_lcdThrSep, _lcdThrText, showThr, hasAnyLcdItem, $"THR {bands}", EwTheme.PurpleFg);
+                    SetLcdSlot(_lcdThrSep, _lcdThrText, showThr, hasAnyLcdItem, string.Format(Translate("THR {0}"), bands), EwTheme.PurpleFg);
                     if (showThr) hasAnyLcdItem = true;
 
                     if (_unit is Aircraft ac)
@@ -1551,7 +1552,7 @@ namespace DynamicEwMod.UI
                             ratPct < 90f ? EwTheme.SandActive : EwTheme.TextLight);
                         hasAnyLcdItem = true;
 
-                        string busLabel = st.LiveQuietJamming ? "QUIET BUS" : (st.BusClass == AirframeEwBusClass.HeavyApuBus ? "HVY APU" : "SHRD BUS");
+                        string busLabel = st.LiveQuietJamming ? Translate("QUIET BUS") : (st.BusClass == AirframeEwBusClass.HeavyApuBus ? Translate("HVY APU") : Translate("SHRD BUS"));
                         SetLcdSlot(_lcdBusSep, _lcdBusText, true, hasAnyLcdItem, busLabel,
                             st.LiveQuietJamming ? EwTheme.GreenFg : (st.BusClass == AirframeEwBusClass.HeavyApuBus ? EwTheme.CyanFg : EwTheme.SandActive));
                         hasAnyLcdItem = true;
@@ -1560,7 +1561,7 @@ namespace DynamicEwMod.UI
                         if (showBank)
                         {
                             float maskDb = 10f * (float)Math.Log10(Math.Max(0.01f, st.LiveBankMaskMult));
-                            SetLcdSlot(_lcdBankSep, _lcdBankText, true, hasAnyLcdItem, $"BNK {maskDb:0}dB",
+                            SetLcdSlot(_lcdBankSep, _lcdBankText, true, hasAnyLcdItem, string.Format(Translate("BNK {0:0}dB"), maskDb),
                                 st.LiveBankMaskMult < 0.70f ? EwTheme.RedFg : EwTheme.SandActive);
                         }
                         else
@@ -1570,15 +1571,15 @@ namespace DynamicEwMod.UI
 
                         float fuelPct = (st.LiveFuelDragMult - 1f) * 100f;
                         string altStr = st.LiveAltCoolPct >= 0f ? $"+{st.LiveAltCoolPct:0}%" : $"{st.LiveAltCoolPct:0}%";
-                        _tmpSb.Append($"RAT {ratPct:0}% ({ac._velocityInKnots:0} kt) · Fuel drag +{fuelPct:0}% · Alt cool {altStr}\n")
-                              .Append($"Bus: {busLabel} · Bank {st.LiveBankRollDeg:0}° (×{st.LiveBankMaskMult:0.00})");
+                        _tmpSb.Append(string.Format(Translate("RAT {0:0}% ({1:0} kt) · Fuel drag +{2:0}% · Alt cool {3}\n"), ratPct, ac._velocityInKnots, fuelPct, altStr))
+                              .Append(string.Format(Translate("Bus: {0} · Bank {1:0}° (×{2:0.00})"), busLabel, st.LiveBankRollDeg, st.LiveBankMaskMult));
                     }
                     else
                     {
                         SetLcdSlot(_lcdRatSep, _lcdRatText, false, hasAnyLcdItem, null, EwTheme.TextLight);
                         SetLcdSlot(_lcdBusSep, _lcdBusText, false, hasAnyLcdItem, null, EwTheme.GreenFg);
                         SetLcdSlot(_lcdBankSep, _lcdBankText, false, hasAnyLcdItem, null, EwTheme.SandActive);
-                        _tmpSb.Append("Escort cover bubble protects ships inside jammer mainlobe/sidelobe geometry. THR lists active hostile bands.");
+                        _tmpSb.Append(Translate("Escort cover bubble protects ships inside jammer mainlobe/sidelobe geometry. THR lists active hostile bands."));
                     }
                 }
                 else
@@ -1616,25 +1617,25 @@ namespace DynamicEwMod.UI
                 int showCap = activeM > 0 ? cap : defaultCap;
 
                 string decmLabel = emcon
-                    ? $"DECM {_lastDecmChancePct:0}% · EMCON"
-                    : (sat ? $"DECM {_lastDecmChancePct:0}% · {activeM}/{showCap} SAT"
-                    : (activeM > 0 ? $"DECM {_lastDecmChancePct:0}% · {activeM}/{showCap} TRK"
-                    : $"DECM {_lastDecmChancePct:0}% · 0/{showCap} RDY"));
+                    ? string.Format(Translate("DECM {0:0}% · EMCON"), _lastDecmChancePct)
+                    : (sat ? string.Format(Translate("DECM {0:0}% · {1}/{2} SAT"), _lastDecmChancePct, activeM, showCap)
+                    : (activeM > 0 ? string.Format(Translate("DECM {0:0}% · {1}/{2} TRK"), _lastDecmChancePct, activeM, showCap)
+                    : string.Format(Translate("DECM {0:0}% · 0/{1} RDY"), _lastDecmChancePct, showCap)));
                 Brush decmBrush = emcon ? EwTheme.SandActive : (sat ? EwTheme.RedFg : (activeM > 0 ? EwTheme.GreenFg : EwTheme.PurpleFg));
                 SetLcdSlot(_lcdDecmSep, _lcdDecmText, true, hasAnyLcdItem, decmLabel, decmBrush);
                 hasAnyLcdItem = true;
 
                 if (_tmpSb.Length > 0) _tmpSb.Append('\n');
-                _tmpSb.Append($"{_lastDecmName}: {_lastDecmChancePct:0}% deception across {_lastDecmBands} RF band(s). Auto-wakes on inbound RF missiles outside EMCON.");
+                _tmpSb.Append(string.Format(Translate("{0}: {1:0}% deception across {2} RF band(s). Auto-wakes on inbound RF missiles outside EMCON."), _lastDecmName, _lastDecmChancePct, _lastDecmBands));
 
                 if (!_hasOffensiveEcm)
                 {
                     if (emcon)
-                        EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, "EMCON", EwPillTone.Warn);
+                        EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, Translate("EMCON"), EwPillTone.Warn);
                     else if (EwUnitStateManager.IsSensorEffectivelyOn(_primaryDefensiveEcm))
-                        EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, "ACTIVE", EwPillTone.Purple);
+                        EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, Translate("ACTIVE"), EwPillTone.Purple);
                     else
-                        EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, "STANDBY", EwPillTone.Ok);
+                        EwUiPrimitives.SetStatusReadout(_jamStatusDot, _jamStatusText, Translate("STANDBY"), EwPillTone.Ok);
                 }
             }
             else
@@ -1690,12 +1691,12 @@ namespace DynamicEwMod.UI
 
         private Border BuildRadarCard()
         {
-            Border card = EwUiPrimitives.MakeCard("RADAR & EMCON", EwIconKind.Radar, out StackPanel hdrRight, out StackPanel body);
+            Border card = EwUiPrimitives.MakeCard(Translate("RADAR & EMCON"), EwIconKind.Radar, out StackPanel hdrRight, out StackPanel body);
 
             // Borderless live spectrum & DL status readout
-            StackPanel jamReadout = EwUiPrimitives.MakeStatusReadout("CLEAR", EwPillTone.Ok, out _jamLossDot, out _jamLossText);
+            StackPanel jamReadout = EwUiPrimitives.MakeStatusReadout(Translate("CLEAR"), EwPillTone.Ok, out _jamLossDot, out _jamLossText);
             AttachDynamicTooltip(jamReadout, out TextBlock jamLossTipTitle, out _jamLossTipBody);
-            jamLossTipTitle.Text = "Live Spectrum Status";
+            jamLossTipTitle.Text = Translate("Live Spectrum Status");
             hdrRight.Children.Add(jamReadout);
 
             _dlSep = MakeLcdSep();
@@ -1703,14 +1704,14 @@ namespace DynamicEwMod.UI
 
             _dlText = new TextBlock
             {
-                Text = "DL 0",
+                Text = Translate("DL 0"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center
             };
             AttachDynamicTooltip(_dlText, out _dlTipTitle, out _dlTipBody);
-            _dlTipTitle.Text = "Datalink / CEC Peers";
+            _dlTipTitle.Text = Translate("Datalink / CEC Peers");
             hdrRight.Children.Add(_dlText);
 
             // C2 victim banner (hidden unless enemy C2 jamming active)
@@ -1732,26 +1733,26 @@ namespace DynamicEwMod.UI
                 Child = _c2VictimText
             };
             AttachDynamicTooltip(_c2VictimBanner, out TextBlock c2TipTitle, out _c2VictimTipBody);
-            c2TipTitle.Text = "Incoming C2 Disruption";
+            c2TipTitle.Text = Translate("Incoming C2 Disruption");
             body.Children.Add(_c2VictimBanner);
 
             // 4 Square Hardware Master Push-Keys (Icon over label + Top LED strip)
-            _keyEmcon = EwUiPrimitives.MakePushKey("EMCON", EwIconKind.Power, () =>
+            _keyEmcon = EwUiPrimitives.MakePushKey(Translate("EMCON"), EwIconKind.Power, () =>
             {
                 if (_unit != null) { EwUnitStateManager.ToggleUnitEmcon(_unit); TriggerImmediateRefresh(); }
-            }, "EMCON (Emission Control)", "Toggles all radars, jammers, and covert relay OFF on this unit, or restores them.");
+            }, Translate("EMCON (Emission Control)"), Translate("Toggles all radars, jammers, and covert relay OFF on this unit, or restores them."));
 
-            _keyAir = EwUiPrimitives.MakePushKey("AIR", EwIconKind.Air, () =>
+            _keyAir = EwUiPrimitives.MakePushKey(Translate("AIR"), EwIconKind.Air, () =>
             {
                 if (_unit != null) { EwUnitStateManager.ToggleUnitAirSearchRadars(_unit); TriggerImmediateRefresh(); }
-            }, "Air Search Radars", "Toggles all air-search radars ON or OFF together.");
+            }, Translate("Air Search Radars"), Translate("Toggles all air-search radars ON or OFF together."));
 
-            _keySurf = EwUiPrimitives.MakePushKey("SURF", EwIconKind.Surf, () =>
+            _keySurf = EwUiPrimitives.MakePushKey(Translate("SURF"), EwIconKind.Surf, () =>
             {
                 if (_unit != null) { EwUnitStateManager.ToggleUnitSurfaceSearchRadars(_unit); TriggerImmediateRefresh(); }
-            }, "Surface Search Radars", "Toggles all surface-search radars ON or OFF together.");
+            }, Translate("Surface Search Radars"), Translate("Toggles all surface-search radars ON or OFF together."));
 
-            _keyRelay = EwUiPrimitives.MakePushKey("RELAY", EwIconKind.Relay, () =>
+            _keyRelay = EwUiPrimitives.MakePushKey(Translate("RELAY"), EwIconKind.Relay, () =>
             {
                 if (_unit != null) { EwDatalinkRelayManager.ToggleCommsRelay(_unit); TriggerImmediateRefresh(); }
             }, null, null);
@@ -1763,22 +1764,22 @@ namespace DynamicEwMod.UI
 
             // Recessed POSTURE tray (MAN / AUTO cleanly tucked under row label)
             _postureLpiSeg = EwUiPrimitives.MakeSegButton("LPI", null, () => SetRadarMode(RadarEnergyMode.Lpi),
-                "Stealth Emissions (LPI)", "Reduces transmitter power to shrink enemy ESM detection range at the cost of shorter burn-through against jamming.");
-            _postureBalSeg = EwUiPrimitives.MakeSegButton("BAL", null, () => SetRadarMode(RadarEnergyMode.Balanced),
-                "Balanced 360°", "Standard full-coverage radar search posture.");
-            _postureBurnSeg = EwUiPrimitives.MakeSegButton("BURN", null, () => SetRadarMode(RadarEnergyMode.BurnThrough),
-                "Burn-Through", "Focuses array energy into jammed corridors (+34% range) at the cost of flank coverage loss and higher enemy ESM risk.");
+                Translate("Stealth Emissions (LPI)"), Translate("Reduces transmitter power to shrink enemy ESM detection range at the cost of shorter burn-through against jamming."));
+            _postureBalSeg = EwUiPrimitives.MakeSegButton(Translate("BAL"), null, () => SetRadarMode(RadarEnergyMode.Balanced),
+                Translate("Balanced 360°"), Translate("Standard full-coverage radar search posture."));
+            _postureBurnSeg = EwUiPrimitives.MakeSegButton(Translate("BURN"), null, () => SetRadarMode(RadarEnergyMode.BurnThrough),
+                Translate("Burn-Through"), Translate("Focuses array energy into jammed corridors (+34% range) at the cost of flank coverage loss and higher enemy ESM risk."));
 
-            Grid postureRow = EwUiPrimitives.MakeLabeledTrayRow("POSTURE", out _postureSubText, _postureLpiSeg, _postureBalSeg, _postureBurnSeg);
+            Grid postureRow = EwUiPrimitives.MakeLabeledTrayRow(Translate("POSTURE"), out _postureSubText, _postureLpiSeg, _postureBalSeg, _postureBurnSeg);
             postureRow.Margin = new Thickness(0f, 0f, 0f, 6f);
             _postureSubText.Visibility = Visibility.Visible;
-            _postureSubText.Text = "MANUAL";
-            EwUiPrimitives.AttachTooltip(_postureSubText, "Control Mode", "FIXED = mechanically scanned radar (LPI & Burn-Through require PESA/AESA). AUTO-EW = Auto-EW Crew manages posture. LOCKED = player locked knob. MANUAL = manual control.");
+            _postureSubText.Text = Translate("MANUAL");
+            EwUiPrimitives.AttachTooltip(_postureSubText, Translate("Control Mode"), Translate("FIXED = mechanically scanned radar (LPI & Burn-Through require PESA/AESA). AUTO-EW = Auto-EW Crew manages posture. LOCKED = player locked knob. MANUAL = manual control."));
             body.Children.Add(postureRow);
 
             _busCapNote = new TextBlock
             {
-                Text = "▲ Shared bus caps Burn-Through at Balanced while jamming",
+                Text = Translate("▲ Shared bus caps Burn-Through at Balanced while jamming"),
                 Foreground = EwTheme.SandActive,
                 FontSize = 8.5f,
                 FontWeight = FontWeights.SemiBold,
@@ -1794,9 +1795,9 @@ namespace DynamicEwMod.UI
             barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
             barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7f, GridUnitType.Pixel) });
             barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
-            UIElement cEl = MakeCompactBar("CORR", out _corrBar, out _corrFill, out _, out _corrText);
-            UIElement fEl = MakeCompactBar("FLANK", out _flankBar, out _flankFill, out _, out _flankText);
-            UIElement eEl = MakeCompactBar("ESM RISK", out _esmBar, out _esmFill, out _, out _esmText);
+            UIElement cEl = MakeCompactBar(Translate("ew.direction.bar", "CORR"), out _corrBar, out _corrFill, out _, out _corrText);
+            UIElement fEl = MakeCompactBar(Translate("FLANK"), out _flankBar, out _flankFill, out _, out _flankText);
+            UIElement eEl = MakeCompactBar(Translate("ESM RISK"), out _esmBar, out _esmFill, out _, out _esmText);
             Grid.SetColumn(cEl, 0);
             Grid.SetColumn(fEl, 2);
             Grid.SetColumn(eEl, 4);
@@ -1857,7 +1858,7 @@ namespace DynamicEwMod.UI
                 if (isJammer && sys is SensorSystemECM ecmCheck && ecmCheck._ecm?._ep == null)
                     continue;
 
-                string baseName = CleanEmitterName(sys.DisplayName.Value ?? sys._systemName ?? "Sensor");
+                string baseName = CleanEmitterName(sys.DisplayName.Value ?? sys._systemName ?? Translate("Sensor"));
                 _nameCounts.TryGetValue(baseName, out int c);
                 _nameCounts[baseName] = c + 1;
             }
@@ -1872,7 +1873,7 @@ namespace DynamicEwMod.UI
                 if (!isJammer && sys is SensorSystemRadar pdCheck && EwUnitStateManager.IsPointDefenseRadar(_unit, pdCheck))
                     continue;
 
-                string fullName = sys.DisplayName.Value ?? sys._systemName ?? "Sensor";
+                string fullName = sys.DisplayName.Value ?? sys._systemName ?? Translate("Sensor");
                 string baseName = CleanEmitterName(fullName);
                 _nameSeen.TryGetValue(baseName, out int seenIdx);
                 seenIdx++;
@@ -1883,7 +1884,7 @@ namespace DynamicEwMod.UI
                     : baseName;
 
                 string tag = null;
-                string tipBody = "Click to toggle this emitter ON/OFF.";
+                string tipBody = Translate("Click to toggle this emitter ON/OFF.");
 
                 if (isJammer && sys is SensorSystemECM ecm)
                 {
@@ -1894,26 +1895,26 @@ namespace DynamicEwMod.UI
                     if (ep._type == ECMParameters.ECMType.Defensive && !ep.CanNoiseJam)
                     {
                         tag = "DECM";
-                        tipBody = $"Defensive deception jammer ({ep._jamChance * 100f:0}% · {bands} band(s)). Auto-triggers outside EMCON. Click to toggle.";
+                        tipBody = string.Format(Translate("Defensive deception jammer ({0:0}% · {1} band(s)). Auto-triggers outside EMCON. Click to toggle."), ep._jamChance * 100f, bands);
                     }
                     else if (ep._type == ECMParameters.ECMType.Defensive)
                     {
                         tag = "SSJ";
-                        tipBody = $"Self-screening/defensive jammer ({ep._noiseJamPower:0.#} kW · {ep._jamChance * 100f:0}%). Click to toggle.";
+                        tipBody = string.Format(Translate("Self-screening/defensive jammer ({0:0.#} kW · {1:0}%). Click to toggle."), ep._noiseJamPower, ep._jamChance * 100f);
                     }
                     else
                     {
                         tag = "OECM";
-                        tipBody = $"Offensive jammer ({ep._peakPower:0.#} kW · {bands} band(s)). Click to toggle.";
+                        tipBody = string.Format(Translate("Offensive jammer ({0:0.#} kW · {1} band(s)). Click to toggle."), ep._peakPower, bands);
                     }
                 }
                 else if (!isJammer && sys is SensorSystemRadar r && r._radar?._rp != null)
                 {
                     RadarParameters rp = r._radar._rp;
-                    tag = rp._role == RadarParameters.Role.Surface ? "SRF" : "AIR";
+                    tag = rp._role == RadarParameters.Role.Surface ? Translate("SRF") : Translate("AIR");
                     CachedRadarMeta meta = EwUnitStateManager.GetOrCreateRadarMeta(rp, r._type == SensorSystemRadar.RadarType.Targeting);
-                    string tier = meta != null ? meta.Profile.Tier.ToString() : "Radar";
-                    tipBody = $"{tier} · {rp._frequency} · Max {rp._maxRange * UnityToNmi:0} nm. Click to toggle ON/OFF.";
+                    string tier = meta != null ? Translate(meta.Profile.Tier.ToString()) : Translate("Radar");
+                    tipBody = string.Format(Translate("{0} · {1} · Max {2:0} nm. Click to toggle ON/OFF."), tier, rp._frequency, rp._maxRange * UnityToNmi);
                 }
 
                 SensorSystem captured = sys;
@@ -1948,7 +1949,7 @@ namespace DynamicEwMod.UI
         private static string CleanEmitterName(string raw)
         {
             if (string.IsNullOrEmpty(raw))
-                return "Sensor";
+                return Translate("Sensor");
             string s = raw.Trim();
             string[] suffixes = { " Jammer", " OECM", " DECM", " ECM", " OE" };
             bool stripped = true;
@@ -2014,24 +2015,24 @@ namespace DynamicEwMod.UI
             if (jammed)
             {
                 int trueBrg = (int)Math.Round(EwUnitStateManager.UnityYawToDisplayTrueBearing(jamBrg, _unit.Position.Value)) % 360;
-                EwUiPrimitives.SetStatusReadout(_jamLossDot, _jamLossText, $"JAM -{corrLossPct:0}%", EwPillTone.Bad);
+                EwUiPrimitives.SetStatusReadout(_jamLossDot, _jamLossText, string.Format(Translate("JAM -{0:0}%"), corrLossPct), EwPillTone.Bad);
                 lossTip = jamElevDeg >= 3.0f
-                    ? $"Hostile jamming @ {trueBrg:000}° ({jamCount} active, {jamElevDeg:0}° elev)\nCorridor loss: -{corrLossPct:0}% · Look-under loss: -{lookUnderLossPct:0}%"
-                    : $"Hostile jamming @ {trueBrg:000}° ({jamCount} active)\nCorridor loss: -{corrLossPct:0}%";
+                    ? string.Format(Translate("Hostile jamming @ {0:000}° ({1} active, {2:0}° elev)\nCorridor loss: -{3:0}% · Look-under loss: -{4:0}%"), trueBrg, jamCount, jamElevDeg, corrLossPct, lookUnderLossPct)
+                    : string.Format(Translate("Hostile jamming @ {0:000}° ({1} active)\nCorridor loss: -{2:0}%"), trueBrg, jamCount, corrLossPct);
             }
             else if (hasEmi)
             {
                 int trueEmiBrg = (int)Math.Round(EwUnitStateManager.UnityYawToDisplayTrueBearing(emiBrg, _unit.Position.Value)) % 360;
-                EwUiPrimitives.SetStatusReadout(_jamLossDot, _jamLossText, $"EMI -{emiLoss:0}%", EwPillTone.Warn);
-                lossTip = $"Friendly EMI @ {trueEmiBrg:000}°: {emiSrc} → {emiRadar} (-{emiLoss:0}%, {emiDistNm:0.0} nm)";
+                EwUiPrimitives.SetStatusReadout(_jamLossDot, _jamLossText, string.Format(Translate("EMI -{0:0}%"), emiLoss), EwPillTone.Warn);
+                lossTip = string.Format(Translate("Friendly EMI @ {0:000}°: {1} → {2} (-{3:0}%, {4:0.0} nm)"), trueEmiBrg, emiSrc, emiRadar, emiLoss, emiDistNm);
             }
             else
             {
                 bool emconHdr = EwUnitStateManager.IsUnitEmconCommanded(_unit);
-                EwUiPrimitives.SetStatusReadout(_jamLossDot, _jamLossText, emconHdr ? "EMCON" : "CLEAR", emconHdr ? EwPillTone.Warn : EwPillTone.Ok);
+                EwUiPrimitives.SetStatusReadout(_jamLossDot, _jamLossText, emconHdr ? Translate("EMCON") : Translate("CLEAR"), emconHdr ? EwPillTone.Warn : EwPillTone.Ok);
                 lossTip = emconHdr
-                    ? "Unit is in EMCON (radars and jammers silenced)."
-                    : "No live hostile jamming or friendly EMI affecting active radars.";
+                    ? Translate("Unit is in EMCON (radars and jammers silenced).")
+                    : Translate("No live hostile jamming or friendly EMI affecting active radars.");
             }
             if (!string.Equals(_lastJamLossTip, lossTip, StringComparison.Ordinal))
             {
@@ -2049,15 +2050,15 @@ namespace DynamicEwMod.UI
                 _c2VictimBanner.BorderBrush = c2Snap.LocalPlotOnly ? EwTheme.RedFg : EwTheme.SandBorder;
                 _c2VictimText.Foreground = c2Snap.LocalPlotOnly ? EwTheme.RedFg : EwTheme.SandText;
                 SetText(_c2VictimText, c2Snap.RelayRelievedIsolation
-                    ? $"C2 DISRUPTED · {c2Snap.Level} (RLY)"
-                    : $"C2 DISRUPTED · {c2Snap.Level}");
+                    ? string.Format(Translate("C2 DISRUPTED · {0} (RLY)"), Translate(c2Snap.Level.ToString()))
+                    : string.Format(Translate("C2 DISRUPTED · {0}"), Translate(c2Snap.Level.ToString())));
                 bool enabled = ReactionTime.EnabledFor(_unit);
                 bool local = enabled && c2Snap.LocalPlotOnly && ReactionTime.OrientActive(_unit);
                 string c2Tip = enabled
-                    ? $"Orient ×{c2Snap.OrientMult:0.00} · Acq ×{C2AttackMath.ComputeAcquisitionMultiplier(c2Snap.C2Load, false):0.00}\nLocal plot: {(local ? "forced" : "normal")} · Deconflict: {(c2Snap.NoDeconflict ? "blocked" : "normal")}"
-                    : "Reaction time disabled by difficulty setting.";
+                    ? string.Format(Translate("Orient ×{0:0.00} · Acq ×{1:0.00}\nLocal plot: {2} · Deconflict: {3}"), c2Snap.OrientMult, C2AttackMath.ComputeAcquisitionMultiplier(c2Snap.C2Load, false), local ? Translate("forced") : Translate("normal"), c2Snap.NoDeconflict ? Translate("blocked") : Translate("normal"))
+                    : Translate("Reaction time disabled by difficulty setting.");
                 if (c2Snap.RelayRelievedIsolation)
-                    c2Tip += $"\nNetwork link via {c2Snap.ReliefRelayName}";
+                    c2Tip += string.Format(Translate("\nNetwork link via {0}"), c2Snap.ReliefRelayName);
                 _c2VictimTipBody.Text = c2Tip;
             }
             else
@@ -2082,21 +2083,21 @@ namespace DynamicEwMod.UI
                 bool manualOff = EwDatalinkRelayManager.IsManualRelayDisabled(_unit);
                 EwDatalinkRelayManager.TryGetRelayHubStatus(_unit, out var hub);
                 int links = (damaged || relayEmcon || manualOff) ? 0 : (hub.ActivePeerCount + hub.ActiveUplinkCount);
-                string rSub = damaged ? "DMG" : (relayEmcon ? "EMC" : (manualOff ? "OFF" : $"{links}/{_relayMaxLinks}"));
+                string rSub = damaged ? Translate("DMG") : (relayEmcon ? Translate("EMC") : (manualOff ? Translate("OFF") : $"{links}/{_relayMaxLinks}"));
                 EwKeyTone rTone = damaged ? EwKeyTone.Alert : ((!relayEmcon && !manualOff) ? EwKeyTone.Active : EwKeyTone.Off);
-                EwUiPrimitives.SetPushKeyState(_keyRelay, rTone, "RELAY", rSub, enabled: true);
+                EwUiPrimitives.SetPushKeyState(_keyRelay, rTone, Translate("RELAY"), rSub, enabled: true);
 
                 if (links != _lastRelayLinks)
                 {
                     _lastRelayLinks = links;
-                    string tierName = _relayMaxLinks == 10 ? "Tier A · Air Gateway" : (_relayMaxLinks == 6 ? "Tier B · Surface Ship" : "Tier C · Aircraft");
-                    _relayTipTitle.Text = $"Covert Relay · {tierName}";
-                    _relayTipBody.Text = $"{links}/{_relayMaxLinks} slots active. Forwarding works radar-silent without turning radars ON. EMCON mutes relay.";
+                    string tierName = _relayMaxLinks == 10 ? Translate("Tier A · Air Gateway") : (_relayMaxLinks == 6 ? Translate("Tier B · Surface Ship") : Translate("Tier C · Aircraft"));
+                    _relayTipTitle.Text = string.Format(Translate("Covert Relay · {0}"), tierName);
+                    _relayTipBody.Text = string.Format(Translate("{0}/{1} slots active. Forwarding works radar-silent without turning radars ON. EMCON mutes relay."), links, _relayMaxLinks);
                 }
             }
             else
             {
-                EwUiPrimitives.SetPushKeyState(_keyRelay, EwKeyTone.Off, "RELAY", "", enabled: false);
+                EwUiPrimitives.SetPushKeyState(_keyRelay, EwKeyTone.Off, Translate("RELAY"), "", enabled: false);
             }
 
             // Recessed POSTURE tray
@@ -2119,22 +2120,22 @@ namespace DynamicEwMod.UI
             bool radarLocked = crewActive && (radarCrewView.LockedKnobs & AutoEwKnob.RadarPosture) != 0;
             if (!_anySteerable)
             {
-                SetText(_postureSubText, "FIXED");
+                SetText(_postureSubText, Translate("FIXED"));
                 _postureSubText.Foreground = EwTheme.TextDim;
             }
             else if (crewActive && !radarLocked)
             {
-                SetText(_postureSubText, "AUTO-EW");
+                SetText(_postureSubText, Translate("AUTO-EW"));
                 _postureSubText.Foreground = EwTheme.GreenFg;
             }
             else if (crewActive && radarLocked)
             {
-                SetText(_postureSubText, "LOCKED");
+                SetText(_postureSubText, Translate("LOCKED"));
                 _postureSubText.Foreground = EwTheme.CyanFg;
             }
             else
             {
-                SetText(_postureSubText, "MANUAL");
+                SetText(_postureSubText, Translate("MANUAL"));
                 _postureSubText.Foreground = EwTheme.TextDim;
             }
 
@@ -2142,11 +2143,11 @@ namespace DynamicEwMod.UI
             if (activeRangeNm <= 0.5f)
             {
                 SetBarRatio(_corrBar, _corrFill, 0f, EwTheme.BorderPrimary);
-                SetText(_corrText, "OFF");
+                SetText(_corrText, Translate("OFF"));
                 SetBarRatio(_flankBar, _flankFill, 0f, EwTheme.BorderPrimary);
-                SetText(_flankText, "OFF");
+                SetText(_flankText, Translate("OFF"));
                 SetBarRatio(_esmBar, _esmFill, 0f, EwTheme.GreenFg);
-                SetText(_esmText, "0nm");
+                SetText(_esmText, Translate("0nm"));
                 SetVisibility(_busCapNote, Visibility.Collapsed);
             }
             else
@@ -2180,7 +2181,7 @@ namespace DynamicEwMod.UI
 
                 SetBarRatio(_corrBar, _corrFill, corrNm / Math.Max(1f, activeRangeNm),
                     effMode == RadarEnergyMode.BurnThrough ? EwTheme.SandActive : EwTheme.CyanFg);
-                SetText(_corrText, $"{corrNm:0}nm");
+                SetText(_corrText, string.Format(Translate("{0:0}nm"), corrNm));
 
                 SetBarRatio(_flankBar, _flankFill, flankMult,
                     effMode == RadarEnergyMode.BurnThrough ? EwTheme.RedFg : EwTheme.CyanFg);
@@ -2188,7 +2189,7 @@ namespace DynamicEwMod.UI
 
                 SetBarRatio(_esmBar, _esmFill, esmNm / Math.Max(1f, esmBaseNm * 1.75f),
                     effMode == RadarEnergyMode.BurnThrough ? EwTheme.RedFg : (effMode == RadarEnergyMode.Lpi ? EwTheme.GreenFg : EwTheme.SandActive));
-                SetText(_esmText, esmGrowthPct > 1f ? $"+{esmGrowthPct:0}%" : (esmGrowthPct < -1f ? $"{esmGrowthPct:0}%" : $"{esmNm:0}nm"));
+                SetText(_esmText, esmGrowthPct > 1f ? $"+{esmGrowthPct:0}%" : (esmGrowthPct < -1f ? $"{esmGrowthPct:0}%" : string.Format(Translate("{0:0}nm"), esmNm)));
 
                 SetVisibility(_busCapNote, busCapped ? Visibility.Visible : Visibility.Collapsed);
             }
@@ -2218,17 +2219,17 @@ namespace DynamicEwMod.UI
             for (int i = 0; i < _dlUplinkScratch.Count; i++)
                 if (_dlUplinkScratch[i].Relayed) relayedUplinks++;
 
-            if (simulatedOutage) { SetText(_dlText, "CEC OFF"); _dlText.Foreground = EwTheme.SandActive; }
-            else if (noTactical && dlUplinks == 0) { SetText(_dlText, "DL --"); _dlText.Foreground = EwTheme.TextMuted; }
-            else if (!available) { SetText(_dlText, "DL --"); _dlText.Foreground = EwTheme.TextMuted; }
-            else if (dlTier1Jammed > 0 || dlJamPeers > 0) { SetText(_dlText, $"DL {dlJamPeers}/{dlTotalPeers}!"); _dlText.Foreground = EwTheme.RedFg; }
-            else if (relayedPeers + relayedUplinks > 0) { SetText(_dlText, $"RLY {relayedPeers + relayedUplinks}"); _dlText.Foreground = EwTheme.CyanFg; }
-            else if (dlUplinks > 0) { SetText(_dlText, $"UP {dlUplinks}!"); _dlText.Foreground = EwTheme.SandActive; }
-            else if (dlTotalPeers > 0) { SetText(_dlText, $"DL {dlTotalPeers}"); _dlText.Foreground = EwTheme.GreenFg; }
-            else { SetText(_dlText, "DL 0"); _dlText.Foreground = EwTheme.TextMuted; }
+            if (simulatedOutage) { SetText(_dlText, Translate("CEC OFF")); _dlText.Foreground = EwTheme.SandActive; }
+            else if (noTactical && dlUplinks == 0) { SetText(_dlText, Translate("DL --")); _dlText.Foreground = EwTheme.TextMuted; }
+            else if (!available) { SetText(_dlText, Translate("DL --")); _dlText.Foreground = EwTheme.TextMuted; }
+            else if (dlTier1Jammed > 0 || dlJamPeers > 0) { SetText(_dlText, string.Format(Translate("DL {0}/{1}!"), dlJamPeers, dlTotalPeers)); _dlText.Foreground = EwTheme.RedFg; }
+            else if (relayedPeers + relayedUplinks > 0) { SetText(_dlText, string.Format(Translate("RLY {0}"), relayedPeers + relayedUplinks)); _dlText.Foreground = EwTheme.CyanFg; }
+            else if (dlUplinks > 0) { SetText(_dlText, string.Format(Translate("UP {0}!"), dlUplinks)); _dlText.Foreground = EwTheme.SandActive; }
+            else if (dlTotalPeers > 0) { SetText(_dlText, string.Format(Translate("DL {0}"), dlTotalPeers)); _dlText.Foreground = EwTheme.GreenFg; }
+            else { SetText(_dlText, Translate("DL 0")); _dlText.Foreground = EwTheme.TextMuted; }
 
             string unitName = !string.IsNullOrEmpty(_unit.DisplayNameShort) ? _unit.DisplayNameShort : _unit.name;
-            string nextTitle = simulatedOutage ? $"CEC Offline — {unitName}" : $"Datalink Peers — {unitName}";
+            string nextTitle = simulatedOutage ? string.Format(Translate("CEC Offline — {0}"), unitName) : string.Format(Translate("Datalink Peers — {0}"), unitName);
             if (!string.Equals(_lastDlTipTitle, nextTitle, StringComparison.Ordinal))
             {
                 _lastDlTipTitle = nextTitle;
@@ -2248,7 +2249,7 @@ namespace DynamicEwMod.UI
                 {
                     if (_dlTipSb.Length > 0) _dlTipSb.Append('\n');
                     _dlTipSb.Append("● ").Append(rec.PeerName).Append(" [")
-                        .Append(EwDatalinkManager.FormatDatalinkStandardName(rec.LinkFlags, rec.Tier)).Append("] OK");
+                        .Append(Translate(EwDatalinkManager.FormatDatalinkStandardName(rec.LinkFlags, rec.Tier))).Append(Translate("] OK"));
                 }
             }
             for (int i = 0; i < _dlPeerScratch.Count; i++)
@@ -2258,8 +2259,8 @@ namespace DynamicEwMod.UI
                 if (++shown <= MaxDatalinkPeerLines * 2)
                 {
                     if (_dlTipSb.Length > 0) _dlTipSb.Append('\n');
-                    _dlTipSb.Append("⇄ ").Append(rec.PeerName).Append(" via ").Append(rec.RelayName)
-                        .Append(rec.RelayKind == RelayReason.AntiJam ? " (AJ)" : " (OTH)");
+                    _dlTipSb.Append("⇄ ").Append(rec.PeerName).Append(Translate(" via ")).Append(rec.RelayName)
+                        .Append(rec.RelayKind == RelayReason.AntiJam ? Translate(" (AJ)") : Translate(" (OTH)"));
                 }
             }
             for (int i = 0; i < _dlPeerScratch.Count; i++)
@@ -2269,7 +2270,7 @@ namespace DynamicEwMod.UI
                 if (++shown <= MaxDatalinkPeerLines * 3)
                 {
                     if (_dlTipSb.Length > 0) _dlTipSb.Append('\n');
-                    _dlTipSb.Append("✕ ").Append(rec.PeerName).Append(" JAMMED");
+                    _dlTipSb.Append("✕ ").Append(rec.PeerName).Append(Translate(" JAMMED"));
                 }
             }
             int upShown = 0;
@@ -2278,14 +2279,14 @@ namespace DynamicEwMod.UI
                 LiveUplinkSummary up = _dlUplinkScratch[i];
                 if (_dlTipSb.Length > 0) _dlTipSb.Append('\n');
                 _dlTipSb.Append("• ").Append(up.AmmoName)
-                    .Append(up.Relayed ? $" via {up.RelayName}" : (up.Dropped ? " dropped" : " degraded"));
+                    .Append(up.Relayed ? string.Format(Translate(" via {0}"), up.RelayName) : (up.Dropped ? Translate(" dropped") : Translate(" degraded")));
                 upShown++;
             }
             if (_dlTipSb.Length == 0)
             {
                 _dlTipSb.Append(simulatedOutage
-                    ? "Simulated CEC outage (radar damage)."
-                    : (available ? "No peers evaluated." : "EW datalink assessment unavailable."));
+                    ? Translate("Simulated CEC outage (radar damage).")
+                    : (available ? Translate("No peers evaluated.") : Translate("EW datalink assessment unavailable.")));
             }
 
             string nextBody = _dlTipSb.ToString();
@@ -2311,11 +2312,11 @@ namespace DynamicEwMod.UI
 
         private Border BuildCounterArmCard()
         {
-            Border card = EwUiPrimitives.MakeCard("COUNTER-ARM DEFENSE", EwIconKind.Shield, out StackPanel hdrRight, out StackPanel body);
+            Border card = EwUiPrimitives.MakeCard(Translate("COUNTER-ARM DEFENSE"), EwIconKind.Shield, out StackPanel hdrRight, out StackPanel body);
 
-            StackPanel statusReadout = EwUiPrimitives.MakeStatusReadout("OFF", EwPillTone.Neutral, out _carmDot, out _carmStatusText);
+            StackPanel statusReadout = EwUiPrimitives.MakeStatusReadout(Translate("OFF"), EwPillTone.Neutral, out _carmDot, out _carmStatusText);
             AttachDynamicTooltip(statusReadout, out TextBlock carmTipTitle, out _carmTipBody);
-            carmTipTitle.Text = "Counter-ARM Status";
+            carmTipTitle.Text = Translate("Counter-ARM Status");
             hdrRight.Children.Add(statusReadout);
 
             var row = new Grid();
@@ -2323,21 +2324,21 @@ namespace DynamicEwMod.UI
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4f, GridUnitType.Pixel) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            _carmOffSeg = EwUiPrimitives.MakeSegButton("OFF", null, () => SetCounterArmMode(CounterArmMode.Off),
-                "Counter-ARM: Off", "Manual radar control only; no automatic ARM shutdown.");
-            _carmShutoffSeg = EwUiPrimitives.MakeSegButton("SHUTOFF", null, () => SetCounterArmMode(CounterArmMode.AutoShutoff),
-                "Counter-ARM: Auto-Shutoff", "Shuts down radars after a human CIC delay (4-10s) when an ARM is detected. Armed SAMs hold on to intercept when capable.");
-            _carmBlinkSeg = EwUiPrimitives.MakeSegButton("BLINK", EwIconKind.Blink, () => SetCounterArmMode(CounterArmMode.Blinking),
-                "Counter-ARM: 2-Site Blinking", "Alternates radar emissions every 14-18s with a nearby allied land radar site (0.25-8 nmi) to seduce legacy ARMs.");
+            _carmOffSeg = EwUiPrimitives.MakeSegButton(Translate("OFF"), null, () => SetCounterArmMode(CounterArmMode.Off),
+                Translate("Counter-ARM: Off"), Translate("Manual radar control only; no automatic ARM shutdown."));
+            _carmShutoffSeg = EwUiPrimitives.MakeSegButton(Translate("SHUTOFF"), null, () => SetCounterArmMode(CounterArmMode.AutoShutoff),
+                Translate("Counter-ARM: Auto-Shutoff"), Translate("Shuts down radars after a human CIC delay (4-10s) when an ARM is detected. Armed SAMs hold on to intercept when capable."));
+            _carmBlinkSeg = EwUiPrimitives.MakeSegButton(Translate("BLINK"), EwIconKind.Blink, () => SetCounterArmMode(CounterArmMode.Blinking),
+                Translate("Counter-ARM: 2-Site Blinking"), Translate("Alternates radar emissions every 14-18s with a nearby allied land radar site (0.25-8 nmi) to seduce legacy ARMs."));
 
-            Grid doctrineTray = EwUiPrimitives.MakeLabeledTrayRow("DOCTRINE", out _, _carmOffSeg, _carmShutoffSeg, _carmBlinkSeg);
+            Grid doctrineTray = EwUiPrimitives.MakeLabeledTrayRow(Translate("DOCTRINE"), out _, _carmOffSeg, _carmShutoffSeg, _carmBlinkSeg);
             Grid.SetColumn(doctrineTray, 0);
             row.Children.Add(doctrineTray);
 
-            _carmGrpBtn = EwUiPrimitives.MakeButton("GRP", null, () =>
+            _carmGrpBtn = EwUiPrimitives.MakeButton(Translate("GRP"), null, () =>
             {
                 if (_unit != null) { EwCounterArmManager.SetGroupMode(_unit, EwCounterArmManager.GetMode(_unit)); TriggerImmediateRefresh(); }
-            }, "Apply Nearby", "Applies this site's Counter-ARM mode to allied SAM sites and ground radars in the same formation or within 8 nmi.");
+            }, Translate("Apply Nearby"), Translate("Applies this site's Counter-ARM mode to allied SAM sites and ground radars in the same formation or within 8 nmi."));
             Grid.SetColumn(_carmGrpBtn, 2);
             row.Children.Add(_carmGrpBtn);
 
@@ -2365,48 +2366,49 @@ namespace DynamicEwMod.UI
             switch (view.Phase)
             {
                 case CounterArmUnitPhase.Reacting:
-                    phaseText = $"REACT {view.RemainingSeconds:0}s";
+                    phaseText = string.Format(Translate("REACT {0:0}s"), view.RemainingSeconds);
                     phaseTone = EwPillTone.Warn;
-                    tipDetail = $"CIC reacting to {view.StatusDetail} ({view.NearestArmDistNm:0.0} nm) — dark in {view.RemainingSeconds:0.0}s.";
+                    tipDetail = string.Format(Translate("CIC reacting to {0} ({1:0.0} nm) — dark in {2:0.0}s."), FormatArmDetail(view.StatusDetail), view.NearestArmDistNm, view.RemainingSeconds);
                     break;
                 case CounterArmUnitPhase.WarmingUp:
-                    phaseText = $"WARM {view.RemainingSeconds:0}s";
+                    phaseText = string.Format(Translate("WARM {0:0}s"), view.RemainingSeconds);
                     phaseTone = EwPillTone.Warn;
-                    tipDetail = $"Re-radiating in {view.RemainingSeconds:0.0}s.";
+                    tipDetail = string.Format(Translate("Re-radiating in {0:0.0}s."), view.RemainingSeconds);
                     break;
                 case CounterArmUnitPhase.Dark:
-                    phaseText = $"DARK {view.RemainingSeconds:0}s";
+                    phaseText = string.Format(Translate("DARK {0:0}s"), view.RemainingSeconds);
                     phaseTone = EwPillTone.Warn;
                     tipDetail = string.IsNullOrEmpty(view.PartnerName)
-                        ? $"Dark (Counter-ARM) — {view.RemainingSeconds:0.0}s remaining."
-                        : $"Dark (Blinking w/ {view.PartnerName}) — {view.RemainingSeconds:0.0}s remaining.";
+                        ? string.Format(Translate("Dark (Counter-ARM) — {0:0.0}s remaining."), view.RemainingSeconds)
+                        : string.Format(Translate("Dark (Blinking w/ {0}) — {1:0.0}s remaining."), view.PartnerName, view.RemainingSeconds);
                     break;
                 case CounterArmUnitPhase.BlinkTransmit:
-                    phaseText = $"BLNK {view.RemainingSeconds:0}s";
+                    phaseText = string.Format(Translate("BLNK {0:0}s"), view.RemainingSeconds);
                     phaseTone = EwPillTone.Cyan;
                     tipDetail = string.IsNullOrEmpty(view.PartnerName)
-                        ? $"Blink transmitting — swap in {view.RemainingSeconds:0.0}s."
-                        : $"Blink transmitting (w/ {view.PartnerName}) — swap in {view.RemainingSeconds:0.0}s.";
+                        ? string.Format(Translate("Blink transmitting — swap in {0:0.0}s."), view.RemainingSeconds)
+                        : string.Format(Translate("Blink transmitting (w/ {0}) — swap in {1:0.0}s."), view.PartnerName, view.RemainingSeconds);
                     break;
                 case CounterArmUnitPhase.TriageHoldActive:
-                    phaseText = "HOLD ON";
+                    phaseText = Translate("HOLD ON");
                     phaseTone = EwPillTone.Warn;
-                    tipDetail = string.IsNullOrEmpty(view.StatusDetail) ? "Triage holding radars ON." : view.StatusDetail;
+                    tipDetail = string.IsNullOrEmpty(view.StatusDetail) ? Translate("Triage holding radars ON.") : FormatArmDetail(view.StatusDetail);
                     break;
                 case CounterArmUnitPhase.ManualOverride:
-                    phaseText = "MAN OVR";
+                    phaseText = Translate("MAN OVR");
                     phaseTone = EwPillTone.Cyan;
-                    tipDetail = "Manual radar override active — player priority.";
+                    tipDetail = Translate("Manual radar override active — player priority.");
                     break;
                 case CounterArmUnitPhase.Standby:
-                    phaseText = "ARMED";
+                    phaseText = Translate("ARMED");
                     phaseTone = EwPillTone.Ok;
-                    tipDetail = view.Mode == CounterArmMode.Blinking ? "Standby — 2-Site Blinking armed." : "Standby — Auto-Shutoff armed.";
+                    tipDetail = view.Mode == CounterArmMode.Blinking ? Translate("Standby — 2-Site Blinking armed.") : Translate("Standby — Auto-Shutoff armed.");
                     break;
                 default:
-                    phaseText = string.Equals(view.StatusDetail, "EMCON", StringComparison.OrdinalIgnoreCase) ? "EMCON" : "OFF";
+                    bool emconActive = string.Equals(view.StatusDetail, "EMCON", StringComparison.OrdinalIgnoreCase);
+                    phaseText = emconActive ? Translate("EMCON") : Translate("OFF");
                     phaseTone = EwPillTone.Neutral;
-                    tipDetail = phaseText == "EMCON" ? "EMCON active." : "Manual control (Counter-ARM off).";
+                    tipDetail = emconActive ? Translate("EMCON active.") : Translate("Manual control (Counter-ARM off).");
                     break;
             }
             EwUiPrimitives.SetStatusReadout(_carmDot, _carmStatusText, phaseText, phaseTone);
@@ -2436,7 +2438,7 @@ namespace DynamicEwMod.UI
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _esmShortcutKey = EwUiPrimitives.MakePushKey(
-                "ESM · 0 LIVE",
+                Translate("ESM · 0 LIVE"),
                 EwIconKind.Listen,
                 () => EwDrawerShell.OpenTab(EwDrawerTab.Elint, _unit),
                 null,
@@ -2462,7 +2464,7 @@ namespace DynamicEwMod.UI
 
                 _esmShortcutText = new TextBlock
                 {
-                    Text = "ESM · 0 LIVE",
+                    Text = Translate("ESM · 0 LIVE"),
                     Foreground = EwTheme.TextLight,
                     FontSize = 10f,
                     FontWeight = FontWeights.Bold,
@@ -2474,7 +2476,7 @@ namespace DynamicEwMod.UI
 
                 var rightHint = new TextBlock
                 {
-                    Text = "OPEN ELINT ▸",
+                    Text = Translate("OPEN ELINT ▸"),
                     Foreground = EwTheme.TextMuted,
                     FontSize = 9.5f,
                     FontWeight = FontWeights.SemiBold,
@@ -2489,19 +2491,19 @@ namespace DynamicEwMod.UI
             }
 
             AttachDynamicTooltip(_esmShortcutKey.Button, out TextBlock esmTipTitle, out _esmTipBody);
-            esmTipTitle.Text = "Live ESM / RWR Intercepts";
+            esmTipTitle.Text = Translate("Live ESM / RWR Intercepts");
             Grid.SetColumn(_esmShortcutKey.Button, 0);
             grid.Children.Add(_esmShortcutKey.Button);
 
             _lookThroughKey = EwUiPrimitives.MakePushKey(
-                "LT: AUTO",
+                Translate("LT: AUTO"),
                 null,
                 () =>
                 {
                     if (_unit != null) { EwReceiverModel.Toggle(_unit); TriggerImmediateRefresh(); }
                 },
-                "Look-Through",
-                "AUTO briefly pauses SPEAR jamming to listen on passive ESM receivers. CONT keeps jamming uninterrupted.",
+                Translate("Look-Through"),
+                Translate("AUTO briefly pauses SPEAR jamming to listen on passive ESM receivers. CONT keeps jamming uninterrupted."),
                 compact: true,
                 minWidth: 68f);
             _lookThroughKey.Button.MinHeight = 30f;
@@ -2560,16 +2562,16 @@ namespace DynamicEwMod.UI
 
             _tmpSb.Clear();
             if (!hasRf && hasMaws)
-                _tmpSb.Append(maws > 0 ? $"{maws} MAWS" : "MAWS · 0 LIVE");
+                _tmpSb.Append(maws > 0 ? string.Format(Translate("{0} MAWS"), maws) : Translate("MAWS · 0 LIVE"));
             else if (!receiverActive)
-                _tmpSb.Append("RECEIVER OFF");
+                _tmpSb.Append(Translate("RECEIVER OFF"));
             else
             {
-                if (locks > 0) _tmpSb.Append(locks).Append(" LOCK");
-                if (launches > 0) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(launches).Append(" LAUNCH"); }
-                if (pitbulls > 0) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(pitbulls).Append(" PITBULL"); }
-                if (maws > 0) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(maws).Append(" MAWS"); }
-                if (_tmpSb.Length == 0) _tmpSb.Append("ESM · ").Append(liveCount).Append(" LIVE");
+                if (locks > 0) _tmpSb.Append(locks).Append(Translate(" LOCK"));
+                if (launches > 0) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(launches).Append(Translate(" LAUNCH")); }
+                if (pitbulls > 0) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(pitbulls).Append(Translate(" PITBULL")); }
+                if (maws > 0) { if (_tmpSb.Length > 0) _tmpSb.Append(" · "); _tmpSb.Append(maws).Append(Translate(" MAWS")); }
+                if (_tmpSb.Length == 0) _tmpSb.Append(Translate("ESM · ")).Append(liveCount).Append(Translate(" LIVE"));
             }
 
             SetText(_esmShortcutText, _tmpSb.ToString());
@@ -2581,10 +2583,10 @@ namespace DynamicEwMod.UI
             _esmShortcutIcon.Fill = critical ? EwTheme.RedFg : EwTheme.SandActive;
 
             string tip = (!hasRf && hasMaws)
-                ? "Click to open ELINT log (MAWS equipped)."
+                ? Translate("Click to open ELINT log (MAWS equipped).")
                 : (receiverActive
-                    ? $"{EwElintSummary.FormatSummary(tier, reception, liveCount, locks, launches, pitbulls, maws, EwWarningManager.HasLiveTracklessWarnings(_unit), _unit.ThreateningMissile != null)}\nClick to open ELINT panel."
-                    : "Receiver inactive. Click to open ELINT history.");
+                    ? string.Format(Translate("{0}\nClick to open ELINT panel."), EwElintSummary.FormatSummary(tier, reception, liveCount, locks, launches, pitbulls, maws, EwWarningManager.HasLiveTracklessWarnings(_unit), _unit.ThreateningMissile != null))
+                    : Translate("Receiver inactive. Click to open ELINT history."));
             if (!string.Equals(_lastEsmTip, tip, StringComparison.Ordinal))
             {
                 _lastEsmTip = tip;
@@ -2598,7 +2600,7 @@ namespace DynamicEwMod.UI
             if (showLt)
             {
                 bool auto = EwReceiverModel.Auto(_unit);
-                EwUiPrimitives.SetPushKeyState(_lookThroughKey, auto ? EwKeyTone.Active : EwKeyTone.Off, auto ? "LT: AUTO" : "LT: CONT");
+                EwUiPrimitives.SetPushKeyState(_lookThroughKey, auto ? EwKeyTone.Active : EwKeyTone.Off, auto ? Translate("LT: AUTO") : Translate("LT: CONT"));
             }
         }
 
@@ -2676,13 +2678,13 @@ namespace DynamicEwMod.UI
         {
             switch (role)
             {
-                case ShotCallerRole.FlightLead: return "LD";
-                case ShotCallerRole.FlankCover: return "FLK";
-                case ShotCallerRole.BandSplitStack: return "SPL";
-                case ShotCallerRole.OuterPicket: return "PKT";
-                case ShotCallerRole.CloseEscort: return "ESC";
-                case ShotCallerRole.ManualOverride: return "MAN";
-                default: return "STB";
+                case ShotCallerRole.FlightLead: return Translate("LD");
+                case ShotCallerRole.FlankCover: return Translate("FLK");
+                case ShotCallerRole.BandSplitStack: return Translate("SPL");
+                case ShotCallerRole.OuterPicket: return Translate("PKT");
+                case ShotCallerRole.CloseEscort: return Translate("ESC");
+                case ShotCallerRole.ManualOverride: return Translate("MAN");
+                default: return Translate("STB");
             }
         }
 

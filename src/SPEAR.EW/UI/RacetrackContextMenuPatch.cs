@@ -11,6 +11,7 @@ using Noesis;
 using SeaPower;
 using SeapowerUI.ViewModels;
 using UniRx;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -42,17 +43,17 @@ namespace DynamicEwMod.UI
 
             // 1. Place & Aim (2-Click)
             items.Add(new ContextMenuItem(
-                label: "Place & Aim on Map (2-Click)...",
+                label: Translate("Place & Aim on Map (2-Click)..."),
                 command: new DelegateCommand(_ => EwRacetrackManager.BeginPlaceAndAimSelection(ac)),
                 isChecked: MakeBoolProp(pickMode == RacetrackMapPickMode.PlaceAndAim_Center || pickMode == RacetrackMapPickMode.PlaceAndAim_Aim),
-                tooltip: "Click 1: place racetrack center on map (shows reach ring). Click 2: click direction to face (R-Click/Esc on Click 2 keeps Auto heading)."));
+                tooltip: Translate("Click 1: place racetrack center on map (shows reach ring). Click 2: click direction to face (R-Click/Esc on Click 2 keeps Auto heading).")));
 
             // 2. Standoff Orbit from Point
             items.Add(new ContextMenuItem(
-                label: "Standoff Orbit from Point (" + standoffDistInt + " nm)...",
+                label: Translate("Standoff Orbit from Point (") + standoffDistInt + Translate(" nm)..."),
                 command: new DelegateCommand(_ => EwRacetrackManager.BeginStandoffFromPointSelection(ac)),
                 isChecked: MakeBoolProp(pickMode == RacetrackMapPickMode.StandoffFromPoint),
-                tooltip: "Click an enemy or map point to automatically place the racetrack " + standoffDistInt + " nm back facing it."));
+                tooltip: Translate("Click an enemy or map point to automatically place the racetrack ") + standoffDistInt + Translate(" nm back facing it.")));
 
             // 3. Follow top friendly carrier/leader (Ahead / Port / Stbd)
             CollectFriendlyCarrierAnchors(_friendlyAnchorScratch, maxCount: 1);
@@ -65,42 +66,42 @@ namespace DynamicEwMod.UI
 
                 var followItems = new TrulyObservableCollection<ContextMenuItem>();
                 followItems.Add(new ContextMenuItem(
-                    label: "Ahead (" + followDistInt + " nm)",
+                    label: Translate("Ahead (") + followDistInt + Translate(" nm)"),
                     command: new DelegateCommand(_ => EwRacetrackManager.SetAnchorMode(ac, RacetrackAnchorMode.FollowCarrier, shipId, RacetrackFleetStation.Ahead, commitImmediately: true)),
                     isChecked: MakeBoolProp(isThisShip && cfg.FollowStation == RacetrackFleetStation.Ahead)));
                 followItems.Add(new ContextMenuItem(
-                    label: "Port (" + followDistInt + " nm)",
+                    label: Translate("Port (") + followDistInt + Translate(" nm)"),
                     command: new DelegateCommand(_ => EwRacetrackManager.SetAnchorMode(ac, RacetrackAnchorMode.FollowCarrier, shipId, RacetrackFleetStation.Port, commitImmediately: true)),
                     isChecked: MakeBoolProp(isThisShip && cfg.FollowStation == RacetrackFleetStation.Port)));
                 followItems.Add(new ContextMenuItem(
-                    label: "Stbd (" + followDistInt + " nm)",
+                    label: Translate("Stbd (") + followDistInt + Translate(" nm)"),
                     command: new DelegateCommand(_ => EwRacetrackManager.SetAnchorMode(ac, RacetrackAnchorMode.FollowCarrier, shipId, RacetrackFleetStation.Starboard, commitImmediately: true)),
                     isChecked: MakeBoolProp(isThisShip && cfg.FollowStation == RacetrackFleetStation.Starboard)));
 
                 items.Add(new ContextMenuItem(
-                    label: "Follow " + shipName,
+                    label: Translate("Follow ") + shipName,
                     items: followItems,
-                    tooltip: "Tether this racetrack orbit to " + shipName + " (Ahead, Port, or Starboard)."));
+                    tooltip: Translate("Tether this racetrack orbit to ") + shipName + Translate(" (Ahead, Port, or Starboard).")));
             }
 
             // 4. Open Orbit drawer tab for full geometry & anchor settings
             items.Add(new ContextMenuItem(
-                label: "Orbit Settings...",
+                label: Translate("Orbit Settings..."),
                 command: new DelegateCommand(_ => EwDrawerShell.OpenTab(EwDrawerTab.Orbit, ac)),
-                tooltip: "Open the ORBIT drawer panel for anchor, range, size, pattern, heading, and options."));
+                tooltip: Translate("Open the ORBIT drawer panel for anchor, range, size, pattern, heading, and options.")));
 
             // 5. Cancel Racetrack Now (when armed or active)
             if (cfg.EnabledAtLastWaypoint || cfg.IsGroupActiveInRacetrack)
             {
                 items.Add(new ContextMenuItem(
-                    label: "Cancel Racetrack Now",
+                    label: Translate("Cancel Racetrack Now"),
                     command: new DelegateCommand(_ => EwRacetrackManager.CancelRacetrackNow(ac, clearArmedFlag: true))));
             }
 
             __result.Add(new ContextMenuItem(
-                label: "Racetrack Orbit",
+                label: Translate("Racetrack Orbit"),
                 items: items,
-                tooltip: "Quick orders for automated EW / patrol racetrack orbits."));
+                tooltip: Translate("Quick orders for automated EW / patrol racetrack orbits.")));
         }
 
         [HarmonyPatch]

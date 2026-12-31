@@ -65,3 +65,11 @@ Snapshot from [DynamicEW](Standalone/) on 2026-12-12. Build instructions and lin
 - [CHANGELOG.md](Standalone/CHANGELOG.md)
 - [EW_DISCOVERY_AND_ANALYSIS.md](Standalone/EW_DISCOVERY_AND_ANALYSIS.md)
 - [data/reference_catalog/README.md](Standalone/data/reference_catalog/README.md)
+
+## EW drawer localization
+
+`SpearPlugin` in `SpearLanguage.cs` reads the native language and listens for `LanguageChanged`. The drawer uses the saved General/Language option during initialization and the loaded resource handler once ready. `cn` selects Simplified Chinese. Unsupported languages and missing entries retain the English source text.
+
+Use `EwText.Translate` at the display boundary, before formatting numeric values. Keep simulation keys, status comparisons, unit names and resource IDs unchanged. Run `SPEAR.EW.Tests` to check placeholders and fallback behavior. In game, switch languages with the drawer open and popped out, then check the map layers, bottom bar and hover text.
+
+See [UI localization](../Shared/UI_LOCALIZATION.md) for module catalogs, context-specific keys and persistence rules.

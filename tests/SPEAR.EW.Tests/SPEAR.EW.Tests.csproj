@@ -9,6 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/SPEAR.Core/SpearText.cs" Link="Core/SpearText.cs" />
+    <Compile Include="../../src/SPEAR.Core/SpearText.zh-CN.cs" Link="Core/SpearText.zh-CN.cs" />
+    <Compile Include="../../src/SPEAR.Core/UiLocale.cs" Link="Core/UiLocale.cs" />
+    <Compile Include="../../src/SPEAR.Core/DiagText.cs" Link="Core/DiagText.cs" />
+    <Compile Include="../../src/SPEAR.Core/DiagText.zh-CN.cs" Link="Core/DiagText.zh-CN.cs" />
     <Compile Include="../../src/SPEAR.Core/CompositeKeyTable.cs" Link="Core/CompositeKeyTable.cs" />
     <Compile Include="../../src/SPEAR.EW/Physics/SeekerJamNoiseCache.cs" Link="Physics/SeekerJamNoiseCache.cs" />
     <Compile Include="../../src/SPEAR.EW/State/EwCoordinationRules.cs" Link="State/EwCoordinationRules.cs" />
@@ -19,6 +24,8 @@
     <Compile Include="../../src/SPEAR.EW/Data/EwExternalProfileParser.cs" Link="Data/EwExternalProfileParser.cs" />
     <Compile Include="../../src/SPEAR.EW/Data/EwCapabilityBridge.cs" Link="Data/EwCapabilityBridge.cs" />
     <Compile Include="../../src/SPEAR.EW/UI/EwDrawerState.cs" Link="UI/EwDrawerState.cs" />
+    <Compile Include="../../src/SPEAR.EW/UI/EwText.cs" Link="UI/EwText.cs" />
+    <Compile Include="../../src/SPEAR.EW/UI/EwText.zh-CN.cs" Link="UI/EwText.zh-CN.cs" />
     <Compile Include="../../src/SPEAR.EW/UI/EwElintSummary.cs" Link="UI/EwElintSummary.cs" />
     <Compile Include="../../src/SPEAR.EW/UI/TriangulationOverlayLogic.cs" Link="UI/TriangulationOverlayLogic.cs" />
     <Compile Include="../../src/SPEAR.EW/State/C2VictimSnapshot.cs" Link="State/C2VictimSnapshot.cs" />

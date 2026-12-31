@@ -32,7 +32,7 @@ namespace SPEAR.Game
     public sealed partial class SpearPlugin : BaseUnityPlugin
     {
         internal const string Id = "com.spear.seapower";
-        internal const string Version = "0.46.3.0";
+        internal const string Version = "0.47.0.0";
 
         private static SpearPlugin? _instance;
         private SensorCatalog? _catalog;
@@ -55,6 +55,7 @@ namespace SPEAR.Game
                 return;
 
             _instance = this;
+            UiLocale.SelectLanguage(InitialLanguage());
             _rcsEnabled = BindPillar("RCS");
             _irEnabled = BindPillar("IR");
             _cecEnabled = BindPillar("CEC");
@@ -97,18 +98,17 @@ namespace SPEAR.Game
 
             if (!IsCompatibleGameBuild())
             {
-                const string reason = "Incompatible game build";
                 Logger.LogError("This SPEAR build targets Sea Power [stable] (0.9.3-261216b+ with JammingDb fields). Built-in pillars disabled.");
-                if (_rcsEnabled.Value) _pillarStatuses["RCS"] = reason;
-                if (_irEnabled.Value) _pillarStatuses["IR"] = reason;
-                if (_cecEnabled.Value) _pillarStatuses["CEC"] = reason;
-                if (_ewEnabled.Value) _pillarStatuses["EW"] = reason;
-                if (_radarEnabled.Value) _pillarStatuses["Radar"] = reason;
-                if (_seekerEnabled.Value) _pillarStatuses["Seeker"] = reason;
-                if (_gunsEnabled.Value) _pillarStatuses["Guns"] = reason;
-                if (_cicEnabled.Value) _pillarStatuses["CIC"] = reason;
-                if (_aiEnabled.Value) _pillarStatuses["AI"] = reason;
-                if (_airOpsEnabled.Value) _pillarStatuses["AirOps"] = reason;
+                if (_rcsEnabled.Value) _pillarStatuses["RCS"] = PillarStatus.IncompatibleGameBuild;
+                if (_irEnabled.Value) _pillarStatuses["IR"] = PillarStatus.IncompatibleGameBuild;
+                if (_cecEnabled.Value) _pillarStatuses["CEC"] = PillarStatus.IncompatibleGameBuild;
+                if (_ewEnabled.Value) _pillarStatuses["EW"] = PillarStatus.IncompatibleGameBuild;
+                if (_radarEnabled.Value) _pillarStatuses["Radar"] = PillarStatus.IncompatibleGameBuild;
+                if (_seekerEnabled.Value) _pillarStatuses["Seeker"] = PillarStatus.IncompatibleGameBuild;
+                if (_gunsEnabled.Value) _pillarStatuses["Guns"] = PillarStatus.IncompatibleGameBuild;
+                if (_cicEnabled.Value) _pillarStatuses["CIC"] = PillarStatus.IncompatibleGameBuild;
+                if (_aiEnabled.Value) _pillarStatuses["AI"] = PillarStatus.IncompatibleGameBuild;
+                if (_airOpsEnabled.Value) _pillarStatuses["AirOps"] = PillarStatus.IncompatibleGameBuild;
                 yield break;
             }
 
@@ -136,13 +136,14 @@ namespace SPEAR.Game
             if (!_gunsEnabled.Value)
             {
                 Logger.LogInfo("[Guns] Disabled. No hooks registered.");
-                _pillarStatuses["Guns"] = "Disabled";
+                _pillarStatuses["Guns"] = PillarStatus.Disabled;
             }
             else
             {
                 bool overrideOverlappingGunMods = Config.Bind("Guns", "OverrideOverlappingGunMods", true,
                     "Automatically yield overlapping third-party gun fire-control hooks (such as AlternativeWeaponsControl's local solution, spotting bypass, and director channel hooks) to SPEAR while preserving that mod's UI, orders, and missile features. Changes apply on restart.").Value;
-                _pillarStatuses["Guns"] = GunsPlugin.Initialize(Logger, overrideOverlappingGunMods) ? "Built-in active" : "Initialization failed";
+                _pillarStatuses["Guns"] = GunsPlugin.Initialize(Logger, overrideOverlappingGunMods)
+                    ? PillarStatus.BuiltInActive : PillarStatus.InitializationFailed;
             }
             StartPillar(_cicEnabled, "", "",
                 CicPlugin.InitializeCore, CicPlugin.Shutdown);
@@ -166,14 +167,14 @@ namespace SPEAR.Game
             if (!enabled.Value)
             {
                 Logger.LogInfo($"[{pillar}] Disabled. No hooks or overlay registered.");
-                _pillarStatuses[pillar] = "Disabled";
+                _pillarStatuses[pillar] = PillarStatus.Disabled;
                 return;
             }
 
             if (!string.IsNullOrEmpty(standaloneId) && CompanionLoaders.StandaloneOwnsHooks(standaloneId, assemblyFile))
             {
                 Logger.LogInfo($"[{pillar}] Standalone detected. Built-in hooks and overlay were skipped.");
-                _pillarStatuses[pillar] = "Standalone active";
+                _pillarStatuses[pillar] = PillarStatus.StandaloneActive;
                 return;
             }
 
@@ -181,12 +182,12 @@ namespace SPEAR.Game
             {
                 initialize(Logger, Config);
                 _pillarStatuses[pillar] = Harmony.HasAnyPatches(Id + "." + pillar.ToLowerInvariant())
-                    ? "Built-in active" : "Initialization failed";
+                    ? PillarStatus.BuiltInActive : PillarStatus.InitializationFailed;
             }
             catch (Exception ex)
             {
                 shutdown();
-                _pillarStatuses[pillar] = "Initialization failed";
+                _pillarStatuses[pillar] = PillarStatus.InitializationFailed;
                 Logger.LogError($"[{pillar}] Built-in initialization failed: {ex}");
             }
         }
@@ -238,6 +239,7 @@ namespace SPEAR.Game
             if (_instance != this)
                 return;
 
+            if (_resources != null) _resources.LanguageChanged -= OnLanguageChanged;
             if (_harmony != null && _seekerLoadMethod != null)
                 _harmony.Unpatch(_seekerLoadMethod, HarmonyPatchType.Postfix, Id);
 

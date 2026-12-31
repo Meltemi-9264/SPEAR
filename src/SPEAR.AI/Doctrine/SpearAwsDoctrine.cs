@@ -17,6 +17,9 @@ namespace SPEAR.Ai.Doctrine
     /// </summary>
     public sealed class SpearDoctrineDropdownItem : ITacticalDoctrineItem
     {
+        private static readonly List<WeakReference<SpearDoctrineDropdownItem>> LocalizedItems =
+            new List<WeakReference<SpearDoctrineDropdownItem>>();
+
         private readonly Func<bool> _getIsVisible;
         private readonly string _defaultOption;
         private readonly bool _preserveUnknownSelection;
@@ -29,9 +32,38 @@ namespace SPEAR.Ai.Doctrine
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        public string Label { get; }
-        public string Tooltip { get; }
-        public string OverrideLabel => "Override";
+        private readonly string _label, _tooltip;
+        public string Label => SpearText.Get(_label);
+        public string Tooltip => SpearText.Get(_tooltip);
+        public string OverrideLabel => SpearText.Get("Override");
+
+        internal static void RefreshLocalizedDisplay()
+        {
+            for (int i = LocalizedItems.Count - 1; i >= 0; i--)
+            {
+                if (!LocalizedItems[i].TryGetTarget(out SpearDoctrineDropdownItem item))
+                {
+                    LocalizedItems.RemoveAt(i);
+                    continue;
+                }
+
+                item.OnPropertyChanged(nameof(Label));
+                item.OnPropertyChanged(nameof(Tooltip));
+                item.OnPropertyChanged(nameof(OverrideLabel));
+                item.OnPropertyChanged(nameof(DisplayOptions));
+                // Reapply the selection after Noesis replaces the localized item source.
+                item.OnPropertyChanged(nameof(DisplayIndex));
+                item.OnPropertyChanged(nameof(DisplayValue));
+            }
+        }
+
+        private static void TrackForLocalizedRefresh(SpearDoctrineDropdownItem item)
+        {
+            for (int i = LocalizedItems.Count - 1; i >= 0; i--)
+                if (!LocalizedItems[i].TryGetTarget(out _))
+                    LocalizedItems.RemoveAt(i);
+            LocalizedItems.Add(new WeakReference<SpearDoctrineDropdownItem>(item));
+        }
 
         public IReadOnlyList<string> OptionLabels
         {
@@ -108,7 +140,49 @@ namespace SPEAR.Ai.Doctrine
             }
         }
 
-        public string DisplayValue => ResolvedOption;
+        // The coordinator list includes player-provided names after its first two choices.
+        private string DisplayOption(int index) => _preserveUnknownSelection && index >= 2
+            ? _optionLabels[index] : SpearText.Get(_optionLabels[index]);
+
+        public IReadOnlyList<string> DisplayOptions
+        {
+            get
+            {
+                if (UiLocale.IsEnglish || _optionLabels == null) return _optionLabels;
+                var labels = new string[_optionLabels.Count];
+                for (int i = 0; i < labels.Length; i++) labels[i] = DisplayOption(i);
+                return labels;
+            }
+        }
+
+        // Bind by index so translated labels never enter doctrine settings or save files.
+        public int DisplayIndex
+        {
+            get
+            {
+                if (_optionLabels == null) return -1;
+                for (int i = 0; i < _optionLabels.Count; i++)
+                    if (_optionLabels[i] == SelectedOption) return i;
+                return -1;
+            }
+            set
+            {
+                if (_optionLabels != null && value >= 0 && value < _optionLabels.Count) SelectedOption = _optionLabels[value];
+            }
+        }
+
+        public string DisplayValue
+        {
+            get
+            {
+                string value = ResolvedOption;
+                // A saved or inherited ship name may not be in this unit's list yet.
+                if (_preserveUnknownSelection && value != AiAwsMath.CoordinatorAutoValue
+                    && value != AiAwsMath.CoordinatorOffValue)
+                    return value;
+                return SpearText.Get(value);
+            }
+        }
 
         public bool IsVisible => _getIsVisible == null || _getIsVisible();
 
@@ -129,8 +203,8 @@ namespace SPEAR.Ai.Doctrine
             bool preserveUnknownSelection = false,
             Action<string> onResolvedChanged = null)
         {
-            Label = label;
-            Tooltip = tooltip;
+            _label = label;
+            _tooltip = tooltip;
             _optionLabels = optionLabels;
             _defaultOption = defaultOption;
             _getIsVisible = getIsVisible;
@@ -138,6 +212,7 @@ namespace SPEAR.Ai.Doctrine
             _onResolvedChanged = onResolvedChanged;
             _selectedOption = defaultOption;
             _isSet = isRoot;
+            TrackForLocalizedRefresh(this);
             ParentSetting = parentSetting;
             Refresh();
         }
@@ -252,6 +327,10 @@ namespace SPEAR.Ai.Doctrine
         private void OnPropertyChanged([CallerMemberName] string propertyName = null)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            if (propertyName == nameof(OptionLabels))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayOptions)));
+            if (propertyName == nameof(OptionLabels) || propertyName == nameof(SelectedOption))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayIndex)));
         }
     }
 

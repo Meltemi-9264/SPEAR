@@ -1321,7 +1321,7 @@ namespace DynamicEwMod.State
                     tel.LastEmiAlertTime = now;
                     Globals._mainGameViewModel?.RaiseAlert(
                         radarHost,
-                        $"Friendly Interference: {tel.EmiSourceName} is disrupting {tel.EmiVictimRadarName} (-{tel.WorstEmiLossPct:0}%)");
+                        string.Format(SPEAR.Core.DiagText.Get("Friendly Interference: {0} is disrupting {1} (-{2:0}%)"), tel.EmiSourceName, tel.EmiVictimRadarName, tel.WorstEmiLossPct));
                 }
             }
         }

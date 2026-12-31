@@ -9,6 +9,8 @@ using DynamicEwMod.State;
 using HarmonyLib;
 using SeaPower;
 
+using DiagText = SPEAR.Core.DiagText;
+
 namespace DynamicEwMod.Compat
 {
     /// <summary>
@@ -147,14 +149,14 @@ namespace DynamicEwMod.Compat
         {
             EnsureBoundIfAssembliesChanged();
             if (_boundCount == 0)
-                return "Not Installed";
+                return DiagText.Get("Not Installed");
             if (!EwConfig.YieldJammerControlToDcm)
-                return "Yield Off";
+                return DiagText.Get("Yield Off");
 
             if (TryGetActiveEngineLabel(out string label))
-                return $"Active ({label}, yields={TotalYields})";
+                return string.Format(DiagText.Get("Active ({0}, yields={1})"), label, TotalYields);
 
-            return "Standby";
+            return DiagText.Get("Standby");
         }
 
         internal static bool ShouldYieldPositioning(ObjectBase unit, bool count = false)

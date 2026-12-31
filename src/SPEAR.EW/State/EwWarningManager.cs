@@ -1072,21 +1072,21 @@ namespace DynamicEwMod.State
                     string template = Singleton<LanguageResourceHandler>.Instance?.getText("OrderLog", "TargetedByRadar");
                     alertText = !string.IsNullOrEmpty(template) && template.Contains("${Bearing}")
                         ? template.Replace("${Bearing}", bearingText)
-                        : $"Emergency Racket, bearing {bearingText}!";
+                        : string.Format(SPEAR.Core.DiagText.Get("Emergency Racket, bearing {0}!"), bearingText);
                     voiceKey = "TargetedByRadar";
                     break;
                 case WarningThreatState.Launch:
-                    alertText = $"Missile launch (illumination), bearing {bearingText}!";
+                    alertText = string.Format(SPEAR.Core.DiagText.Get("Missile launch (illumination), bearing {0}!"), bearingText);
                     voiceKey = victim is Aircraft || victim is Helicopter ? "MissileIncoming_Sam" : "MissileIncoming_Surface";
                     includeVoiceBearing = victim is Vessel;
                     break;
                 case WarningThreatState.Pitbull:
-                    alertText = $"Active seeker (Pitbull), bearing {bearingText}!";
+                    alertText = string.Format(SPEAR.Core.DiagText.Get("Active seeker (Pitbull), bearing {0}!"), bearingText);
                     voiceKey = victim is Aircraft || victim is Helicopter ? "MissileIncoming" : "MissileIncoming_Surface";
                     includeVoiceBearing = victim is Vessel;
                     break;
                 case WarningThreatState.MawsPlume:
-                    alertText = $"Missile launch (MAWS plume), bearing {bearingText}!";
+                    alertText = string.Format(SPEAR.Core.DiagText.Get("Missile launch (MAWS plume), bearing {0}!"), bearingText);
                     voiceKey = victim is Aircraft || victim is Helicopter ? "MissileIncoming_Sam" : "MissileIncoming_Surface";
                     includeVoiceBearing = victim is Vessel;
                     break;

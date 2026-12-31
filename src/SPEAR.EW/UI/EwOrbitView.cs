@@ -8,6 +8,7 @@ using DynamicEwMod.Data;
 using DynamicEwMod.State;
 using Noesis;
 using SeaPower;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -142,7 +143,7 @@ namespace DynamicEwMod.UI
 
             _placeholderText = new TextBlock
             {
-                Text = "Select a friendly aircraft",
+                Text = Translate("Select a friendly aircraft"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 11f,
                 FontWeight = FontWeights.SemiBold,
@@ -188,7 +189,7 @@ namespace DynamicEwMod.UI
             Grid.SetColumn(_flightTitleText, 0);
             titleRow.Children.Add(_flightTitleText);
 
-            _statusPill = EwUiPrimitives.MakePill("STANDBY", EwPillTone.Neutral);
+            _statusPill = EwUiPrimitives.MakePill(Translate("STANDBY"), EwPillTone.Neutral);
             _statusPillText = (TextBlock)_statusPill.Child;
             _statusPill.Margin = new Thickness(6f, 0f, 0f, 0f);
             Grid.SetColumn(_statusPill, 1);
@@ -197,7 +198,7 @@ namespace DynamicEwMod.UI
 
             _summaryText = new TextBlock
             {
-                Text = "MAP · TRAIL · AUTO",
+                Text = Translate("MAP · TRAIL · AUTO"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -241,7 +242,7 @@ namespace DynamicEwMod.UI
 
             var dcmFlag = new TextBlock
             {
-                Text = "ORBIT YIELD",
+                Text = Translate("ORBIT YIELD"),
                 Foreground = EwTheme.SandText,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.Bold,
@@ -263,8 +264,8 @@ namespace DynamicEwMod.UI
             };
             EwUiPrimitives.AttachTooltip(
                 _dcmBanner,
-                "DCM Positioning Active",
-                "Dynamic Campaign Mod currently controls this flight's racetrack positioning. SPEAR pauses automated orbit waypoints while keeping EW physics and passive ESM active.");
+                Translate("DCM Positioning Active"),
+                Translate("Dynamic Campaign Mod currently controls this flight's racetrack positioning. SPEAR pauses automated orbit waypoints while keeping EW physics and passive ESM active."));
             _contentStack.Children.Add(_dcmBanner);
 
             // -----------------------------------------------------------------
@@ -278,22 +279,22 @@ namespace DynamicEwMod.UI
             actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _placeAimBtn = EwUiPrimitives.MakeButton(
-                "PLACE & AIM",
+                Translate("PLACE & AIM"),
                 EwIconKind.Place,
                 OnPlaceAimClick,
-                "Place & Aim on Map (2-Click)",
-                "Click 1: place orbit center on the map (shows reach ring). Click 2: click direction to face (right-click or Esc keeps Auto heading).");
+                Translate("Place & Aim on Map (2-Click)"),
+                Translate("Click 1: place orbit center on the map (shows reach ring). Click 2: click direction to face (right-click or Esc keeps Auto heading)."));
             _placeAimBtn.MinHeight = 26f;
             ExtractButtonParts(_placeAimBtn, out _placeAimLabel, out _placeAimIcon);
             Grid.SetColumn(_placeAimBtn, 0);
             actionGrid.Children.Add(_placeAimBtn);
 
             _startBtn = EwUiPrimitives.MakeButton(
-                "START",
+                Translate("START"),
                 EwIconKind.Orbit,
                 OnStartApplyClick,
-                "Start / Apply Orbit",
-                "Immediately starts or refreshes the racetrack orbit using the current anchor, size, pattern, and heading settings.");
+                Translate("Start / Apply Orbit"),
+                Translate("Immediately starts or refreshes the racetrack orbit using the current anchor, size, pattern, and heading settings."));
             _startBtn.MinHeight = 26f;
             ExtractButtonParts(_startBtn, out _startLabel, out _startIcon);
             Grid.SetColumn(_startBtn, 2);
@@ -308,8 +309,8 @@ namespace DynamicEwMod.UI
                 minWidth: 30f);
             _cancelBtn.MinHeight = 26f;
             AttachDynamicTooltip(_cancelBtn, out _cancelTipTitle, out _cancelTipBody);
-            _cancelTipTitle.Text = "Stop / Cancel Orbit";
-            _cancelTipBody.Text = "Stops and disarms the racetrack orbit, or cancels an active map-click selection.";
+            _cancelTipTitle.Text = Translate("Stop / Cancel Orbit");
+            _cancelTipBody.Text = Translate("Stops and disarms the racetrack orbit, or cancels an active map-click selection.");
             Grid.SetColumn(_cancelBtn, 4);
             actionGrid.Children.Add(_cancelBtn);
 
@@ -318,20 +319,20 @@ namespace DynamicEwMod.UI
             // -----------------------------------------------------------------
             // 4. ANCHOR card
             // -----------------------------------------------------------------
-            Border anchorCard = EwUiPrimitives.MakeCard("ANCHOR", EwIconKind.Anchor, out _, out StackPanel anchorBody);
+            Border anchorCard = EwUiPrimitives.MakeCard(Translate("ANCHOR"), EwIconKind.Anchor, out _, out StackPanel anchorBody);
 
             _anchorMapBtn = EwUiPrimitives.MakeButton(
-                "MAP", null, OnAnchorMapClick,
-                "Fixed Map Point",
-                "Anchors the orbit to the last waypoint, current position, or a 2-click map placement.");
+                Translate("MAP"), null, OnAnchorMapClick,
+                Translate("Fixed Map Point"),
+                Translate("Anchors the orbit to the last waypoint, current position, or a 2-click map placement."));
             _anchorStandoffBtn = EwUiPrimitives.MakeButton(
-                "STANDOFF", null, OnAnchorStandoffClick,
-                "Standoff From Point",
-                "Places the orbit back from a clicked target or map point at the selected range, facing it.");
+                Translate("STANDOFF"), null, OnAnchorStandoffClick,
+                Translate("Standoff From Point"),
+                Translate("Places the orbit back from a clicked target or map point at the selected range, facing it."));
             _anchorCvBtn = EwUiPrimitives.MakeButton(
-                "CV", null, OnAnchorFollowClick,
-                "Follow Carrier / Flagship",
-                "Tethers the orbit to a friendly carrier or formation leader so it moves with the fleet.");
+                Translate("CV"), null, OnAnchorFollowClick,
+                Translate("Follow Carrier / Flagship"),
+                Translate("Tethers the orbit to a friendly carrier or formation leader so it moves with the fleet."));
             anchorBody.Children.Add(MakeEqualRow(0f, _anchorMapBtn, _anchorStandoffBtn, _anchorCvBtn));
 
             // Contextual: Standoff sub-row
@@ -342,11 +343,11 @@ namespace DynamicEwMod.UI
                 Visibility = Visibility.Collapsed
             };
             _pickTargetBtn = EwUiPrimitives.MakeButton(
-                "Pick Target",
+                Translate("Pick Target"),
                 EwIconKind.Target,
                 OnPickStandoffTargetClick,
-                "Pick Standoff Target (1-Click)",
-                "Click a target or map point to place the racetrack at the chosen standoff distance facing it.");
+                Translate("Pick Standoff Target (1-Click)"),
+                Translate("Click a target or map point to place the racetrack at the chosen standoff distance facing it."));
             _pickTargetBtn.Margin = new Thickness(0f, 0f, 0f, 4f);
             ExtractButtonParts(_pickTargetBtn, out _pickTargetLabel, out _);
             _standoffPanel.Children.Add(_pickTargetBtn);
@@ -359,10 +360,10 @@ namespace DynamicEwMod.UI
                     dist.ToString(),
                     null,
                     () => OnStandoffRangeClick(idx),
-                    $"Standoff Range: {dist} nm",
-                    $"Positions the standoff orbit {dist} nm back from the target point.");
+                    string.Format(Translate("Standoff Range: {0} nm"), dist),
+                    string.Format(Translate("Positions the standoff orbit {0} nm back from the target point."), dist));
             }
-            _standoffPanel.Children.Add(MakeLabeledEqualRow("NM", 0f, _standoffRangeBtns));
+            _standoffPanel.Children.Add(MakeLabeledEqualRow(Translate("NM"), 0f, _standoffRangeBtns));
             anchorBody.Children.Add(_standoffPanel);
 
             // Contextual: Follow Carrier sub-row
@@ -382,8 +383,8 @@ namespace DynamicEwMod.UI
 
             _carrierPrevBtn = EwUiPrimitives.MakeButton(
                 "‹", null, OnCarrierPrevClick,
-                "Previous Anchor Ship",
-                "Cycle to the previous friendly carrier or formation leader.", minWidth: 24f);
+                Translate("Previous Anchor Ship"),
+                Translate("Cycle to the previous friendly carrier or formation leader."), minWidth: 24f);
             Grid.SetColumn(_carrierPrevBtn, 0);
             carrierRow.Children.Add(_carrierPrevBtn);
 
@@ -393,7 +394,7 @@ namespace DynamicEwMod.UI
 
             _carrierNameText = new TextBlock
             {
-                Text = "NO CV/LEAD",
+                Text = Translate("NO CV/LEAD"),
                 Foreground = EwTheme.TextLight,
                 FontSize = 10f,
                 FontWeight = FontWeights.SemiBold,
@@ -439,32 +440,32 @@ namespace DynamicEwMod.UI
             };
             EwUiPrimitives.AttachTooltip(
                 _carrierCycleBtn,
-                "Anchor Carrier / Flagship",
-                "Click to cycle friendly carriers and formation leaders to tether this orbit to.");
+                Translate("Anchor Carrier / Flagship"),
+                Translate("Click to cycle friendly carriers and formation leaders to tether this orbit to."));
             Grid.SetColumn(_carrierCycleBtn, 2);
             carrierRow.Children.Add(_carrierCycleBtn);
 
             _carrierNextBtn = EwUiPrimitives.MakeButton(
                 "›", null, OnCarrierNextClick,
-                "Next Anchor Ship",
-                "Cycle to the next friendly carrier or formation leader.", minWidth: 24f);
+                Translate("Next Anchor Ship"),
+                Translate("Cycle to the next friendly carrier or formation leader."), minWidth: 24f);
             Grid.SetColumn(_carrierNextBtn, 4);
             carrierRow.Children.Add(_carrierNextBtn);
 
             _followPanel.Children.Add(carrierRow);
 
             _stationAheadBtn = EwUiPrimitives.MakeButton(
-                "AHEAD", null, () => OnFollowStationClick(RacetrackFleetStation.Ahead),
-                "Station: Ahead", "Tethers the orbit ahead of the flagship bow at the selected distance.");
+                Translate("AHEAD"), null, () => OnFollowStationClick(RacetrackFleetStation.Ahead),
+                Translate("Station: Ahead"), Translate("Tethers the orbit ahead of the flagship bow at the selected distance."));
             _stationPortBtn = EwUiPrimitives.MakeButton(
-                "PORT", null, () => OnFollowStationClick(RacetrackFleetStation.Port),
-                "Station: Port Flank", "Tethers the orbit on the port flank of the flagship.");
+                Translate("PORT"), null, () => OnFollowStationClick(RacetrackFleetStation.Port),
+                Translate("Station: Port Flank"), Translate("Tethers the orbit on the port flank of the flagship."));
             _stationStbdBtn = EwUiPrimitives.MakeButton(
-                "STBD", null, () => OnFollowStationClick(RacetrackFleetStation.Starboard),
-                "Station: Starboard Flank", "Tethers the orbit on the starboard flank of the flagship.");
+                Translate("STBD"), null, () => OnFollowStationClick(RacetrackFleetStation.Starboard),
+                Translate("Station: Starboard Flank"), Translate("Tethers the orbit on the starboard flank of the flagship."));
             _stationOffsetBtn = EwUiPrimitives.MakeButton(
-                "OFFSET", null, () => OnFollowStationClick(RacetrackFleetStation.CustomLastWaypoint),
-                "Station: Keep Offset", "Locks the orbit's current logical center offset relative to flagship heading.");
+                Translate("OFFSET"), null, () => OnFollowStationClick(RacetrackFleetStation.CustomLastWaypoint),
+                Translate("Station: Keep Offset"), Translate("Locks the orbit's current logical center offset relative to flagship heading."));
             _followPanel.Children.Add(MakeEqualRow(4f, _stationAheadBtn, _stationPortBtn, _stationStbdBtn, _stationOffsetBtn));
 
             for (int i = 0; i < FollowDistancePresets.Length; i++)
@@ -475,10 +476,10 @@ namespace DynamicEwMod.UI
                     dist.ToString(),
                     null,
                     () => OnFollowDistClick(idx),
-                    $"Follow Distance: {dist} nm",
-                    $"Maintains the orbit {dist} nm from the tethered carrier or flagship.");
+                    string.Format(Translate("Follow Distance: {0} nm"), dist),
+                    string.Format(Translate("Maintains the orbit {0} nm from the tethered carrier or flagship."), dist));
             }
-            _followDistRow = MakeLabeledEqualRow("NM", 0f, _followDistBtns);
+            _followDistRow = MakeLabeledEqualRow(Translate("NM"), 0f, _followDistBtns);
             _followPanel.Children.Add(_followDistRow);
             anchorBody.Children.Add(_followPanel);
 
@@ -487,41 +488,41 @@ namespace DynamicEwMod.UI
             // -----------------------------------------------------------------
             // 5. GEOMETRY card: Size, Pattern, Heading, Options
             // -----------------------------------------------------------------
-            Border geomCard = EwUiPrimitives.MakeCard("GEOMETRY", EwIconKind.Orbit, out _, out StackPanel geomBody);
+            Border geomCard = EwUiPrimitives.MakeCard(Translate("GEOMETRY"), EwIconKind.Orbit, out _, out StackPanel geomBody);
 
             _sizeTightBtn = EwUiPrimitives.MakeButton(
                 "12×4", null, () => OnSizeClick(RacetrackSizePreset.Tight),
-                "Tight (12 × 4 nm)", "Compact 12 nm hot leg × 4 nm width for narrow standoff corridors.");
+                Translate("Tight (12 × 4 nm)"), Translate("Compact 12 nm hot leg × 4 nm width for narrow standoff corridors."));
             _sizeStdBtn = EwUiPrimitives.MakeButton(
                 "20×5", null, () => OnSizeClick(RacetrackSizePreset.Standard),
-                "Standard (20 × 5 nm)", "Balanced 20 nm hot leg × 5 nm width for EW jamming and patrol orbits.");
+                Translate("Standard (20 × 5 nm)"), Translate("Balanced 20 nm hot leg × 5 nm width for EW jamming and patrol orbits."));
             _sizeWideBtn = EwUiPrimitives.MakeButton(
                 "35×8", null, () => OnSizeClick(RacetrackSizePreset.Wide),
-                "Wide (35 × 8 nm)", "Wide 35 nm hot leg × 8 nm width for high-speed CAP, AEW, or tanker tracks.");
-            geomBody.Children.Add(MakeLabeledEqualRow("SIZE", 5f, _sizeTightBtn, _sizeStdBtn, _sizeWideBtn));
+                Translate("Wide (35 × 8 nm)"), Translate("Wide 35 nm hot leg × 8 nm width for high-speed CAP, AEW, or tanker tracks."));
+            geomBody.Children.Add(MakeLabeledEqualRow(Translate("SIZE"), 5f, _sizeTightBtn, _sizeStdBtn, _sizeWideBtn));
 
             _patternTrailBtn = EwUiPrimitives.MakeButton(
-                "TRAIL", null, () => OnPatternClick(RacetrackPattern.Trail),
-                "Trail (Same Direction)", "All flight elements orbit the same direction evenly spaced around the racetrack.");
+                Translate("TRAIL"), null, () => OnPatternClick(RacetrackPattern.Trail),
+                Translate("Trail (Same Direction)"), Translate("All flight elements orbit the same direction evenly spaced around the racetrack."));
             _patternCounterBtn = EwUiPrimitives.MakeButton(
-                "COUNTER", null, () => OnPatternClick(RacetrackPattern.CounterRotate),
-                "Counter-Rotate", "Alternating elements fly opposite directions so one aircraft stays on the hot leg (auto-enables ALT±).");
-            geomBody.Children.Add(MakeLabeledEqualRow("PAT", 5f, _patternTrailBtn, _patternCounterBtn));
+                Translate("COUNTER"), null, () => OnPatternClick(RacetrackPattern.CounterRotate),
+                Translate("Counter-Rotate"), Translate("Alternating elements fly opposite directions so one aircraft stays on the hot leg (auto-enables ALT±)."));
+            geomBody.Children.Add(MakeLabeledEqualRow(Translate("PAT"), 5f, _patternTrailBtn, _patternCounterBtn));
 
             _hdgMinusBtn = EwUiPrimitives.MakeButton(
                 "-15°", null, () => OnRotateClick(-15f),
-                "Rotate -15°", "Rotates the racetrack hot leg counter-clockwise by 15 degrees.");
+                Translate("Rotate -15°"), Translate("Rotates the racetrack hot leg counter-clockwise by 15 degrees."));
             _hdgAutoBtn = EwUiPrimitives.MakeButton(
-                "AUTO", null, OnHdgAutoClick,
-                "Auto Heading", "Automatically aligns the hot leg perpendicular to the nearest threat or carrier course.");
+                Translate("AUTO"), null, OnHdgAutoClick,
+                Translate("Auto Heading"), Translate("Automatically aligns the hot leg perpendicular to the nearest threat or carrier course."));
             _hdgPlusBtn = EwUiPrimitives.MakeButton(
                 "+15°", null, () => OnRotateClick(15f),
-                "Rotate +15°", "Rotates the racetrack hot leg clockwise by 15 degrees.");
+                Translate("Rotate +15°"), Translate("Rotates the racetrack hot leg clockwise by 15 degrees."));
             _hdgFaceBtn = EwUiPrimitives.MakeButton(
-                "FACE PT", null, OnFacePointClick,
-                "Face Map Point", "Click any map point to orient the hot leg toward it.");
+                Translate("FACE PT"), null, OnFacePointClick,
+                Translate("Face Map Point"), Translate("Click any map point to orient the hot leg toward it."));
             ExtractButtonParts(_hdgFaceBtn, out _hdgFaceLabel, out _);
-            geomBody.Children.Add(MakeLabeledEqualRow("HDG", 5f, _hdgMinusBtn, _hdgAutoBtn, _hdgPlusBtn, _hdgFaceBtn));
+            geomBody.Children.Add(MakeLabeledEqualRow(Translate("HDG"), 5f, _hdgMinusBtn, _hdgAutoBtn, _hdgPlusBtn, _hdgFaceBtn));
 
             // Options row: [ALT±] [WP] [ECO (EW-eligible only)]
             var optRowGrid = new Grid();
@@ -531,7 +532,7 @@ namespace DynamicEwMod.UI
 
             var optLabel = new TextBlock
             {
-                Text = "OPT",
+                Text = Translate("OPT"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.Bold,
@@ -550,23 +551,23 @@ namespace DynamicEwMod.UI
             optBtnGrid.ColumnDefinitions.Add(_ecoCol);
 
             _altStaggerBtn = EwUiPrimitives.MakeButton(
-                "ALT±", null, OnToggleStaggerAltClick,
-                "Altitude Stagger (±2,000 ft)",
-                "Vertically separates flight elements by 2,000 ft steps to prevent stacking (auto-enabled on Counter-Rotate).");
+                Translate("ALT±"), null, OnToggleStaggerAltClick,
+                Translate("Altitude Stagger (±2,000 ft)"),
+                Translate("Vertically separates flight elements by 2,000 ft steps to prevent stacking (auto-enabled on Counter-Rotate)."));
             Grid.SetColumn(_altStaggerBtn, 0);
             optBtnGrid.Children.Add(_altStaggerBtn);
 
             _lastWpBtn = EwUiPrimitives.MakeButton(
-                "WP", null, OnToggleLastWpClick,
-                "Auto-Enter at Last Waypoint",
-                "Automatically enters this racetrack orbit when the flight reaches its last waypoint.");
+                Translate("WP"), null, OnToggleLastWpClick,
+                Translate("Auto-Enter at Last Waypoint"),
+                Translate("Automatically enters this racetrack orbit when the flight reaches its last waypoint."));
             Grid.SetColumn(_lastWpBtn, 2);
             optBtnGrid.Children.Add(_lastWpBtn);
 
             _ecoBtn = EwUiPrimitives.MakeButton(
-                "ECO", EwIconKind.Eco, OnToggleEcoClick,
-                "Eco Loiter Speed",
-                "Drops EW flight to loiter speed to conserve fuel (reduces RAT-powered pod output below 355 kts).");
+                Translate("ECO"), EwIconKind.Eco, OnToggleEcoClick,
+                Translate("Eco Loiter Speed"),
+                Translate("Drops EW flight to loiter speed to conserve fuel (reduces RAT-powered pod output below 355 kts)."));
             _ecoBtn.Visibility = Visibility.Collapsed;
             Grid.SetColumn(_ecoBtn, 4);
             optBtnGrid.Children.Add(_ecoBtn);
@@ -598,14 +599,14 @@ namespace DynamicEwMod.UI
             if (!EwConfig.EnableRacetrackOrbit)
             {
                 _aircraft = null;
-                ShowPlaceholder("Racetrack Orbit disabled in settings");
+                ShowPlaceholder(Translate("Racetrack Orbit disabled in settings"));
                 return;
             }
 
             if (!(unit is Aircraft ac) || ac.IsDestroyed || ac._taskforce != Globals._playerTaskforce || !ac.AcceptsOrdersFromPlayer)
             {
                 _aircraft = null;
-                ShowPlaceholder("Select a friendly aircraft");
+                ShowPlaceholder(Translate("Select a friendly aircraft"));
                 return;
             }
 
@@ -613,7 +614,7 @@ namespace DynamicEwMod.UI
             if (cfg == null)
             {
                 _aircraft = null;
-                ShowPlaceholder("Select a friendly aircraft");
+                ShowPlaceholder(Translate("Select a friendly aircraft"));
                 return;
             }
 
@@ -653,22 +654,22 @@ namespace DynamicEwMod.UI
                 EwPillTone statusTone;
                 if (pickingAny)
                 {
-                    statusLabel = "PICK MAP";
+                    statusLabel = Translate("PICK MAP");
                     statusTone = EwPillTone.Warn;
                 }
                 else if (active)
                 {
-                    statusLabel = slots == 1 ? "ACTIVE · 1" : $"ACTIVE · {slots}";
+                    statusLabel = slots == 1 ? Translate("ACTIVE · 1") : string.Format(Translate("ACTIVE · {0}"), slots);
                     statusTone = EwPillTone.Ok;
                 }
                 else if (armed)
                 {
-                    statusLabel = "ARMED · WP";
+                    statusLabel = Translate("ARMED · WP");
                     statusTone = EwPillTone.Warn;
                 }
                 else
                 {
-                    statusLabel = "STANDBY";
+                    statusLabel = Translate("STANDBY");
                     statusTone = EwPillTone.Neutral;
                 }
 
@@ -681,13 +682,13 @@ namespace DynamicEwMod.UI
 
                 // Action bar buttons
                 string placeLabel = pickMode == RacetrackMapPickMode.PlaceAndAim_Aim
-                    ? "CLK 2/2"
-                    : (pickMode == RacetrackMapPickMode.PlaceAndAim_Center ? "CLK 1/2" : "PLACE & AIM");
+                    ? Translate("CLK 2/2")
+                    : (pickMode == RacetrackMapPickMode.PlaceAndAim_Center ? Translate("CLK 1/2") : Translate("PLACE & AIM"));
                 SetText(_placeAimLabel, placeLabel);
                 bool pickingPlace = pickMode == RacetrackMapPickMode.PlaceAndAim_Center || pickMode == RacetrackMapPickMode.PlaceAndAim_Aim;
                 EwUiPrimitives.SetButtonState(_placeAimBtn, pickingPlace ? EwButtonTone.SandActive : EwButtonTone.Inactive, _placeAimLabel, _placeAimIcon);
 
-                SetText(_startLabel, active ? "ACTIVE" : "START");
+                SetText(_startLabel, active ? Translate("ACTIVE") : Translate("START"));
                 EwUiPrimitives.SetButtonState(_startBtn, active ? EwButtonTone.SandActive : EwButtonTone.Inactive, _startLabel, _startIcon);
 
                 bool canCancel = pickingAny || active || armed;
@@ -696,13 +697,13 @@ namespace DynamicEwMod.UI
                 EwUiPrimitives.SetButtonState(_cancelBtn, canCancel ? EwButtonTone.Red : EwButtonTone.Inactive);
                 if (pickingAny)
                 {
-                    SetText(_cancelTipTitle, "Cancel Map Pick");
-                    SetText(_cancelTipBody, "Cancels active map point selection without stopping an existing orbit.");
+                    SetText(_cancelTipTitle, Translate("Cancel Map Pick"));
+                    SetText(_cancelTipBody, Translate("Cancels active map point selection without stopping an existing orbit."));
                 }
                 else
                 {
-                    SetText(_cancelTipTitle, "Stop / Cancel Orbit");
-                    SetText(_cancelTipBody, "Stops and disarms the racetrack orbit for this flight.");
+                    SetText(_cancelTipTitle, Translate("Stop / Cancel Orbit"));
+                    SetText(_cancelTipBody, Translate("Stops and disarms the racetrack orbit for this flight."));
                 }
             }
 
@@ -737,8 +738,8 @@ namespace DynamicEwMod.UI
                 {
                     bool pickingStandoff = pickMode == RacetrackMapPickMode.StandoffFromPoint;
                     string pickText = pickingStandoff
-                        ? "Click Map..."
-                        : (hasAimPoint ? $"Re-Pick · {standoffDistInt} nm" : "Pick Target");
+                        ? Translate("Click Map...")
+                        : (hasAimPoint ? string.Format(Translate("Re-Pick · {0} nm"), standoffDistInt) : Translate("Pick Target"));
                     SetText(_pickTargetLabel, pickText);
                     EwUiPrimitives.SetButtonState(_pickTargetBtn, pickingStandoff ? EwButtonTone.SandActive : EwButtonTone.Inactive, _pickTargetLabel);
 
@@ -766,7 +767,7 @@ namespace DynamicEwMod.UI
                 if (carrierIdx < 0 && carrierCount > 0)
                     carrierIdx = 0;
 
-                string carrierName = carrierIdx >= 0 ? _carrierScratch[carrierIdx].DisplayNameShort : "NO CV/LEAD";
+                string carrierName = carrierIdx >= 0 ? _carrierScratch[carrierIdx].DisplayNameShort : Translate("NO CV/LEAD");
                 int effectiveCarrierId = carrierIdx >= 0 ? _carrierScratch[carrierIdx].UniqueID : 0;
 
                 if (force || !_stateInitialized ||
@@ -836,7 +837,7 @@ namespace DynamicEwMod.UI
             if (force || !_stateInitialized || orientMode != _lastOrientMode || pickMode != _lastPickMode)
             {
                 EwUiPrimitives.SetButtonState(_hdgAutoBtn, (orientMode == RacetrackOrientationMode.Auto && !pickingFace) ? EwButtonTone.SandActive : EwButtonTone.Inactive);
-                SetText(_hdgFaceLabel, pickingFace ? "CLICK..." : "FACE PT");
+                SetText(_hdgFaceLabel, pickingFace ? Translate("CLICK...") : Translate("FACE PT"));
                 EwUiPrimitives.SetButtonState(
                     _hdgFaceBtn,
                     (pickingFace || orientMode == RacetrackOrientationMode.AimPoint) ? EwButtonTone.SandActive : EwButtonTone.Inactive,
@@ -937,7 +938,7 @@ namespace DynamicEwMod.UI
 
         private string BuildFlightTitle(Aircraft ac, int memberCount)
         {
-            string name = ac.DisplayNameShort ?? "AIRCRAFT";
+            string name = ac.DisplayNameShort ?? Translate("AIRCRAFT");
             if (memberCount == _lastMemberCount &&
                 string.Equals(name, _lastBaseFlightName, StringComparison.Ordinal) &&
                 _lastFlightTitle != null)
@@ -974,26 +975,26 @@ namespace DynamicEwMod.UI
             if (pickMode == RacetrackMapPickMode.PlaceAndAim_Center)
             {
                 amber = true;
-                return "CLICK 1/2: CENTER (R-CLK/ESC CANCEL)";
+                return Translate("CLICK 1/2: CENTER (R-CLK/ESC CANCEL)");
             }
             if (pickMode == RacetrackMapPickMode.PlaceAndAim_Aim)
             {
                 amber = true;
-                return "CLICK 2/2: FACE DIR (R-CLK/ESC AUTO)";
+                return Translate("CLICK 2/2: FACE DIR (R-CLK/ESC AUTO)");
             }
             if (pickMode == RacetrackMapPickMode.StandoffFromPoint)
             {
                 amber = true;
                 _tmpSb.Clear();
-                _tmpSb.Append("CLICK TARGET -> ");
+                _tmpSb.Append(Translate("CLICK TARGET -> "));
                 _tmpSb.Append(standoffDistInt);
-                _tmpSb.Append(" nm BACK");
+                _tmpSb.Append(Translate(" nm BACK"));
                 return _tmpSb.ToString();
             }
             if (pickMode == RacetrackMapPickMode.FaceMapPoint)
             {
                 amber = true;
-                return "CLICK MAP POINT TO FACE (R-CLK/ESC CANCEL)";
+                return Translate("CLICK MAP POINT TO FACE (R-CLK/ESC CANCEL)");
             }
 
             amber = false;
@@ -1002,24 +1003,24 @@ namespace DynamicEwMod.UI
             {
                 switch (station)
                 {
-                    case RacetrackFleetStation.Ahead: _tmpSb.Append("CV AHEAD "); _tmpSb.Append(followDistInt); _tmpSb.Append("nm"); break;
-                    case RacetrackFleetStation.Port: _tmpSb.Append("CV PORT "); _tmpSb.Append(followDistInt); _tmpSb.Append("nm"); break;
-                    case RacetrackFleetStation.Starboard: _tmpSb.Append("CV STBD "); _tmpSb.Append(followDistInt); _tmpSb.Append("nm"); break;
-                    default: _tmpSb.Append("CV OFFSET"); break;
+                    case RacetrackFleetStation.Ahead: _tmpSb.Append(Translate("CV AHEAD ")); _tmpSb.Append(followDistInt); _tmpSb.Append(Translate("nm")); break;
+                    case RacetrackFleetStation.Port: _tmpSb.Append(Translate("CV PORT ")); _tmpSb.Append(followDistInt); _tmpSb.Append(Translate("nm")); break;
+                    case RacetrackFleetStation.Starboard: _tmpSb.Append(Translate("CV STBD ")); _tmpSb.Append(followDistInt); _tmpSb.Append(Translate("nm")); break;
+                    default: _tmpSb.Append(Translate("CV OFFSET")); break;
                 }
             }
             else if (isStandoff)
             {
-                _tmpSb.Append("STANDOFF ");
+                _tmpSb.Append(Translate("STANDOFF "));
                 _tmpSb.Append(standoffDistInt);
-                _tmpSb.Append(hasAimPoint ? "nm" : "nm · PICK");
+                _tmpSb.Append(hasAimPoint ? Translate("nm") : Translate("nm · PICK"));
             }
             else
             {
-                _tmpSb.Append("MAP");
+                _tmpSb.Append(Translate("MAP"));
             }
 
-            _tmpSb.Append(pattern == RacetrackPattern.CounterRotate ? " · COUNTER · " : " · TRAIL · ");
+            _tmpSb.Append(pattern == RacetrackPattern.CounterRotate ? Translate(" · COUNTER · ") : Translate(" · TRAIL · "));
 
             if (orientMode == RacetrackOrientationMode.ManualAngle)
             {
@@ -1028,11 +1029,11 @@ namespace DynamicEwMod.UI
             }
             else if (orientMode == RacetrackOrientationMode.AimPoint)
             {
-                _tmpSb.Append("AIM PT");
+                _tmpSb.Append(Translate("AIM PT"));
             }
             else
             {
-                _tmpSb.Append("AUTO");
+                _tmpSb.Append(Translate("AUTO"));
             }
 
             return _tmpSb.ToString();

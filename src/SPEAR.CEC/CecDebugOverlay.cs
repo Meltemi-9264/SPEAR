@@ -156,7 +156,7 @@ namespace SPEAR.CEC
             }
 
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 380f, 280f);
-            _windowRect = GUI.Window(OverlayWindowId, _windowRect, DrawWindowStatic, "CEC Datalink & Engagement Diagnostics (Alt+F10 / Ctrl+F10)");
+            _windowRect = GUI.Window(OverlayWindowId, _windowRect, DrawWindowStatic, DiagText.Get("CEC Datalink & Engagement Diagnostics (Alt+F10 / Ctrl+F10)"));
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 380f, 280f);
 
             SpearOverlayUi.ApplyBringToFront(OverlayWindowId, ref _bringToFrontFrames);
@@ -183,7 +183,7 @@ namespace SPEAR.CEC
 
                 if (CecPlugin.PatchErrors.Count > 0)
                 {
-                    GUILayout.Label("<color=red><b>=== HARMONY PATCH ERRORS ===</b></color>");
+                    GUILayout.Label(DiagText.Get("<color=red><b>=== HARMONY PATCH ERRORS ===</b></color>"));
                     for (int i = 0; i < CecPlugin.PatchErrors.Count; i++)
                     {
                         GUILayout.Label($"<color=orange>• {CecPlugin.PatchErrors[i]}</color>");
@@ -198,26 +198,26 @@ namespace SPEAR.CEC
                     : null;
 
                 // 1. Shooter Platform Telemetry
-                GUILayout.Label("<color=cyan><b>=== SHOOTER (SELECTED PLATFORM) ===</b></color>");
+                GUILayout.Label(DiagText.Get("<color=cyan><b>=== SHOOTER (SELECTED PLATFORM) ===</b></color>"));
                 if (selected != null)
                 {
-                    string iniName = selected._obp?._objectIniName ?? "Unknown";
+                    string iniName = selected._obp?._objectIniName ?? DiagText.Get("Unknown");
                     var profile = CecCapability.GetPlatformProfile(selected);
                     var profileSource = CecCapability.GetPlatformProfileSource(selected);
                     var network = CecCapability.GetPlatformNetwork(selected);
 
-                    GUILayout.Label($"<b>Unit:</b> {selected.FullIDData()} ({iniName})");
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Unit:</b> {0} ({1})"), selected.FullIDData(), iniName));
                     var status = ObserveEquipment(selected);
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label($"<b>Configured</b>\n{FormatProfileSource(profileSource)}\n{FormatTier(profile.CecTier)}\n{FormatDatalinks(profile.Datalinks)}", GUILayout.Width(240f));
-                    GUILayout.Label($"<b>Observed</b>\n{status.Summary()}\nNative link health unknown", GUILayout.Width(240f));
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Configured</b>\n{0}\n{1}\n{2}"), FormatProfileSource(profileSource), FormatTier(profile.CecTier), FormatDatalinks(profile.Datalinks)), GUILayout.Width(240f));
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Observed</b>\n{0}\nNative link health unknown"), status.Summary()), GUILayout.Width(240f));
                     GUILayout.EndHorizontal();
-                    GUILayout.Label($"<b>Network:</b> {network}  |  <b>Gateway:</b> {(profile.IsGateway ? "<color=lime>YES</color>" : "No")}");
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Network:</b> {0}  |  <b>Gateway:</b> {1}"), network, (profile.IsGateway ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("No"))));
                     DrawModuleSimulation(selected);
                     DrawGameConfiguration(selected);
                     if (status.Known > 0)
                     {
-                        if (GUILayout.Button(_showEquipment ? "Hide sensor details" : "Show sensor details"))
+                        if (GUILayout.Button(_showEquipment ? DiagText.Get("Hide sensor details") : DiagText.Get("Show sensor details")))
                             _showEquipment = !_showEquipment;
                         if (_showEquipment) DrawEquipment(selected);
                     }
@@ -227,13 +227,13 @@ namespace SPEAR.CEC
                 }
                 else
                 {
-                    GUILayout.Label("<color=grey>No platform currently selected.</color>");
+                    GUILayout.Label(DiagText.Get("<color=grey>No platform currently selected.</color>"));
                 }
 
                 GUILayout.Space(10f);
 
                 // 2. Aimed / Hovered Target Telemetry
-                GUILayout.Label("<color=cyan><b>=== TARGET EVALUATION ===</b></color>");
+                GUILayout.Label(DiagText.Get("<color=cyan><b>=== TARGET EVALUATION ===</b></color>"));
                 ObjectBase target = GetAimedOrHoveredTarget(selected, out bool isFallbackContact);
                 if (selected != null && target != null)
                 {
@@ -245,17 +245,17 @@ namespace SPEAR.CEC
                     bool spottedLocally = selected._spottedObjects != null && selected._spottedObjects.Contains(target);
                     bool localSight = CecCapability.HasLocalRadarSight(selected, target);
 
-                    GUILayout.Label($"<b>Target:</b> {target.FullIDData()}{(isFallbackContact ? " <color=grey>(Fallback: Nearest Air Contact)</color>" : "")}");
-                    GUILayout.Label($"<b>Distance:</b> {distNm:F1} nmi  |  <b>Alt:</b> {altFt:F0} ft");
-                    GUILayout.Label(mastY < 0f ? "<b>Radar Horizon:</b> Unknown (no mast data)"
-                        : $"<b>Radar Horizon:</b> {horizonNm:F1} nmi (Fallback estimate, mast {Mathf.Max(mastY, CecCapability.MinDatalinkMastUnity) * 220.47266f:F0} ft)");
-                    GUILayout.Label($"<b>Organic Spot:</b> {(spottedLocally ? "<color=lime>YES</color>" : "<color=yellow>NO (Consort Sighted)</color>")}");
-                    GUILayout.Label($"<b>Local Radar Sight:</b> {(localSight ? "<color=lime>TRUE</color>" : "<color=yellow>FALSE (Cooperative Track Required)</color>")}");
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Target:</b> {0}{1}"), target.FullIDData(), (isFallbackContact ? DiagText.Get(" <color=grey>(Fallback: Nearest Air Contact)</color>") : "")));
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Distance:</b> {0:F1} nmi  |  <b>Alt:</b> {1:F0} ft"), distNm, altFt));
+                    GUILayout.Label(mastY < 0f ? DiagText.Get("<b>Radar Horizon:</b> Unknown (no mast data)")
+                        : string.Format(DiagText.Get("<b>Radar Horizon:</b> {0:F1} nmi (Fallback estimate, mast {1:F0} ft)"), horizonNm, Mathf.Max(mastY, CecCapability.MinDatalinkMastUnity) * 220.47266f));
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Organic Spot:</b> {0}"), (spottedLocally ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=yellow>NO (Consort Sighted)</color>"))));
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Local Radar Sight:</b> {0}"), (localSight ? DiagText.Get("<color=lime>TRUE</color>") : DiagText.Get("<color=yellow>FALSE (Cooperative Track Required)</color>"))));
 
                     GUILayout.Space(5f);
 
                     // 3. Best Cooperative Consort
-                    GUILayout.Label("<color=cyan><b>=== COOPERATIVE CONSORT ===</b></color>");
+                    GUILayout.Label(DiagText.Get("<color=cyan><b>=== COOPERATIVE CONSORT ===</b></color>"));
                     ObjectBase consort = CecCapability.FindBestTrackingCooperator(selected, target, enforceReach: false);
                     if (consort != null)
                     {
@@ -269,23 +269,23 @@ namespace SPEAR.CEC
                         float maxReachNm = CecCapability.GetDatalinkMaxReachNm(selected, consort);
                         string maxReachStr = CecEquipmentStatus.ReachLabel(maxReachNm);
                         if (inReach && relay != null)
-                            GUILayout.Label($"Relayed via {relay.DisplayNameShort} (OTH)");
+                            GUILayout.Label(string.Format(DiagText.Get("Relayed via {0} (OTH)"), relay.DisplayNameShort));
 
-                        GUILayout.Label($"<b>Consort:</b> {consort.FullIDData()} ({consort._obp?._objectIniName})");
-                        GUILayout.Label($"<b>Consort Source:</b> {FormatProfileSource(consortSource)}");
-                        GUILayout.Label($"<b>Consort Tier:</b> {FormatTier(consortProf.CecTier)}  |  <b>Link:</b> {FormatDatalinks(consortProf.Datalinks)}");
-                        GUILayout.Label($"<b>Consort Range:</b> {consortDistNm:F1} nmi (Max: {maxReachStr})  |  <b>Horizon Reach:</b> {(inReach ? "<color=lime>IN REACH</color>" : "<color=red>OUT OF REACH</color>")}");
-                        GUILayout.Label($"<b>Interaction:</b> <color=lime>{interaction}</color>");
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Consort:</b> {0} ({1})"), consort.FullIDData(), consort._obp?._objectIniName));
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Consort Source:</b> {0}"), FormatProfileSource(consortSource)));
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Consort Tier:</b> {0}  |  <b>Link:</b> {1}"), FormatTier(consortProf.CecTier), FormatDatalinks(consortProf.Datalinks)));
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Consort Range:</b> {0:F1} nmi (Max: {1})  |  <b>Horizon Reach:</b> {2}"), consortDistNm, maxReachStr, (inReach ? DiagText.Get("<color=lime>IN REACH</color>") : DiagText.Get("<color=red>OUT OF REACH</color>"))));
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Interaction:</b> <color=lime>{0}</color>"), interaction));
                     }
                     else
                     {
-                        GUILayout.Label("<color=red>No cooperative consort currently tracking this target.</color>");
+                        GUILayout.Label(DiagText.Get("<color=red>No cooperative consort currently tracking this target.</color>"));
                     }
 
                     GUILayout.Space(5f);
 
                     // 4. Weapon & Telemetry Tag
-                    GUILayout.Label("<color=cyan><b>=== WEAPON GATING & HOVER TELEMETRY ===</b></color>");
+                    GUILayout.Label(DiagText.Get("<color=cyan><b>=== WEAPON GATING & HOVER TELEMETRY ===</b></color>"));
                     Ammunition ammo = GetCurrentAmmunition(selected);
                     if (ammo?._ap != null)
                     {
@@ -294,20 +294,20 @@ namespace SPEAR.CEC
                         bool canLaunchRemote = CecCapability.CanPerformLaunchOnRemote(selected, ammo._ap, target);
                         string hoverTag = CecCapability.GetHoverTelemetryTag(selected, ammo._ap, target);
 
-                        GUILayout.Label($"<b>Ammo:</b> {ammo._ap._ammunitionFileName} ({missileProf.GuidanceFamily})  |  <b>Source:</b> {FormatProfileSource(missileSource)}");
-                        GUILayout.Label($"<b>Launch on Remote:</b> {(canLaunchRemote ? "<color=lime>ALLOWED</color>" : "<color=red>BLOCKED</color>")}");
-                        GUILayout.Label($"<b>Tooltip Tag:</b> {CleanTagForDisplay(hoverTag)}");
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Ammo:</b> {0} ({1})  |  <b>Source:</b> {2}"), ammo._ap._ammunitionFileName, missileProf.GuidanceFamily, FormatProfileSource(missileSource)));
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Launch on Remote:</b> {0}"), (canLaunchRemote ? DiagText.Get("<color=lime>ALLOWED</color>") : DiagText.Get("<color=red>BLOCKED</color>"))));
+                        GUILayout.Label(string.Format(DiagText.Get("<b>Tooltip Tag:</b> {0}"), CleanTagForDisplay(hoverTag)));
                     }
                     else
                     {
-                        GUILayout.Label("<color=grey>No attack ammunition currently selected.</color>");
+                        GUILayout.Label(DiagText.Get("<color=grey>No attack ammunition currently selected.</color>"));
                     }
 
                     DrawWeaponStateSummary(selected, target, ammo);
                 }
                 else
                 {
-                    GUILayout.Label("<color=grey>Hover or select a contact in AttackingState to evaluate telemetry.</color>");
+                    GUILayout.Label(DiagText.Get("<color=grey>Hover or select a contact in AttackingState to evaluate telemetry.</color>"));
                     if (selected != null && FindDiagnosticWeaponSystem(selected, null, null) != null)
                     {
                         DrawWeaponStateSummary(selected, null, GetCurrentAmmunition(selected));
@@ -324,18 +324,18 @@ namespace SPEAR.CEC
                 GUILayout.Space(15f);
 
                 // 5. Interactive Action Buttons
-                GUILayout.Label("<color=cyan><b>=== ACTIONS ===</b></color>");
+                GUILayout.Label(DiagText.Get("<color=cyan><b>=== ACTIONS ===</b></color>"));
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Log Snapshot to F10 Event Log"))
+                if (GUILayout.Button(DiagText.Get("Log Snapshot to F10 Event Log")))
                 {
                     SendSnapshotToDmLog(selected, target);
                 }
-                if (selected != null && GUILayout.Button("Toggle Ship EMCON"))
+                if (selected != null && GUILayout.Button(DiagText.Get("Toggle Ship EMCON")))
                 {
                     ToggleShipEmcon(selected);
                 }
                 GUILayout.EndHorizontal();
-                if (GUILayout.Button("Reload External Profiles"))
+                if (GUILayout.Button(DiagText.Get("Reload External Profiles")))
                 {
                     ReloadExternalProfilesFromUi();
                 }
@@ -348,7 +348,7 @@ namespace SPEAR.CEC
             {
                 if (areaStarted)
                 {
-                    GUILayout.Label($"<color=red><b>Overlay Error:</b> {ex.GetType().Name}: {ex.Message}</color>");
+                    GUILayout.Label(string.Format(DiagText.Get("<color=red><b>Overlay Error:</b> {0}: {1}</color>"), ex.GetType().Name, ex.Message));
                 }
                 float now = Time.realtimeSinceStartup;
                 if (now - _lastOverlayErrorLogTime >= 5f)
@@ -374,17 +374,17 @@ namespace SPEAR.CEC
             if (!state.Known)
             {
                 GUILayout.Label(CecConfig.SimulateRadarDamage
-                    ? "<b>SPEAR simulation</b> · Air-search availability Unknown (unchanged)"
-                    : "<b>SPEAR simulation</b> · Disabled");
+                    ? DiagText.Get("<b>SPEAR simulation</b> · Air-search availability Unknown (unchanged)")
+                    : DiagText.Get("<b>SPEAR simulation</b> · Disabled"));
                 return;
             }
             var tier = CecCapability.GetPlatformProfile(unit).CecTier;
             var role = state.Role(tier);
-            string label = role == CecRole.ReceiveOnly ? "Receive-Only" : role.ToString();
-            GUILayout.Label($"<b>SPEAR simulation</b> · Air-search availability {state.Factor:P1} ({state.Intact}/{state.Total})");
-            GUILayout.Label($"Configured {tier} → Effective {label}");
+            string label = role == CecRole.ReceiveOnly ? DiagText.Get("Receive-Only") : role.ToString();
+            GUILayout.Label(string.Format(DiagText.Get("<b>SPEAR simulation</b> · Air-search availability {0:P1} ({1}/{2})"), state.Factor, state.Intact, state.Total));
+            GUILayout.Label(string.Format(DiagText.Get("Configured {0} → Effective {1}"), tier, label));
             if (role != CecRole.Offline)
-                GUILayout.Label($"Peer resistance / range ×{state.Factor:0.###} · Track refresh +{state.Delay}s");
+                GUILayout.Label(string.Format(DiagText.Get("Peer resistance / range ×{0:0.###} · Track refresh +{1}s"), state.Factor, state.Delay));
         }
 
         // Use the game's merged records, including Workshop overrides. These are
@@ -396,28 +396,28 @@ namespace SPEAR.CEC
             GUILayout.Label(CecEquipmentStatus.GameSummary(systems?.Count, data?._datalinkTier));
             if (systems == null || systems.Count == 0) return;
 
-            if (GUILayout.Button(_showGameConfiguration ? "Hide game configuration" : "Show game configuration"))
+            if (GUILayout.Button(_showGameConfiguration ? DiagText.Get("Hide game configuration") : DiagText.Get("Show game configuration")))
                 _showGameConfiguration = !_showGameConfiguration;
             if (!_showGameConfiguration) return;
 
-            GUILayout.Label("Game tiers and SPEAR tiers use different scales. These entries describe configuration only.");
+            GUILayout.Label(DiagText.Get("Game tiers and SPEAR tiers use different scales. These entries describe configuration only."));
             for (int i = 0; i < systems.Count; i++)
             {
                 var system = systems[i];
                 string key = system?._systemName;
-                string label = string.IsNullOrEmpty(key) ? "Unnamed" : key.Replace('<', '‹').Replace('>', '›');
+                string label = string.IsNullOrEmpty(key) ? DiagText.Get("Unnamed") : key.Replace('<', '‹').Replace('>', '›');
                 var record = string.IsNullOrEmpty(key) ? null : SystemLibraries.CombatSystems.Get(key);
                 if (record == null)
                 {
-                    GUILayout.Label($"#{i + 1}   {label}   |   Record unknown");
+                    GUILayout.Label(string.Format(DiagText.Get("#{0}   {1}   |   Record unknown"), i + 1, label));
                     continue;
                 }
 
                 string tier = record.IsAuthored("DatalinkTier") && record.DatalinkTier >= 0
-                    ? record.DatalinkTier.ToString() : "Not specified";
+                    ? record.DatalinkTier.ToString() : DiagText.Get("Not specified");
                 string source = record.IsAuthored("DatalinkSource")
-                    ? (record.DatalinkSource ? "Yes" : "No") : "Default (not specified)";
-                GUILayout.Label($"#{i + 1}   {label}   |   Game tier: {tier}   |   Source flag: {source}");
+                    ? (record.DatalinkSource ? DiagText.Get("Yes") : DiagText.Get("No")) : DiagText.Get("Default (not specified)");
+                GUILayout.Label(string.Format(DiagText.Get("#{0}   {1}   |   Game tier: {2}   |   Source flag: {3}"), i + 1, label, tier, source));
             }
         }
 
@@ -442,9 +442,9 @@ namespace SPEAR.CEC
             for (int i = 0; i < sensors.Count; i++)
             {
                 var sensor = sensors[i];
-                if (sensor == null) { GUILayout.Label($"#{i + 1}   Unknown"); continue; }
+                if (sensor == null) { GUILayout.Label(string.Format(DiagText.Get("#{0}   Unknown"), i + 1)); continue; }
                 var state = CecEquipmentStatus.Classify(sensor.IsOn.Value, sensor.Inoperable.Value, sensor.IsDestroyed);
-                string name = string.IsNullOrEmpty(sensor._systemName) ? "Unnamed" : sensor._systemName.Replace('<', '‹').Replace('>', '›');
+                string name = string.IsNullOrEmpty(sensor._systemName) ? DiagText.Get("Unnamed") : sensor._systemName.Replace('<', '‹').Replace('>', '›');
                 GUILayout.Label($"#{i + 1}   {name}   |   {state}");
             }
         }
@@ -493,7 +493,7 @@ namespace SPEAR.CEC
             string airState = CecEquipmentStatus.ActivityLabel(obp._airSearchRadars?.Count, airOn);
             string surfaceState = CecEquipmentStatus.ActivityLabel(obp._surfaceSearchRadars?.Count, surfOn);
             string fcrState = CecEquipmentStatus.ActivityLabel(obp._sensorSystems == null ? (int?)null : fcrTotal, fcrOn);
-            GUILayout.Label($"<b>Air Search:</b> {airState}  |  <b>Surface:</b> {surfaceState}  |  <b>FCR:</b> {fcrState}");
+            GUILayout.Label(string.Format(DiagText.Get("<b>Air Search:</b> {0}  |  <b>Surface:</b> {1}  |  <b>FCR:</b> {2}"), airState, surfaceState, fcrState));
 
             if (obp._sensorSystems != null && obp._sensorSystems.Count > 0)
             {
@@ -533,16 +533,16 @@ namespace SPEAR.CEC
 
                 if (builtInRadars + externalRadars + defaultRadars > 0)
                 {
-                    string summary = $"<b>Radar Profiles:</b> {builtInRadars} Built-in";
+                    string summary = string.Format(DiagText.Get("<b>Radar Profiles:</b> {0} Built-in"), builtInRadars);
                     if (externalRadars > 0)
-                        summary += $"  |  <color=#4FC3F7>{externalRadars} External</color>";
+                        summary += string.Format(DiagText.Get("  |  <color=#4FC3F7>{0} External</color>"), externalRadars);
                     if (defaultRadars > 0)
-                        summary += $"  |  <color=orange>{defaultRadars} Fallback (Default Tier 3)</color>";
+                        summary += string.Format(DiagText.Get("  |  <color=orange>{0} Fallback (Default Tier 3)</color>"), defaultRadars);
                     GUILayout.Label(summary);
 
                     if (notable != null && notable.Length > 0)
                     {
-                        GUILayout.Label($"<color=#4FC3F7><b>External Radars:</b> {notable}</color>");
+                        GUILayout.Label(string.Format(DiagText.Get("<color=#4FC3F7><b>External Radars:</b> {0}</color>"), notable));
                     }
                 }
             }
@@ -612,16 +612,16 @@ namespace SPEAR.CEC
 
             if (builtInMissiles + externalMissiles + defaultMissiles > 0)
             {
-                string summary = $"<b>Missile Profiles:</b> {builtInMissiles} Built-in";
+                string summary = string.Format(DiagText.Get("<b>Missile Profiles:</b> {0} Built-in"), builtInMissiles);
                 if (externalMissiles > 0)
-                    summary += $"  |  <color=#4FC3F7>{externalMissiles} External</color>";
+                    summary += string.Format(DiagText.Get("  |  <color=#4FC3F7>{0} External</color>"), externalMissiles);
                 if (defaultMissiles > 0)
-                    summary += $"  |  <color=orange>{defaultMissiles} Fallback (Default Tier 3)</color>";
+                    summary += string.Format(DiagText.Get("  |  <color=orange>{0} Fallback (Default Tier 3)</color>"), defaultMissiles);
                 GUILayout.Label(summary);
 
                 if (notable != null && notable.Length > 0)
                 {
-                    GUILayout.Label($"<color=#4FC3F7><b>External Missiles:</b> {notable}</color>");
+                    GUILayout.Label(string.Format(DiagText.Get("<color=#4FC3F7><b>External Missiles:</b> {0}</color>"), notable));
                 }
             }
         }
@@ -629,29 +629,29 @@ namespace SPEAR.CEC
         private static void DrawExternalProfilesStatus()
         {
             ExternalProfileLoadSummary summary = CecExternalProfileLoader.GetSummary();
-            string overridesStr = summary.AllowExternalOverrides ? "<color=yellow>Allowed</color>" : "<color=lime>Protected</color>";
+            string overridesStr = summary.AllowExternalOverrides ? DiagText.Get("<color=yellow>Allowed</color>") : DiagText.Get("<color=lime>Protected</color>");
 
             if (!summary.Enabled)
             {
-                GUILayout.Label("<color=grey><b>External Profiles:</b> Disabled (EnableExternalProfiles=false)</color>");
+                GUILayout.Label(DiagText.Get("<color=grey><b>External Profiles:</b> Disabled (EnableExternalProfiles=false)</color>"));
                 GUILayout.Space(4f);
                 return;
             }
 
             int totalExt = summary.PlatformCount + summary.RadarCount + summary.MissileCount;
             string statusLine = !summary.Loaded
-                ? "<color=yellow>Pending FileManager init</color>"
+                ? DiagText.Get("<color=yellow>Pending FileManager init</color>")
                 : (totalExt > 0
-                    ? $"<color=#4FC3F7>{summary.PlatformCount}P / {summary.RadarCount}R / {summary.MissileCount}M</color> ({summary.LoadedFileCount} file(s), {summary.LoadedModCount} mod(s))"
-                    : $"<color=grey>0 loaded ({summary.ScannedModCount} mod(s) scanned)</color>");
+                    ? string.Format(DiagText.Get("<color=#4FC3F7>{0}P / {1}R / {2}M</color> ({3} file(s), {4} mod(s))"), summary.PlatformCount, summary.RadarCount, summary.MissileCount, summary.LoadedFileCount, summary.LoadedModCount)
+                    : string.Format(DiagText.Get("<color=grey>0 loaded ({0} mod(s) scanned)</color>"), summary.ScannedModCount));
 
-            GUILayout.Label($"<b>External Profiles:</b> {statusLine}  |  <b>Built-ins:</b> {overridesStr}");
+            GUILayout.Label(string.Format(DiagText.Get("<b>External Profiles:</b> {0}  |  <b>Built-ins:</b> {1}"), statusLine, overridesStr));
 
             if (summary.Warnings.Count > 0)
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.Label($"<color=orange><b>External Load Warnings ({summary.Warnings.Count}):</b></color>");
-                if (GUILayout.Button(_showExternalWarnings ? "Hide" : "Show", GUILayout.Width(55f)))
+                GUILayout.Label(string.Format(DiagText.Get("<color=orange><b>External Load Warnings ({0}):</b></color>"), summary.Warnings.Count));
+                if (GUILayout.Button(_showExternalWarnings ? DiagText.Get("Hide") : DiagText.Get("Show"), GUILayout.Width(55f)))
                 {
                     _showExternalWarnings = !_showExternalWarnings;
                 }
@@ -666,7 +666,7 @@ namespace SPEAR.CEC
                     }
                     if (summary.Warnings.Count > maxDisplay)
                     {
-                        GUILayout.Label($"<color=grey>... and {summary.Warnings.Count - maxDisplay} more (see BepInEx/LogOutput.log)</color>");
+                        GUILayout.Label(string.Format(DiagText.Get("<color=grey>... and {0} more (see BepInEx/LogOutput.log)</color>"), summary.Warnings.Count - maxDisplay));
                     }
                 }
             }
@@ -682,12 +682,14 @@ namespace SPEAR.CEC
                 string msg = s.Enabled
                     ? $"Reloaded external profiles: {s.PlatformCount}P / {s.RadarCount}R / {s.MissileCount}M from {s.LoadedFileCount} file(s), {s.Warnings.Count} warning(s) (AllowExternalOverrides={s.AllowExternalOverrides})."
                     : "Reloaded config: External profiles are disabled (EnableExternalProfiles=false).";
-                _lastReloadStatus = msg;
+                _lastReloadStatus = s.Enabled
+                    ? string.Format(DiagText.Get("Reloaded external profiles: {0}P / {1}R / {2}M from {3} file(s), {4} warning(s) (AllowExternalOverrides={5})."), s.PlatformCount, s.RadarCount, s.MissileCount, s.LoadedFileCount, s.Warnings.Count, s.AllowExternalOverrides)
+                    : DiagText.Get("Reloaded config: External profiles are disabled (EnableExternalProfiles=false).");
                 LogToDm($"[CEC] {msg}", s.Warnings.Count > 0 ? "yellow" : "cyan");
             }
             catch (Exception ex)
             {
-                _lastReloadStatus = $"Reload failed: {ex.Message}";
+                _lastReloadStatus = string.Format(DiagText.Get("Reload failed: {0}"), ex.Message);
                 LogToDm($"[CEC] Reload External Profiles failed: {ex.Message}", "red");
                 CecPlugin.Log?.LogWarning($"[CEC] ReloadExternalProfilesFromUi error: {ex}");
             }
@@ -698,11 +700,11 @@ namespace SPEAR.CEC
             switch (source.Kind)
             {
                 case ProfileSourceKind.BuiltIn:
-                    return "<color=lime>Built-in</color>";
+                    return DiagText.Get("<color=lime>Built-in</color>");
                 case ProfileSourceKind.External:
                     return $"<color=#4FC3F7>{source.DisplayTag}</color>";
                 default:
-                    return "<color=orange>Fallback (Default Tier 3)</color>";
+                    return DiagText.Get("<color=orange>Fallback (Default Tier 3)</color>");
             }
         }
 
@@ -875,35 +877,35 @@ namespace SPEAR.CEC
 
         private static void DrawAutoEngageDiagnostics(ObjectBase shooter, ObjectBase target, Ammunition diagAmmo)
         {
-            GUILayout.Label("<color=cyan><b>=== AUTONOMOUS AI (WEAPONS FREE) ===</b></color>");
+            GUILayout.Label(DiagText.Get("<color=cyan><b>=== AUTONOMOUS AI (WEAPONS FREE) ===</b></color>"));
             if (shooter == null)
                 return;
 
             try
             {
                 AI ai = shooter._ai;
-                string forceEmconStr = ai != null ? (ai._excludeFromAIRadarRoutine ? "<color=yellow>YES</color>" : "No") : "?";
-                string ctrlStr = shooter.IsControllable ? "<color=lime>YES</color>" : "<color=red>NO</color>";
+                string forceEmconStr = ai != null ? (ai._excludeFromAIRadarRoutine ? DiagText.Get("<color=yellow>YES</color>") : DiagText.Get("No")) : "?";
+                string ctrlStr = shooter.IsControllable ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=red>NO</color>");
                 string visMode = Singleton<OptionsManager>.InstanceExists()
                     ? Singleton<OptionsManager>.Instance.RequireVisionToEngage.ToString()
                     : "?";
 
-                GUILayout.Label($"<b>WeaponStatus:</b> {shooter._weaponStatus}  |  <b>ForceEMCON:</b> {forceEmconStr}  |  <b>Ctrl:</b> {ctrlStr}  |  <b>VisionMode:</b> {visMode}");
+                GUILayout.Label(string.Format(DiagText.Get("<b>WeaponStatus:</b> {0}  |  <b>ForceEMCON:</b> {1}  |  <b>Ctrl:</b> {2}  |  <b>VisionMode:</b> {3}"), shooter._weaponStatus, forceEmconStr, ctrlStr, visMode));
 
                 if (target == null)
                 {
-                    GUILayout.Label($"<b>Tasks:</b> {shooter._currentEngageTasks?.Count ?? 0}  |  <color=grey>No hostile/unknown air contact on taskforce plot.</color>");
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Tasks:</b> {0}  |  <color=grey>No hostile/unknown air contact on taskforce plot.</color>"), shooter._currentEngageTasks?.Count ?? 0));
                     return;
                 }
 
                 Vehicle veh = target.GetMapVehicle(shooter._taskforce);
-                string relStr = veh != null ? veh.CurrentRelationship().ToString() : "None";
-                string idStr = veh != null ? (veh.Identified.Value ? "<color=lime>YES</color>" : "<color=yellow>NO</color>") : "?";
-                string liveStr = veh != null ? (veh.HasLiveTrack ? "<color=lime>YES</color>" : "<color=yellow>NO</color>") : "?";
+                string relStr = veh != null ? veh.CurrentRelationship().ToString() : DiagText.Get("None");
+                string idStr = veh != null ? (veh.Identified.Value ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=yellow>NO</color>")) : "?";
+                string liveStr = veh != null ? (veh.HasLiveTrack ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=yellow>NO</color>")) : "?";
                 string tfRelStr = shooter._taskforce != null && target._taskforce != null
                     ? shooter._taskforce.RelationshipTo(target._taskforce).ToString()
                     : "?";
-                GUILayout.Label($"<b>Contact Rel:</b> {relStr}  |  <b>ID:</b> {idStr}  |  <b>LiveTrack:</b> {liveStr}  |  <b>TF Rel:</b> {tfRelStr}");
+                GUILayout.Label(string.Format(DiagText.Get("<b>Contact Rel:</b> {0}  |  <b>ID:</b> {1}  |  <b>LiveTrack:</b> {2}  |  <b>TF Rel:</b> {3}"), relStr, idStr, liveStr, tfRelStr));
 
                 if (ai != null)
                 {
@@ -913,10 +915,10 @@ namespace SPEAR.CEC
                     int taskCount = shooter._currentEngageTasks?.Count ?? 0;
 
                     GUILayout.Label(
-                        $"<b>AI Processed:</b> {(processed ? "<color=lime>YES</color>" : "<color=red>NO</color>")}  |  " +
-                        $"<b>Orienting:</b> {(orienting ? "<color=yellow>YES</color>" : "No")}  |  " +
-                        $"<b>In PossibleTargets:</b> {(possible ? "<color=lime>YES</color>" : "<color=red>NO</color>")}  |  " +
-                        $"<b>Tasks:</b> {taskCount}");
+                        string.Format(DiagText.Get("<b>AI Processed:</b> {0}  |  "), (processed ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=red>NO</color>"))) +
+                        string.Format(DiagText.Get("<b>Orienting:</b> {0}  |  "), (orienting ? DiagText.Get("<color=yellow>YES</color>") : DiagText.Get("No"))) +
+                        string.Format(DiagText.Get("<b>In PossibleTargets:</b> {0}  |  "), (possible ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=red>NO</color>"))) +
+                        string.Format(DiagText.Get("<b>Tasks:</b> {0}"), taskCount));
                 }
 
                 if (diagAmmo?._ap != null)
@@ -933,22 +935,22 @@ namespace SPEAR.CEC
                         bool freeSensor = ws.HasFreeGuidingSensors(diagAmmo, target, canTurnOnSensor: false);
                         var opts = ObjectBase.HomeOnJamOptions(shooter, target, diagAmmo._ap);
                         bool visMet = ws.IsVisionRequirementMet(target, out _, opts, diagAmmo._ap);
-                        freeGuideStr = freeSensor ? "<color=lime>YES</color>" : "<color=red>NO</color>";
-                        visMetStr = visMet ? "<color=lime>YES</color>" : "<color=red>NO</color>";
+                        freeGuideStr = freeSensor ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=red>NO</color>");
+                        visMetStr = visMet ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=red>NO</color>");
                     }
 
                     GUILayout.Label(
-                        $"<b>Ammo:</b> {diagAmmo._ap._ammunitionFileName}  |  " +
-                        $"<b>Match:</b> {(match ? "<color=lime>YES</color>" : "<color=red>NO</color>")}  |  " +
-                        $"<b>FreeGuide:</b> {freeGuideStr}  |  " +
-                        $"<b>VisionMet:</b> {visMetStr}");
+                        string.Format(DiagText.Get("<b>Ammo:</b> {0}  |  "), diagAmmo._ap._ammunitionFileName) +
+                        string.Format(DiagText.Get("<b>Match:</b> {0}  |  "), (match ? DiagText.Get("<color=lime>YES</color>") : DiagText.Get("<color=red>NO</color>"))) +
+                        string.Format(DiagText.Get("<b>FreeGuide:</b> {0}  |  "), freeGuideStr) +
+                        string.Format(DiagText.Get("<b>VisionMet:</b> {0}"), visMetStr));
                     GUILayout.Label(
-                        $"<b>Ranges (nmi):</b> Dist={distUnity * 0.036285132f:F1}  |  Kin={FormatRangeNm(ranges.KinematicRange)}  |  Sens={FormatRangeNm(ranges.SensorRange)}  |  Terr={FormatRangeNm(ranges.TerrainRange)}");
+                        string.Format(DiagText.Get("<b>Ranges (nmi):</b> Dist={0:F1}  |  Kin={1}  |  Sens={2}  |  Terr={3}"), distUnity * 0.036285132f, FormatRangeNm(ranges.KinematicRange), FormatRangeNm(ranges.SensorRange), FormatRangeNm(ranges.TerrainRange)));
                 }
             }
             catch (Exception ex)
             {
-                GUILayout.Label($"<color=red>AI Diagnostics error: {ex.Message}</color>");
+                GUILayout.Label(string.Format(DiagText.Get("<color=red>AI Diagnostics error: {0}</color>"), ex.Message));
             }
         }
 
@@ -1008,9 +1010,9 @@ namespace SPEAR.CEC
             if (ws == null)
                 return;
 
-            string section = ws._sectionName ?? ws._name ?? "Weapon";
+            string section = ws._sectionName ?? ws._name ?? DiagText.Get("Weapon");
             string sysName = ws._systemName ?? "?";
-            GUILayout.Label($"<b>Weapon State:</b> {section} ({sysName}) -> {FormatEngageState(ws)}  |  <b>Exec:</b> {(ws._executingEngageTask ? "YES" : "No")}  |  <b>Aligned:</b> {(ws._sensorPreLaunchAligned ? "YES" : "No")}");
+            GUILayout.Label(string.Format(DiagText.Get("<b>Weapon State:</b> {0} ({1}) -> {2}  |  <b>Exec:</b> {3}  |  <b>Aligned:</b> {4}"), section, sysName, FormatEngageState(ws), (ws._executingEngageTask ? DiagText.Get("YES") : DiagText.Get("No")), (ws._sensorPreLaunchAligned ? DiagText.Get("YES") : DiagText.Get("No"))));
 
             if (target != null && !target.IsDestroyed)
             {
@@ -1019,7 +1021,7 @@ namespace SPEAR.CEC
                     float relDeg = ComputeRelativeBearingDeg(shooter, target.transform.position);
                     bool inArc = ws.targetIsInFiringArc(target.transform.position);
                     string arcStr = FormatFiringArcs(ws._vwp);
-                    GUILayout.Label($"<b>Target Bearing:</b> {relDeg:+0.0;-0.0;0.0}°  |  <b>Firing Arc:</b> {arcStr} ({(inArc ? "<color=lime>IN ARC</color>" : "<color=red>OUT OF ARC</color>")})");
+                    GUILayout.Label(string.Format(DiagText.Get("<b>Target Bearing:</b> {0:+0.0;-0.0;0.0}°  |  <b>Firing Arc:</b> {1} ({2})"), relDeg, arcStr, (inArc ? DiagText.Get("<color=lime>IN ARC</color>") : DiagText.Get("<color=red>OUT OF ARC</color>"))));
                 }
                 catch (Exception ex)
                 {
@@ -1244,16 +1246,16 @@ namespace SPEAR.CEC
         {
             switch (tier)
             {
-                case CecTier.Tier1: return "<color=lime>Tier 1 (Full CEC / NIFC-CA)</color>";
-                case CecTier.Tier2: return "<color=yellow>Tier 2 (Cue Only / Handoff)</color>";
-                case CecTier.Tier3: return "<color=orange>Tier 3 (Organic Only / Standalone)</color>";
-                default: return "<color=grey>Tier 0 (No Datalink)</color>";
+                case CecTier.Tier1: return DiagText.Get("<color=lime>Tier 1 (Full CEC / NIFC-CA)</color>");
+                case CecTier.Tier2: return DiagText.Get("<color=yellow>Tier 2 (Cue Only / Handoff)</color>");
+                case CecTier.Tier3: return DiagText.Get("<color=orange>Tier 3 (Organic Only / Standalone)</color>");
+                default: return DiagText.Get("<color=grey>Tier 0 (No Datalink)</color>");
             }
         }
 
         private static string FormatDatalinks(DatalinkStandard links)
         {
-            if (links == DatalinkStandard.None) return "None";
+            if (links == DatalinkStandard.None) return DiagText.Get("None");
             List<string> names = new List<string>();
             foreach (DatalinkStandard s in CecDataTables.GetIndividualStandards(links))
             {
@@ -1264,7 +1266,7 @@ namespace SPEAR.CEC
 
         private static string CleanTagForDisplay(string tag)
         {
-            if (string.IsNullOrEmpty(tag)) return "None";
+            if (string.IsNullOrEmpty(tag)) return DiagText.Get("None");
             return tag.Replace("<LineBreak/>", " ")
                 .Replace("<Run Foreground=\"#81C784\">", "[")
                 .Replace("<Run Foreground=\"#FFF176\">", "[")

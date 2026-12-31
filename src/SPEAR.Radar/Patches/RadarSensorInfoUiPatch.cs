@@ -55,22 +55,22 @@ namespace SPEAR.Radar.Patches
                 sb.AppendLine(baseText);
 
             sb.AppendLine("─────────────────────────");
-            sb.Append("Class: ").Append(FormatAntenna(profile.Antenna)).Append(" · ").Append(FormatSignal(profile.SignalClass));
+            sb.Append(SpearText.Get("Class: ")).Append(FormatAntenna(profile.Antenna)).Append(" · ").Append(FormatSignal(profile.SignalClass));
             if (ssr._radar._rp._frequency == Globals.Frequency.Undefined && profile.Band != RfBand.Unknown)
                 sb.Append(" · ").Append(FormatBand(profile.Band));
             sb.AppendLine();
 
             string topo = FormatTopology(profile.ArrayTopology);
             if (profile.FaceCantDeg > 0.5f && profile.ArrayTopology != RadarArrayTopology.None)
-                sb.Append("Array: ").Append(topo).Append($" (cant {profile.FaceCantDeg:F0}°)").AppendLine();
+                sb.Append(SpearText.Get("Array: ")).Append(topo).Append(string.Format(SpearText.Get(" (cant {0:F0}°)"), profile.FaceCantDeg)).AppendLine();
             else
-                sb.Append("Array: ").AppendLine(topo);
+                sb.Append(SpearText.Get("Array: ")).AppendLine(topo);
 
             if (isFcr)
             {
                 sb.AppendLine(profile.IsSlavedIlluminator
-                    ? "Mode: Slaved Illuminator"
-                    : $"FCR Coast: {profile.FcrCoastSeconds:F1} s");
+                    ? SpearText.Get("Mode: Slaved Illuminator")
+                    : string.Format(SpearText.Get("FCR Coast: {0:F1} s"), profile.FcrCoastSeconds));
             }
             else
             {
@@ -80,24 +80,24 @@ namespace SPEAR.Radar.Patches
                 bool twoSweep = RadarConfig.EnableAntennaScanCadence
                     ? RadarAntennaMath.RequiresTwoSweepConfirm(in profile, isDir, obs)
                     : !isDir;
-                sb.AppendLine($"Scan: {period:F1} s · {(twoSweep ? "2-sweep" : "1-sweep")} confirm");
+                sb.AppendLine(string.Format(SpearText.Get("Scan: {0:F1} s · {1}-sweep confirm"), period, twoSweep ? 2 : 1));
             }
 
             bool isAwacsCone = profile.IsAwacs && !profile.IsMaritimePeriscopeOptimized;
             sb.AppendLine(isAwacsCone
-                ? $"Max Elevation: ±{profile.MaxElevationDeg:F0}° (zenith & nadir cone)"
-                : $"Max Elevation: {profile.MaxElevationDeg:F0}° (blind > {profile.MaxElevationDeg:F0}°)");
+                ? string.Format(SpearText.Get("Max Elevation: ±{0:F0}° (zenith & nadir cone)"), profile.MaxElevationDeg)
+                : string.Format(SpearText.Get("Max Elevation: {0:F0}° (blind > {1:F0}°)"), profile.MaxElevationDeg, profile.MaxElevationDeg));
 
-            sb.Append("Traits: ");
-            sb.Append((isFcr || profile.Is3D) ? "3D Altitude" : "2D Only (No Altitude)");
+            sb.Append(SpearText.Get("Traits: "));
+            sb.Append((isFcr || profile.Is3D) ? SpearText.Get("3D Altitude") : SpearText.Get("2D Only (No Altitude)"));
             if (profile.SignalClass == RadarSignalClass.EarlyPulseDoppler || profile.SignalClass == RadarSignalClass.ModernDigitalPd)
-                sb.Append(" · Look-Down");
+                sb.Append(SpearText.Get(" · Look-Down"));
             if (profile.IsMaritimePeriscopeOptimized)
-                sb.Append(" · Periscope");
+                sb.Append(SpearText.Get(" · Periscope"));
             if (profile.IsAwacs)
-                sb.Append(" · AWACS");
+                sb.Append(SpearText.Get(" · AWACS"));
             if (profile.IsSlavedIlluminator)
-                sb.Append(" · Illuminator");
+                sb.Append(SpearText.Get(" · Illuminator"));
             if (DynamicEwMod.EwPlugin.IsActive && ssr._radar?._rp != null)
             {
                 DynamicEwMod.Data.EwExternalProfileLoader.EnsureLoaded();
@@ -105,13 +105,13 @@ namespace SPEAR.Radar.Patches
                 var ewProfile = DynamicEwMod.Data.EwTableDatabase.GetRadarProfile(
                     ssr._radar._rp._systemName, legacyJamRes, isFcr);
                 sb.AppendLine();
-                sb.Append("ECCM: ").Append(ewProfile.Tier switch
+                sb.Append(SpearText.Get("ECCM: ")).Append(ewProfile.Tier switch
                 {
-                    DynamicEwMod.Data.RadarEccmTier.LPI => "LPI / Low-Intercept",
-                    DynamicEwMod.Data.RadarEccmTier.AESA => "AESA (Very High)",
-                    DynamicEwMod.Data.RadarEccmTier.PESA => "PESA (High)",
-                    DynamicEwMod.Data.RadarEccmTier.Monopulse => "Monopulse (Moderate)",
-                    _ => "Legacy Mechanical (Low)"
+                    DynamicEwMod.Data.RadarEccmTier.LPI => SpearText.Get("LPI / Low-Intercept"),
+                    DynamicEwMod.Data.RadarEccmTier.AESA => SpearText.Get("AESA (Very High)"),
+                    DynamicEwMod.Data.RadarEccmTier.PESA => SpearText.Get("PESA (High)"),
+                    DynamicEwMod.Data.RadarEccmTier.Monopulse => SpearText.Get("Monopulse (Moderate)"),
+                    _ => SpearText.Get("Legacy Mechanical (Low)")
                 });
             }
 
@@ -120,45 +120,45 @@ namespace SPEAR.Radar.Patches
 
         private static string FormatBand(RfBand band) => band switch
         {
-            RfBand.Vhf => "VHF-Band",
-            RfBand.Uhf => "UHF-Band",
-            RfBand.L => "L-Band",
-            RfBand.S => "S-Band",
-            RfBand.C => "C-Band",
-            RfBand.X => "X-Band",
-            RfBand.Ku => "Ku-Band",
-            RfBand.K => "K-Band",
-            RfBand.Ka => "Ka-Band",
+            RfBand.Vhf => SpearText.Get("VHF-Band"),
+            RfBand.Uhf => SpearText.Get("UHF-Band"),
+            RfBand.L => SpearText.Get("L-Band"),
+            RfBand.S => SpearText.Get("S-Band"),
+            RfBand.C => SpearText.Get("C-Band"),
+            RfBand.X => SpearText.Get("X-Band"),
+            RfBand.Ku => SpearText.Get("Ku-Band"),
+            RfBand.K => SpearText.Get("K-Band"),
+            RfBand.Ka => SpearText.Get("Ka-Band"),
             _ => string.Empty
         };
 
         private static string FormatAntenna(RadarAntennaKind kind) => kind switch
         {
-            RadarAntennaKind.Aesa => "AESA",
-            RadarAntennaKind.Pesa => "PESA",
-            RadarAntennaKind.Mechanical3D => "Mechanical 3D",
-            _ => "Mechanical 2D"
+            RadarAntennaKind.Aesa => SpearText.Get("AESA"),
+            RadarAntennaKind.Pesa => SpearText.Get("PESA"),
+            RadarAntennaKind.Mechanical3D => SpearText.Get("Mechanical 3D"),
+            _ => SpearText.Get("Mechanical 2D")
         };
 
         private static string FormatSignal(RadarSignalClass sig) => sig switch
         {
-            RadarSignalClass.ModernDigitalPd => "Modern Digital PD",
-            RadarSignalClass.EarlyPulseDoppler => "Early Pulse-Doppler",
-            RadarSignalClass.Mti => "MTI",
-            _ => "Non-Coherent Pulse"
+            RadarSignalClass.ModernDigitalPd => SpearText.Get("Modern Digital PD"),
+            RadarSignalClass.EarlyPulseDoppler => SpearText.Get("Early Pulse-Doppler"),
+            RadarSignalClass.Mti => SpearText.Get("MTI"),
+            _ => SpearText.Get("Non-Coherent Pulse")
         };
 
         private static string FormatTopology(RadarArrayTopology topo) => topo switch
         {
-            RadarArrayTopology.SingleFixedFace => "Single Fixed Face",
-            RadarArrayTopology.RepositionableFace => "Repositionable Face",
-            RadarArrayTopology.FourFaceFixed => "4-Face Fixed",
-            RadarArrayTopology.SixFaceFixed => "6-Face Fixed",
-            RadarArrayTopology.ThreeFaceFixed => "3-Face Fixed",
-            RadarArrayTopology.SideLookingEndfire => "Side-Looking + End-Fire",
-            RadarArrayTopology.SideLookingDual => "Side-Looking Dual",
-            RadarArrayTopology.RotatingPhasedArray => "Rotating Phased Array",
-            _ => "Rotating Dish"
+            RadarArrayTopology.SingleFixedFace => SpearText.Get("Single Fixed Face"),
+            RadarArrayTopology.RepositionableFace => SpearText.Get("Repositionable Face"),
+            RadarArrayTopology.FourFaceFixed => SpearText.Get("4-Face Fixed"),
+            RadarArrayTopology.SixFaceFixed => SpearText.Get("6-Face Fixed"),
+            RadarArrayTopology.ThreeFaceFixed => SpearText.Get("3-Face Fixed"),
+            RadarArrayTopology.SideLookingEndfire => SpearText.Get("Side-Looking + End-Fire"),
+            RadarArrayTopology.SideLookingDual => SpearText.Get("Side-Looking Dual"),
+            RadarArrayTopology.RotatingPhasedArray => SpearText.Get("Rotating Phased Array"),
+            _ => SpearText.Get("Rotating Dish")
         };
     }
 

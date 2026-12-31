@@ -78,8 +78,8 @@ namespace SPEAR.Ai.Patches
     <ComboBox Grid.Column=""3""
               HorizontalAlignment=""Stretch""
               IsEnabled=""{Binding IsEnabled}""
-              ItemsSource=""{Binding OptionLabels}""
-              SelectedItem=""{Binding SelectedOption, Mode=TwoWay}""
+              ItemsSource=""{Binding DisplayOptions}""
+              SelectedIndex=""{Binding DisplayIndex, Mode=TwoWay}""
               VerticalAlignment=""Center""/>
   </Grid>
 </DataTemplate>";
@@ -218,7 +218,7 @@ namespace SPEAR.Ai.Patches
                 size: iconSize,
                 brush: iconBrush,
                 opacity: 0.95f,
-                tooltip: "SPEAR — Air Defense / AWS");
+                tooltip: SPEAR.Core.SpearText.Get("SPEAR — Air Defense / AWS"));
             if (vanillaIcon is FrameworkElement vfe)
             {
                 spearIcon.Margin = vfe.Margin;
@@ -439,7 +439,7 @@ namespace SPEAR.Ai.Patches
 
             if (LocalizedStrings.TryGetValue(section + "|" + key, out string text))
             {
-                __result = text;
+                __result = SPEAR.Core.SpearText.Get(text);
                 return false;
             }
 

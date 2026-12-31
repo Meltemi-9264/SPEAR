@@ -94,7 +94,7 @@ namespace SPEAR.Seeker.UI
             }
 
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 520f, 320f);
-            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, "SPEAR Seeker Diagnostics (Ctrl+Shift+F7)");
+            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, DiagText.Get("SPEAR Seeker Diagnostics (Ctrl+Shift+F7)"));
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 520f, 320f);
             SpearOverlayUi.ApplyBringToFront(WindowId, ref _bringToFrontFrames);
             SpearOverlayUi.RegisterWindow(WindowId, _windowRect);
@@ -116,99 +116,99 @@ namespace SPEAR.Seeker.UI
                 scrollStarted = true;
             EnvironmentSnapshot env = SeekerStateManager.CaptureEnvironmentSnapshot(forceRefresh: true);
             GUILayout.Label(
-                $"Status: {(SeekerPlugin.IsActive ? "Active" : "Inactive")} | " +
-                $"SeaState {env.SeaState} (Hs={env.SignificantWaveHeightMeters:F2}m, Tp={env.WavePeriodSeconds:F1}s) | " +
-                $"Wind: {env.WindSpeedKnots:F0}kt | Clouds: {env.Clouds} | Classified RF: {SeekerStateManager.TotalClassifiedCount}");
+                string.Format(DiagText.Get("Status: {0} | "), (SeekerPlugin.IsActive ? DiagText.Get("Active") : DiagText.Get("Inactive"))) +
+                string.Format(DiagText.Get("SeaState {0} (Hs={1:F2}m, Tp={2:F1}s) | "), env.SeaState, env.SignificantWaveHeightMeters, env.WavePeriodSeconds) +
+                string.Format(DiagText.Get("Wind: {0:F0}kt | Clouds: {1} | Classified RF: {2}"), env.WindSpeedKnots, env.Clouds, SeekerStateManager.TotalClassifiedCount));
 
             GUILayout.Label(
-                $"Active RF: {SeekerStateManager.ActiveTrackedCount} | " +
-                $"Look-Down: {SeekerStateManager.LookdownEvents} | " +
-                $"Notch: {SeekerStateManager.DopplerNotchEvents} | " +
-                $"Multipath: {SeekerStateManager.MultipathEvents} | " +
-                $"Wave Shadow: {SeekerStateManager.WaveShadowEvents} | " +
-                $"LowAlt Replaced: {SeekerStateManager.StaticLowAltReplacements}");
+                string.Format(DiagText.Get("Active RF: {0} | "), SeekerStateManager.ActiveTrackedCount) +
+                string.Format(DiagText.Get("Look-Down: {0} | "), SeekerStateManager.LookdownEvents) +
+                string.Format(DiagText.Get("Notch: {0} | "), SeekerStateManager.DopplerNotchEvents) +
+                string.Format(DiagText.Get("Multipath: {0} | "), SeekerStateManager.MultipathEvents) +
+                string.Format(DiagText.Get("Wave Shadow: {0} | "), SeekerStateManager.WaveShadowEvents) +
+                string.Format(DiagText.Get("LowAlt Replaced: {0}"), SeekerStateManager.StaticLowAltReplacements));
 
             GUILayout.Label(
-                $"Kinematics & Salvo — Gimbal Lim: {SeekerStateManager.GimbalLimitEvents} | " +
-                $"AESA Scan Loss: {SeekerStateManager.AesaScanLossEvents} | " +
-                $"INS Coast: {SeekerStateManager.InsCoastEvents} | " +
-                $"DL Cue: {SeekerStateManager.DatalinkCueEvents} | " +
-                $"Reacq: {SeekerStateManager.ReacquireSuccessEvents} | " +
-                $"BOL/Swarm Gate: {SeekerStateManager.BolGateEvents}");
+                string.Format(DiagText.Get("Kinematics & Salvo — Gimbal Lim: {0} | "), SeekerStateManager.GimbalLimitEvents) +
+                string.Format(DiagText.Get("AESA Scan Loss: {0} | "), SeekerStateManager.AesaScanLossEvents) +
+                string.Format(DiagText.Get("INS Coast: {0} | "), SeekerStateManager.InsCoastEvents) +
+                string.Format(DiagText.Get("DL Cue: {0} | "), SeekerStateManager.DatalinkCueEvents) +
+                string.Format(DiagText.Get("Reacq: {0} | "), SeekerStateManager.ReacquireSuccessEvents) +
+                string.Format(DiagText.Get("BOL/Swarm Gate: {0}"), SeekerStateManager.BolGateEvents));
 
             GUILayout.Label(
-                $"Physical Chaff — Active Clouds: {ChaffCloudManager.ActiveCloudCount} (passive={ChaffCloudRegistry.PassiveSnapshotCount}) | " +
-                $"Chaff Cap: {SeekerStateManager.ChaffCaptureEvents} | " +
-                $"RF Decoy Cap: {SeekerStateManager.ActiveRepeaterCaptureEvents} | " +
-                $"EW+Chaff: {SeekerStateManager.EwAssistedChaffEvents} | " +
-                $"Centroid Pull: {SeekerStateManager.CentroidPullEvents} | " +
-                $"ACB Norm: {SeekerStateManager.NormalizedAntiChaffCount}");
+                string.Format(DiagText.Get("Physical Chaff — Active Clouds: {0} (passive={1}) | "), ChaffCloudManager.ActiveCloudCount, ChaffCloudRegistry.PassiveSnapshotCount) +
+                string.Format(DiagText.Get("Chaff Cap: {0} | "), SeekerStateManager.ChaffCaptureEvents) +
+                string.Format(DiagText.Get("RF Decoy Cap: {0} | "), SeekerStateManager.ActiveRepeaterCaptureEvents) +
+                string.Format(DiagText.Get("EW+Chaff: {0} | "), SeekerStateManager.EwAssistedChaffEvents) +
+                string.Format(DiagText.Get("Centroid Pull: {0} | "), SeekerStateManager.CentroidPullEvents) +
+                string.Format(DiagText.Get("ACB Norm: {0}"), SeekerStateManager.NormalizedAntiChaffCount));
 
             GUILayout.Label(
-                $"IR / IIR — Tracked: {SeekerStateManager.ActiveIrTrackedCount} | " +
-                $"Flares: {SeekerStateManager.FlareCaptureEvents} | " +
-                $"Ship Decoys: {SeekerStateManager.AsuwDecoyCaptureEvents} | " +
-                $"Centroid: {SeekerStateManager.IrCentroidPullEvents} | " +
-                $"DIRCM: {SeekerStateManager.DircmBreakEvents} | " +
-                $"Sun: {SeekerStateManager.SunSpoofEvents} | " +
-                $"AntiCM Norm: {SeekerStateManager.IrNormalizedAntiCmCount} | " +
-                $"Excluded: {SeekerStateManager.IrExcludedNonThermalCount}");
+                string.Format(DiagText.Get("IR / IIR — Tracked: {0} | "), SeekerStateManager.ActiveIrTrackedCount) +
+                string.Format(DiagText.Get("Flares: {0} | "), SeekerStateManager.FlareCaptureEvents) +
+                string.Format(DiagText.Get("Ship Decoys: {0} | "), SeekerStateManager.AsuwDecoyCaptureEvents) +
+                string.Format(DiagText.Get("Centroid: {0} | "), SeekerStateManager.IrCentroidPullEvents) +
+                string.Format(DiagText.Get("DIRCM: {0} | "), SeekerStateManager.DircmBreakEvents) +
+                string.Format(DiagText.Get("Sun: {0} | "), SeekerStateManager.SunSpoofEvents) +
+                string.Format(DiagText.Get("AntiCM Norm: {0} | "), SeekerStateManager.IrNormalizedAntiCmCount) +
+                string.Format(DiagText.Get("Excluded: {0}"), SeekerStateManager.IrExcludedNonThermalCount));
 
             GUILayout.Label(
-                $"Optical / Laser & TV — Tracked: {SeekerStateManager.ActiveOpticalTrackedCount} | " +
-                $"Laser Cloud: {SeekerStateManager.LaserCloudBlockedEvents} | " +
-                $"Laser Wx: {SeekerStateManager.LaserWeatherBlockedEvents} | " +
-                $"Masked: {SeekerStateManager.LaserPodMaskedEvents} | " +
-                $"Day-Only: {SeekerStateManager.LaserDayOnlyBlockedEvents} (Aud {SeekerStateManager.LaserDayOnlyPodAuditedCount}) | " +
-                $"TV Cloud: {SeekerStateManager.TvCloudBlockedEvents} | " +
-                $"Glare: {SeekerStateManager.TvSunGlareEvents} | " +
-                $"LowCtrl: {SeekerStateManager.TvLowContrastEvents} | " +
-                $"Gimbal: {SeekerStateManager.OpticalGimbalLimitEvents} | " +
-                $"Coast: {SeekerStateManager.OpticalCoastEvents} | " +
-                $"Reacq: {SeekerStateManager.OpticalReacquireEvents}");
+                string.Format(DiagText.Get("Optical / Laser & TV — Tracked: {0} | "), SeekerStateManager.ActiveOpticalTrackedCount) +
+                string.Format(DiagText.Get("Laser Cloud: {0} | "), SeekerStateManager.LaserCloudBlockedEvents) +
+                string.Format(DiagText.Get("Laser Wx: {0} | "), SeekerStateManager.LaserWeatherBlockedEvents) +
+                string.Format(DiagText.Get("Masked: {0} | "), SeekerStateManager.LaserPodMaskedEvents) +
+                string.Format(DiagText.Get("Day-Only: {0} (Aud {1}) | "), SeekerStateManager.LaserDayOnlyBlockedEvents, SeekerStateManager.LaserDayOnlyPodAuditedCount) +
+                string.Format(DiagText.Get("TV Cloud: {0} | "), SeekerStateManager.TvCloudBlockedEvents) +
+                string.Format(DiagText.Get("Glare: {0} | "), SeekerStateManager.TvSunGlareEvents) +
+                string.Format(DiagText.Get("LowCtrl: {0} | "), SeekerStateManager.TvLowContrastEvents) +
+                string.Format(DiagText.Get("Gimbal: {0} | "), SeekerStateManager.OpticalGimbalLimitEvents) +
+                string.Format(DiagText.Get("Coast: {0} | "), SeekerStateManager.OpticalCoastEvents) +
+                string.Format(DiagText.Get("Reacq: {0}"), SeekerStateManager.OpticalReacquireEvents));
 
             GUILayout.Label(
-                $"Wave-Crest Risk — Active: {SeekerStateManager.ActiveWaveHazardCount} | " +
-                $"At Risk: {SeekerStateManager.WaveCrestRiskEvents} | " +
-                $"Strikes: {SeekerStateManager.WaveCrestStrikeEvents} | " +
-                $"RADALT Lifts: {SeekerStateManager.AdaptiveRadaltLiftEvents}");
+                string.Format(DiagText.Get("Wave-Crest Risk — Active: {0} | "), SeekerStateManager.ActiveWaveHazardCount) +
+                string.Format(DiagText.Get("At Risk: {0} | "), SeekerStateManager.WaveCrestRiskEvents) +
+                string.Format(DiagText.Get("Strikes: {0} | "), SeekerStateManager.WaveCrestStrikeEvents) +
+                string.Format(DiagText.Get("RADALT Lifts: {0}"), SeekerStateManager.AdaptiveRadaltLiftEvents));
 
             GUILayout.Label(
-                $"Land-Attack Nav — Active: {SeekerStateManager.ActiveLandNavCount} | " +
-                $"GNSS Jam: {SeekerStateManager.GnssJammedEvents} | " +
-                $"TERCOM Fix: {SeekerStateManager.TercomFixEvents} (Flat: {SeekerStateManager.TercomFlatDeniedEvents}) | " +
-                $"DSMAC Lock: {SeekerStateManager.DsmacLockEvents} (Wx: {SeekerStateManager.DsmacWeatherDegradedEvents})");
+                string.Format(DiagText.Get("Land-Attack Nav — Active: {0} | "), SeekerStateManager.ActiveLandNavCount) +
+                string.Format(DiagText.Get("GNSS Jam: {0} | "), SeekerStateManager.GnssJammedEvents) +
+                string.Format(DiagText.Get("TERCOM Fix: {0} (Flat: {1}) | "), SeekerStateManager.TercomFixEvents, SeekerStateManager.TercomFlatDeniedEvents) +
+                string.Format(DiagText.Get("DSMAC Lock: {0} (Wx: {1})"), SeekerStateManager.DsmacLockEvents, SeekerStateManager.DsmacWeatherDegradedEvents));
 
             GUILayout.BeginHorizontal();
             GUILayout.Label(SeekerExternalProfileLoader.Status);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Reload Profiles", GUILayout.Width(120f)))
+            if (GUILayout.Button(DiagText.Get("Reload Profiles"), GUILayout.Width(120f)))
                 SeekerExternalProfileLoader.Reload();
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            DrawToggle(SeekerConfig.EnableNativeSeekerUiBadgesEntry, "Native Badges");
-            DrawToggle(SeekerConfig.VerboseLoggingEntry, "Verbose Logging");
+            DrawToggle(SeekerConfig.EnableNativeSeekerUiBadgesEntry, DiagText.Get("Native Badges"));
+            DrawToggle(SeekerConfig.VerboseLoggingEntry, DiagText.Get("Verbose Logging"));
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4f);
             SeekerStateManager.CopyActiveRecords(_activeBuffer);
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Missile", GUILayout.Width(125f));
-            GUILayout.Label("Mode/Tier", GUILayout.Width(120f));
-            GUILayout.Label("Gimbal/IMU", GUILayout.Width(120f));
-            GUILayout.Label("Kin/State", GUILayout.Width(125f));
-            GUILayout.Label("Target", GUILayout.Width(100f));
-            GUILayout.Label("Rng/Alt", GUILayout.Width(90f));
-            GUILayout.Label("LD/Notch", GUILayout.Width(135f));
-            GUILayout.Label("MP/Glint", GUILayout.Width(145f));
-            GUILayout.Label("Retain", GUILayout.Width(65f));
+            GUILayout.Label(DiagText.Get("Missile"), GUILayout.Width(125f));
+            GUILayout.Label(DiagText.Get("Mode/Tier"), GUILayout.Width(120f));
+            GUILayout.Label(DiagText.Get("Gimbal/IMU"), GUILayout.Width(120f));
+            GUILayout.Label(DiagText.Get("Kin/State"), GUILayout.Width(125f));
+            GUILayout.Label(DiagText.Get("Target"), GUILayout.Width(100f));
+            GUILayout.Label(DiagText.Get("Rng/Alt"), GUILayout.Width(90f));
+            GUILayout.Label(DiagText.Get("LD/Notch"), GUILayout.Width(135f));
+            GUILayout.Label(DiagText.Get("MP/Glint"), GUILayout.Width(145f));
+            GUILayout.Label(DiagText.Get("Retain"), GUILayout.Width(65f));
             GUILayout.EndHorizontal();
 
             if (_activeBuffer.Count == 0)
             {
-                GUILayout.Label("No active RF missiles currently tracked.");
+                GUILayout.Label(DiagText.Get("No active RF missiles currently tracked."));
             }
             else
             {
@@ -224,70 +224,70 @@ namespace SPEAR.Seeker.UI
                     if (eval.Lookdown.IsNotched)
                     {
                         ldText = notchGateKt > 0.1f
-                            ? $"NOTCH {liveVrKt:F0}/{notchGateKt:F0}kt"
-                            : $"NOTCH {liveVrKt:F0}kt";
+                            ? string.Format(DiagText.Get("NOTCH {0:F0}/{1:F0}kt"), liveVrKt, notchGateKt)
+                            : string.Format(DiagText.Get("NOTCH {0:F0}kt"), liveVrKt);
                     }
                     else if (rec.TargetIsAirborne && rec.Profile.HasDoppler && notchGateKt > 0.1f)
                     {
                         if (eval.Lookdown.InLookdown)
-                            ldText = $"LD x{eval.Lookdown.RangeMultiplier:F2} {liveVrKt:F0}/{notchGateKt:F0}kt";
+                            ldText = string.Format(DiagText.Get("LD x{0:F2} {1:F0}/{2:F0}kt"), eval.Lookdown.RangeMultiplier, liveVrKt, notchGateKt);
                         else if (liveVrKt <= notchGateKt)
-                            ldText = $"BEAM {liveVrKt:F0}/{notchGateKt:F0}kt";
+                            ldText = string.Format(DiagText.Get("BEAM {0:F0}/{1:F0}kt"), liveVrKt, notchGateKt);
                         else
-                            ldText = $"Up {liveVrKt:F0}/{notchGateKt:F0}kt";
+                            ldText = string.Format(DiagText.Get("Up {0:F0}/{1:F0}kt"), liveVrKt, notchGateKt);
                     }
                     else
                     {
                         ldText = eval.Lookdown.InLookdown
-                            ? $"LD x{eval.Lookdown.RangeMultiplier:F2}"
-                            : "Look-Up";
+                            ? string.Format(DiagText.Get("LD x{0:F2}"), eval.Lookdown.RangeMultiplier)
+                            : DiagText.Get("Look-Up");
                     }
                     string mpText = rec.ActiveLockBlocked
-                        ? "WAVE SHADOW"
+                        ? DiagText.Get("WAVE SHADOW")
                         : (eval.Multipath.IsMultipathDegraded
                             ? $"x{eval.Multipath.SignalFadeMultiplier:F2} {eval.Multipath.ElevationGlintMeters:F1}m"
-                            : "Clear");
+                            : DiagText.Get("Clear"));
                     if (rec.IllumChaffAttenDb > 0.05f)
-                        mpText = mpText == "Clear"
-                            ? $"Illum -{rec.IllumChaffAttenDb:F1}dB"
+                        mpText = !rec.ActiveLockBlocked && !eval.Multipath.IsMultipathDegraded
+                            ? string.Format(DiagText.Get("Illum -{0:F1}dB"), rec.IllumChaffAttenDb)
                             : $"{mpText} -{rec.IllumChaffAttenDb:F1}dB";
 
                     string kinText;
                     if (rec.BallisticAbortActive)
-                        kinText = "BALLISTIC";
+                        kinText = DiagText.Get("BALLISTIC");
                     else if (rec.LockedCountermeasureActive)
                         kinText = rec.LockedCountermeasureEwAssisted
-                            ? "JAM+CHAFF"
-                            : (rec.LockedCountermeasureIsRepeater ? "DECOY" : "CHAFF");
+                            ? DiagText.Get("JAM+CHAFF")
+                            : (rec.LockedCountermeasureIsRepeater ? DiagText.Get("DECOY") : DiagText.Get("CHAFF"));
                     else if (rec.CentroidActive)
-                        kinText = "CENTROID";
+                        kinText = DiagText.Get("CENTROID");
                     else if (rec.IsEwJammed)
-                        kinText = $"EW JAM {rec.LastOffBoresightDeg:F0}°";
+                        kinText = string.Format(DiagText.Get("EW JAM {0:F0}°"), rec.LastOffBoresightDeg);
                     else if (rec.IsGimbalLimited)
-                        kinText = $"GIMBAL {rec.LastOffBoresightDeg:F0}°";
+                        kinText = string.Format(DiagText.Get("GIMBAL {0:F0}°"), rec.LastOffBoresightDeg);
                     else if (rec.Coast.IsCoasting && rec.Coast.DatalinkCued)
-                        kinText = "DL CUE";
+                        kinText = DiagText.Get("DL CUE");
                     else if (rec.Coast.IsCoasting)
-                        kinText = $"COAST {rec.Coast.LastCoastElapsedSec:F1}s";
+                        kinText = string.Format(DiagText.Get("COAST {0:F1}s"), rec.Coast.LastCoastElapsedSec);
                     else if (!rec.IsSeekerActive)
-                        kinText = rec.Coast.MidCourseFrozen ? "MC INS" : "MIDCOURSE";
+                        kinText = rec.Coast.MidCourseFrozen ? DiagText.Get("MC INS") : DiagText.Get("MIDCOURSE");
                     else if (rec.Profile.Antenna == AntennaKind.ElectronicallySteered && rec.LastAesaScanLossMult < 0.99f)
                         kinText = $"AESA x{rec.LastAesaScanLossMult:F2}";
                     else if (rec.BolGateApplied)
-                        kinText = rec.Profile.HasCollaborativeSwarm ? "SWARM" : $"BOL #{rec.SalvoSlotIndex % 5}";
+                        kinText = rec.Profile.HasCollaborativeSwarm ? DiagText.Get("SWARM") : $"BOL #{rec.SalvoSlotIndex % 5}";
                     else
-                        kinText = $"OffBore {rec.LastOffBoresightDeg:F0}°";
+                        kinText = string.Format(DiagText.Get("OffBore {0:F0}°"), rec.LastOffBoresightDeg);
 
                     string gimbalImuText =
                         $"±{rec.Profile.EffectiveGimbalHalfDeg:F0}°{SeekerStateManager.ShortSourceLabel(rec.Profile.GimbalProvenance)}/{SeekerStateManager.ShortSourceLabel(rec.Profile.ImuProvenance)}";
 
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(rec.AmmoName, GUILayout.Width(125f));
-                    GUILayout.Label($"{rec.GuidanceLabel}/{RfSeekerProfile.ToShortBadge(in rec.Profile)}", GUILayout.Width(120f));
+                    GUILayout.Label($"{rec.GuidanceLabel}/{DiagText.Get(RfSeekerProfile.ToShortBadge(in rec.Profile))}", GUILayout.Width(120f));
                     GUILayout.Label(gimbalImuText, GUILayout.Width(120f));
                     GUILayout.Label(kinText, GUILayout.Width(125f));
                     GUILayout.Label(rec.TargetName, GUILayout.Width(100f));
-                    GUILayout.Label($"{rec.SlantRangeNm:F1}nm/{rec.TargetAltMeters:F0}m", GUILayout.Width(90f));
+                    GUILayout.Label(string.Format(DiagText.Get("{0:F1}nm/{1:F0}m"), rec.SlantRangeNm, rec.TargetAltMeters), GUILayout.Width(90f));
                     GUILayout.Label(ldText, GUILayout.Width(135f));
                     GUILayout.Label(mpText, GUILayout.Width(145f));
                     GUILayout.Label($"{(eval.EffectiveHitRetention > 0f ? eval.EffectiveHitRetention : 1f) * 100f:F0}%", GUILayout.Width(65f));
@@ -297,22 +297,22 @@ namespace SPEAR.Seeker.UI
 
             SeekerStateManager.CopyActiveIrRecords(_activeIrBuffer);
             GUILayout.Space(4f);
-            GUILayout.Label($"Active IR / IIR Seekers ({_activeIrBuffer.Count}):");
+            GUILayout.Label(string.Format(DiagText.Get("Active IR / IIR Seekers ({0}):"), _activeIrBuffer.Count));
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Missile", GUILayout.Width(130f));
-            GUILayout.Label("Gen/Role", GUILayout.Width(115f));
-            GUILayout.Label("Band", GUILayout.Width(85f));
-            GUILayout.Label("State/CM", GUILayout.Width(135f));
-            GUILayout.Label("Target", GUILayout.Width(110f));
-            GUILayout.Label("DIRCM", GUILayout.Width(120f));
-            GUILayout.Label("Sun°", GUILayout.Width(75f));
-            GUILayout.Label("Wx/Sea", GUILayout.Width(105f));
-            GUILayout.Label("Rng/OffB", GUILayout.Width(105f));
+            GUILayout.Label(DiagText.Get("Missile"), GUILayout.Width(130f));
+            GUILayout.Label(DiagText.Get("Gen/Role"), GUILayout.Width(115f));
+            GUILayout.Label(DiagText.Get("Band"), GUILayout.Width(85f));
+            GUILayout.Label(DiagText.Get("State/CM"), GUILayout.Width(135f));
+            GUILayout.Label(DiagText.Get("Target"), GUILayout.Width(110f));
+            GUILayout.Label(DiagText.Get("DIRCM"), GUILayout.Width(120f));
+            GUILayout.Label(DiagText.Get("Sun°"), GUILayout.Width(75f));
+            GUILayout.Label(DiagText.Get("Wx/Sea"), GUILayout.Width(105f));
+            GUILayout.Label(DiagText.Get("Rng/OffB"), GUILayout.Width(105f));
             GUILayout.EndHorizontal();
 
             if (_activeIrBuffer.Count == 0)
             {
-                GUILayout.Label("No active IR/IIR missiles currently tracked.");
+                GUILayout.Label(DiagText.Get("No active IR/IIR missiles currently tracked."));
             }
             else
             {
@@ -320,46 +320,46 @@ namespace SPEAR.Seeker.UI
                 {
                     var ir = _activeIrBuffer[i];
                     string stateTxt;
-                    if (ir.Profile.IsExcludedNonThermal) stateTxt = "EXCLUDED";
-                    else if (ir.IsDircmBroken) stateTxt = "DIRCM BREAK";
-                    else if (ir.IsChasingSun) stateTxt = "SUN LOCK";
-                    else if (ir.DecoyCaptured) stateTxt = ir.DecoyIsShip ? "IR DECOY" : "FLARE";
-                    else if (ir.CentroidActive) stateTxt = $"CENT {ir.CentroidWeight * 100f:F0}%";
-                    else if (ir.GimbalLimited) stateTxt = "GIMBAL LIM";
-                    else if (ir.Coast.IsCoasting) stateTxt = $"INS {ir.Coast.LastCoastElapsedSec:F1}s";
-                    else if (ir.BallisticCoastActive) stateTxt = "BALLISTIC";
-                    else stateTxt = "TRACK";
+                    if (ir.Profile.IsExcludedNonThermal) stateTxt = DiagText.Get("EXCLUDED");
+                    else if (ir.IsDircmBroken) stateTxt = DiagText.Get("DIRCM BREAK");
+                    else if (ir.IsChasingSun) stateTxt = DiagText.Get("SUN LOCK");
+                    else if (ir.DecoyCaptured) stateTxt = ir.DecoyIsShip ? DiagText.Get("IR DECOY") : DiagText.Get("FLARE");
+                    else if (ir.CentroidActive) stateTxt = string.Format(DiagText.Get("CENT {0:F0}%"), ir.CentroidWeight * 100f);
+                    else if (ir.GimbalLimited) stateTxt = DiagText.Get("GIMBAL LIM");
+                    else if (ir.Coast.IsCoasting) stateTxt = string.Format(DiagText.Get("INS {0:F1}s"), ir.Coast.LastCoastElapsedSec);
+                    else if (ir.BallisticCoastActive) stateTxt = DiagText.Get("BALLISTIC");
+                    else stateTxt = DiagText.Get("TRACK");
 
                     string dircmTxt = string.IsNullOrEmpty(ir.ActiveDircmSuite)
                         ? "-"
-                        : (ir.DircmSaturated ? "SATURATED" : $"{ir.DircmProgress * 100f:F0}%");
+                        : (ir.DircmSaturated ? DiagText.Get("SATURATED") : $"{ir.DircmProgress * 100f:F0}%");
                     string sunTxt = ir.Profile.SunCaptureConeDeg <= 0.01f
-                        ? "Immune"
+                        ? DiagText.Get("Immune")
                         : $"{ir.LastSunOffLookDeg:F0}°";
                     string wxTxt = ir.UsingPassiveRfMode
-                        ? "ESM"
-                        : $"w{ir.WeatherFactor:F2}/s{ir.SeaClutterFactor:F2}";
+                        ? DiagText.Get("ESM")
+                        : string.Format(DiagText.Get("w{0:F2}/s{1:F2}"), ir.WeatherFactor, ir.SeaClutterFactor);
 
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(ir.AmmoName, GUILayout.Width(130f));
-                    GUILayout.Label(IrSeekerProfile.ToShortBadge(in ir.Profile), GUILayout.Width(115f));
+                    GUILayout.Label(DiagText.Get(IrSeekerProfile.ToShortBadge(in ir.Profile)), GUILayout.Width(115f));
                     GUILayout.Label(IrSeekerProfile.ToBandLabel(in ir.Profile), GUILayout.Width(85f));
                     GUILayout.Label(stateTxt, GUILayout.Width(135f));
                     GUILayout.Label(ir.TargetName, GUILayout.Width(110f));
                     GUILayout.Label(dircmTxt, GUILayout.Width(120f));
                     GUILayout.Label(sunTxt, GUILayout.Width(75f));
                     GUILayout.Label(wxTxt, GUILayout.Width(105f));
-                    GUILayout.Label($"{ir.SlantRangeNm:F1}nm/{ir.OffBoresightDeg:F0}°", GUILayout.Width(105f));
+                    GUILayout.Label(string.Format(DiagText.Get("{0:F1}nm/{1:F0}°"), ir.SlantRangeNm, ir.OffBoresightDeg), GUILayout.Width(105f));
                     GUILayout.EndHorizontal();
                 }
             }
 
             SeekerStateManager.CopyActiveOpticalRecords(_activeOpticalBuffer);
             GUILayout.Space(4f);
-            GUILayout.Label($"Active Optical / Laser Seekers ({_activeOpticalBuffer.Count}):");
+            GUILayout.Label(string.Format(DiagText.Get("Active Optical / Laser Seekers ({0}):"), _activeOpticalBuffer.Count));
             if (_activeOpticalBuffer.Count == 0)
             {
-                GUILayout.Label("No active optical/laser seekers currently tracked.");
+                GUILayout.Label(DiagText.Get("No active optical/laser seekers currently tracked."));
             }
             else
             {
@@ -367,16 +367,16 @@ namespace SPEAR.Seeker.UI
                 {
                     var opt = _activeOpticalBuffer[i];
                     string state = opt.Coasting
-                        ? "COASTING"
-                        : (opt.LastBlocked ? "BLOCKED" : "LOCKED");
-                    string badge = OpticalSeekerPhysicsMath.FormatStatusBadge(opt.Flags).Trim();
+                        ? DiagText.Get("COASTING")
+                        : (opt.LastBlocked ? DiagText.Get("BLOCKED") : DiagText.Get("LOCKED"));
+                    string badge = DiagText.Get(OpticalSeekerPhysicsMath.FormatStatusBadge(opt.Flags)).Trim();
                     string sunInfo = opt.HasSunTelemetry
-                        ? $" | sun={opt.LastSunAngleDeg:F0}° glint={opt.LastGlintAngleDeg:F0}° light={opt.LastSunlight:F2}"
+                        ? string.Format(DiagText.Get(" | sun={0:F0}° glint={1:F0}° light={2:F2}"), opt.LastSunAngleDeg, opt.LastGlintAngleDeg, opt.LastSunlight)
                         : string.Empty;
                     GUILayout.Label(
-                        $"{opt.AmmoName} ({OpticalSeekerProfile.ToShortBadge(in opt.Profile)}) | " +
-                        $"Src: {opt.SourceName} -> {opt.TargetName} | " +
-                        $"{opt.SlantRangeNm:F1}nm OffB {opt.OffBoresightDeg:F0}° | T={opt.Transmittance:F2}{sunInfo} | {state} {badge}");
+                        $"{opt.AmmoName} ({DiagText.Get(OpticalSeekerProfile.ToShortBadge(in opt.Profile))}) | " +
+                        string.Format(DiagText.Get("Src: {0} -> {1} | "), opt.SourceName, opt.TargetName) +
+                        string.Format(DiagText.Get("{0:F1}nm OffB {1:F0}° | T={2:F2}{3} | {4} {5}"), opt.SlantRangeNm, opt.OffBoresightDeg, opt.Transmittance, sunInfo, state, badge));
                 }
             }
 
@@ -384,15 +384,15 @@ namespace SPEAR.Seeker.UI
             if (_activeWaveBuffer.Count > 0)
             {
                 GUILayout.Space(4f);
-                GUILayout.Label($"Active Sea-Skimmers ({_activeWaveBuffer.Count}):");
+                GUILayout.Label(string.Format(DiagText.Get("Active Sea-Skimmers ({0}):"), _activeWaveBuffer.Count));
                 for (int i = 0; i < _activeWaveBuffer.Count; i++)
                 {
                     var w = _activeWaveBuffer[i];
                     GUILayout.Label(
-                        $"{w.AmmoName} ({w.RadaltTier}) | Alt {w.LastAltMeters:F1}m | " +
-                        $"Hs {w.LastEval.SignificantWaveHeightMeters:F2}m | P10s={w.LastEval.TenSecStrikeProb * 100f:F1}% | " +
-                        $"Acc={w.State.HazardAccum:F2}/{w.State.SurvivalBudget:F2}" +
-                        (w.State.AdaptiveFloorApplied ? $" | Lift>={w.LastEval.AdaptiveFloorMeters:F1}m" : string.Empty));
+                        string.Format(DiagText.Get("{0} ({1}) | Alt {2:F1}m | "), w.AmmoName, w.RadaltTier, w.LastAltMeters) +
+                        string.Format(DiagText.Get("Hs {0:F2}m | P10s={1:F1}% | "), w.LastEval.SignificantWaveHeightMeters, w.LastEval.TenSecStrikeProb * 100f) +
+                        string.Format(DiagText.Get("Acc={0:F2}/{1:F2}"), w.State.HazardAccum, w.State.SurvivalBudget) +
+                        (w.State.AdaptiveFloorApplied ? string.Format(DiagText.Get(" | Lift>={0:F1}m"), w.LastEval.AdaptiveFloorMeters) : string.Empty));
                 }
             }
 
@@ -400,15 +400,15 @@ namespace SPEAR.Seeker.UI
             if (_activeLandNavBuffer.Count > 0)
             {
                 GUILayout.Space(4f);
-                GUILayout.Label($"Active Land-Attack Nav ({_activeLandNavBuffer.Count}):");
+                GUILayout.Label(string.Format(DiagText.Get("Active Land-Attack Nav ({0}):"), _activeLandNavBuffer.Count));
                 for (int i = 0; i < _activeLandNavBuffer.Count; i++)
                 {
                     var n = _activeLandNavBuffer[i];
-                    string navBadge = LandAttackNavMath.FormatStatusBadge(n.State.Flags, n.State.PositionErrorMeters).Trim();
+                    string navBadge = DiagText.NavigationStatus(LandAttackNavMath.FormatStatusBadge(n.State.Flags, n.State.PositionErrorMeters), n.State.PositionErrorMeters).Trim();
                     GUILayout.Label(
-                        $"{n.AmmoName} ({LandAttackNavProfile.ToShortBadge(in n.Profile)}) -> {n.TargetName} | " +
-                        $"CEP={n.State.PositionErrorMeters:F0}m Off={n.State.AppliedOffsetMeters:F0}m | " +
-                        $"Relief={n.State.TercomReliefMeters:F0}m | DSMAC={n.State.DsmacQuality:F2} | {navBadge}");
+                        $"{n.AmmoName} ({DiagText.NavigationProfile(LandAttackNavProfile.ToShortBadge(in n.Profile))}) -> {n.TargetName} | " +
+                        string.Format(DiagText.Get("CEP={0:F0}m Off={1:F0}m | "), n.State.PositionErrorMeters, n.State.AppliedOffsetMeters) +
+                        string.Format(DiagText.Get("Relief={0:F0}m | DSMAC={1:F2} | {2}"), n.State.TercomReliefMeters, n.State.DsmacQuality, navBadge));
                 }
             }
 
@@ -417,10 +417,10 @@ namespace SPEAR.Seeker.UI
 
             GUILayout.Space(4f);
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Reset Counters", GUILayout.Width(120f)))
+            if (GUILayout.Button(DiagText.Get("Reset Counters"), GUILayout.Width(120f)))
                 SeekerStateManager.ClearAll();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Close", GUILayout.Width(80f)))
+            if (GUILayout.Button(DiagText.Get("Close"), GUILayout.Width(80f)))
                 IsOpen = false;
             GUILayout.EndHorizontal();
             }

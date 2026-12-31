@@ -1,5 +1,12 @@
 # SPEAR changelog
 
+## 0.47.0.0 — UI localization following the native game language
+
+- Add shared UI localization that follows Sea Power's saved language setting, with English fallback and Simplified Chinese as the first translation.
+- Localize settings, AWS doctrine controls, EW panels, unit and weapon reference cards, sensor information, alerts, menus, and diagnostics across CEC, EW, IR, RCS, radar, and seeker UI.
+- Separate translated display keys from English fallback text while preserving existing simulation values and persisted option values.
+- Add contributor guidance and offline tests for language selection, fallback behavior, formatting placeholders, and saved option values.
+
 ## 0.46.3.0 — Opt-In Defaults for `SPEAR.AI` and `SPEAR.AirOps`
 
 - Changed default `[AI] Enabled` and `[AirOps] Enabled` config values from `true` to `false` on `[stable]` (`src/SPEAR.Game/SpearPlugin.cs`) so players explicitly opt in via **F10 → SPEAR** (`Ctrl+Shift+F8`) or `BepInEx/config/com.spear.seapower.cfg`. (`default` payload unchanged at `0.37.3.0`.)

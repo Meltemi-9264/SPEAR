@@ -112,7 +112,7 @@ namespace DynamicEwMod.UI
 
             EwGuiStyles.EnsureInitialized();
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 380f, 280f);
-            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, $"SP_DynamicEW — Debug & Telemetry (v{EwPlugin.PluginVersion})");
+            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, string.Format(DiagText.Get("SP_DynamicEW — Debug & Telemetry (v{0})"), EwPlugin.PluginVersion));
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 380f, 280f);
             SpearOverlayUi.ApplyBringToFront(WindowId, ref _bringToFrontFrames);
             SpearOverlayUi.RegisterWindow(WindowId, _windowRect);
@@ -134,43 +134,43 @@ namespace DynamicEwMod.UI
 
             // Suite status
             GUILayout.Label(
-                $"Tables: {EwTableDatabase.ReceiverCount} ESM | {EwTableDatabase.RadarEntryCount} Radars | {EwTableDatabase.EcmEntryCount} ECMs | {EwTableDatabase.MissileEntryCount} RF Missiles | Patch Errors: {EwPlugin.PatchErrors.Count}",
+                string.Format(DiagText.Get("Tables: {0} ESM | {1} Radars | {2} ECMs | {3} RF Missiles | Patch Errors: {4}"), EwTableDatabase.ReceiverCount, EwTableDatabase.RadarEntryCount, EwTableDatabase.EcmEntryCount, EwTableDatabase.MissileEntryCount, EwPlugin.PatchErrors.Count),
                 EwGuiStyles.LabelAmber);
 
             GUILayout.Label(
-                $"Fixes: Bands={EwTableDatabase.NormalizedBandFixCount} | Missing-AJB={EwTerminalState.NormalizedMissileBonusCount} | Outliers={EwTerminalState.ClampedMissileBonusCount} | SoftKills={EwTerminalState.TotalSoftKillsWideMiss} (EG:{EwTerminalState.TotalEgHybridSoftKills}) | ChaffSyn={EwTerminalState.TotalChaffSynergySpoofs} | AutoOff={EwTerminalState.TotalDefensiveAutoShutoffs}",
+                string.Format(DiagText.Get("Fixes: Bands={0} | Missing-AJB={1} | Outliers={2} | SoftKills={3} (EG:{4}) | ChaffSyn={5} | AutoOff={6}"), EwTableDatabase.NormalizedBandFixCount, EwTerminalState.NormalizedMissileBonusCount, EwTerminalState.ClampedMissileBonusCount, EwTerminalState.TotalSoftKillsWideMiss, EwTerminalState.TotalEgHybridSoftKills, EwTerminalState.TotalChaffSynergySpoofs, EwTerminalState.TotalDefensiveAutoShutoffs),
                 EwGuiStyles.LabelMuted);
 
             GUILayout.Label(
-                $"Networked EW: DL-Drops={EwDatalinkManager.TotalMissileUplinkDrops} | PeerJam={EwDatalinkManager.TotalPeerLinksJammed} | TriFixes={EwTriangulationManager.TotalTriangulatedFixesEmitted}",
+                string.Format(DiagText.Get("Networked EW: DL-Drops={0} | PeerJam={1} | TriFixes={2}"), EwDatalinkManager.TotalMissileUplinkDrops, EwDatalinkManager.TotalPeerLinksJammed, EwTriangulationManager.TotalTriangulatedFixesEmitted),
                 EwGuiStyles.LabelMuted);
 
             string egBridgeLabel;
             if (!ModCompat.HasExtendedGuidanceAssembly)
             {
-                egBridgeLabel = "Not Installed";
+                egBridgeLabel = DiagText.Get("Not Installed");
             }
             else if (Compat.EgEwBridge.IsEgRuntimeFaulted)
             {
-                egBridgeLabel = "Faulted (Vanilla Fallback)";
+                egBridgeLabel = DiagText.Get("Faulted (Vanilla Fallback)");
             }
             else if (!Compat.EgEwBridge.IsEgRuntimeActive)
             {
-                egBridgeLabel = "Disabled (DLL Loaded)";
+                egBridgeLabel = DiagText.Get("Disabled (DLL Loaded)");
             }
             else if (Compat.EgEwBridge.IsHybridBridgeActive)
             {
-                egBridgeLabel = $"Active (Chaff={YesNo(Compat.EgEwBridge.HasChaffSynergyHook)}, HOJ={YesNo(Compat.EgEwBridge.HasHojStateAccessor)}, DL={YesNo(Compat.EgEwBridge.HasRadioPathHook)})";
+                egBridgeLabel = string.Format(DiagText.Get("Active (Chaff={0}, HOJ={1}, DL={2})"), YesNo(Compat.EgEwBridge.HasChaffSynergyHook), YesNo(Compat.EgEwBridge.HasHojStateAccessor), YesNo(Compat.EgEwBridge.HasRadioPathHook));
             }
             else
             {
-                egBridgeLabel = "Standby (Bridge Off)";
+                egBridgeLabel = DiagText.Get("Standby (Bridge Off)");
             }
             string cecBridgeLabel = ModCompat.HasCecMod
-                ? (Compat.CecEwBridge.IsActive ? $"Active (Reach={YesNo(Compat.CecEwBridge.HasReachPatch)})" : "Standby")
-                : "Vanilla Fallback";
+                ? (Compat.CecEwBridge.IsActive ? string.Format(DiagText.Get("Active (Reach={0})"), YesNo(Compat.CecEwBridge.HasReachPatch)) : DiagText.Get("Standby"))
+                : DiagText.Get("Vanilla Fallback");
             GUILayout.Label(
-                $"Compat: CEC={cecBridgeLabel} | DynRCS={YesNo(ModCompat.HasDynamicRcs)} | DynIR={YesNo(ModCompat.HasDynamicIr)} | DCM={Compat.DcmEwBridge.GetDiagnosticsSummary()} | EG={egBridgeLabel}",
+                string.Format(DiagText.Get("Compat: CEC={0} | DynRCS={1} | DynIR={2} | DCM={3} | EG={4}"), cecBridgeLabel, YesNo(ModCompat.HasDynamicRcs), YesNo(ModCompat.HasDynamicIr), Compat.DcmEwBridge.GetDiagnosticsSummary(), egBridgeLabel),
                 EwGuiStyles.LabelMuted);
 
             GUILayout.Space(4f);
@@ -178,7 +178,7 @@ namespace DynamicEwMod.UI
             scrollStarted = true;
 
             // Global feature toggles
-            GUILayout.Label("Global Feature Toggles (Debug / Config)", EwGuiStyles.LabelHeader);
+            GUILayout.Label(DiagText.Get("Global Feature Toggles (Debug / Config)"), EwGuiStyles.LabelHeader);
             bool prevMod = EwConfig.EnableMod;
             bool prevDir = EwConfig.EnableDirectionalJamming;
             bool prevBand = EwConfig.EnableFiniteBandPower;
@@ -189,55 +189,55 @@ namespace DynamicEwMod.UI
             bool prevTriLines = EwConfig.MapShowTriangulationStrobes;
             bool prevMap = EwConfig.EnableMapOverlay;
 
-            EwConfig.EnableMod = GUILayout.Toggle(EwConfig.EnableMod, " Master Enable SP_DynamicEW");
+            EwConfig.EnableMod = GUILayout.Toggle(EwConfig.EnableMod, DiagText.Get(" Master Enable SP_DynamicEW"));
             bool c2 = EwConfig.EnableC2Attack;
             bool external = EwConfig.EnableExternalEwProfiles;
             bool overrides = EwConfig.AllowExternalEwOverrides;
-            EwConfig.EnableC2Attack = GUILayout.Toggle(c2, " C2 Attack");
-            EwConfig.EnableExternalEwProfiles = GUILayout.Toggle(external, " External EW Profiles");
-            EwConfig.AllowExternalEwOverrides = GUILayout.Toggle(overrides, " Allow external EW overrides of built-ins");
+            EwConfig.EnableC2Attack = GUILayout.Toggle(c2, DiagText.Get(" C2 Attack"));
+            EwConfig.EnableExternalEwProfiles = GUILayout.Toggle(external, DiagText.Get(" External EW Profiles"));
+            EwConfig.AllowExternalEwOverrides = GUILayout.Toggle(overrides, DiagText.Get(" Allow external EW overrides of built-ins"));
             if (c2 != EwConfig.EnableC2Attack) EwUnitStateManager.NotifyMapOverlayChanged();
-            if (GUILayout.Button("Reload External Profiles") || external != EwConfig.EnableExternalEwProfiles ||
+            if (GUILayout.Button(DiagText.Get("Reload External Profiles")) || external != EwConfig.EnableExternalEwProfiles ||
                 overrides != EwConfig.AllowExternalEwOverrides) EwExternalProfileLoader.Reload();
             var profiles = EwExternalProfileLoader.Summary;
             GUILayout.Label(profiles.ToString(), EwGuiStyles.LabelMuted);
             for (int i = 0; i < profiles.Warnings.Count; i++)
                 GUILayout.Label(profiles.Warnings[i], EwGuiStyles.LabelText);
-            GUILayout.Label($"Comms Relay · {EwDatalinkRelayManager.ActiveRelayNodeCount} hubs · {EwDatalinkRelayManager.ActiveRelayedPeerCount} peers · {EwDatalinkRelayManager.ActiveRelayedUplinkCount} uplinks · {EwDatalinkRelayManager.TotalC2IsolationReliefs} C2 reliefs · {EwDatalinkRelayManager.TotalRelayEsmDetections} ESM hits · {EwConfig.MapRelayOverlayMode}", EwGuiStyles.LabelMuted);
-            GUILayout.Label($"C2 Attack · {EwC2AttackManager.ActiveC2JammerCount} jammers · {EwC2AttackManager.TotalDisruptedUnits} disrupted · {EwC2AttackManager.TotalIsolatedUnits} isolated · {EwC2AttackManager.TotalBlockedOffboardTargets} off-board blocks · {EwC2AttackManager.TotalDelayedAiLaunches} launch delays · {EwC2AttackManager.TotalDeferredAlerts} deferred alerts", EwGuiStyles.LabelMuted);
-            EwConfig.EnableDirectionalJamming = GUILayout.Toggle(EwConfig.EnableDirectionalJamming, " Directional Mainlobe vs. Sidelobe Attenuation");
-            EwConfig.EnableFiniteBandPower = GUILayout.Toggle(EwConfig.EnableFiniteBandPower, " Finite Jammer Band Power Dilution");
-            EwConfig.EnableSearchRadarSelfScreening = GUILayout.Toggle(EwConfig.EnableSearchRadarSelfScreening, " Search Radar Self-Screening (R^2 Burn-Through)");
-            EwConfig.EnableFriendlyCoBandEmi = GUILayout.Toggle(EwConfig.EnableFriendlyCoBandEmi, " Friendly Co-Band EMI (ON by default)");
-            EwConfig.EnableMissileBonusNormalization = GUILayout.Toggle(EwConfig.EnableMissileBonusNormalization, " Terminal: Normalize Missing AntiJammerBonus (RF/Cmd)");
-            EwConfig.EnableTerminalMissileOverhaul = GUILayout.Toggle(EwConfig.EnableTerminalMissileOverhaul, " Terminal: Continuous Burn-Through & Wide-Miss Soft-Kill");
-            EwConfig.EnableChaffJammerSynergy = GUILayout.Toggle(EwConfig.EnableChaffJammerSynergy, " Terminal: Jammer + Chaff/Decoy Seduction Synergy");
-            EwConfig.EnableSloppyHoj = GUILayout.Toggle(EwConfig.EnableSloppyHoj, " Terminal: RTS-Friendly Sloppy HOJ Fallback");
-            EwConfig.EnableStrictDefensiveEmcon = GUILayout.Toggle(EwConfig.EnableStrictDefensiveEmcon, " Terminal: Strict EMCON & Defensive ECM Auto-Shutoff");
-            EwConfig.EnableEscortCoverBubbles = GUILayout.Toggle(EwConfig.EnableEscortCoverBubbles, " Escort: Escort Cover Bubbles (_coverRange)");
-            EwConfig.EnableSmartMultiPodFocusing = GUILayout.Toggle(EwConfig.EnableSmartMultiPodFocusing, " Escort: Smart Multi-Pod & Threat-Band Focusing");
-            EwConfig.EnableJammerSurge = GUILayout.Toggle(EwConfig.EnableJammerSurge, " Escort: Jammer Surge Thermal Cooldown");
-            EwConfig.EnableDatalinkJamming = GUILayout.Toggle(EwConfig.EnableDatalinkJamming, " Networked: Datalink & Command-Uplink Jamming");
-            EwConfig.EnableStrobeTriangulation = GUILayout.Toggle(EwConfig.EnableStrobeTriangulation, " Networked: Strobe Triangulation");
-            EwConfig.MapShowTriangulationStrobes = GUILayout.Toggle(EwConfig.MapShowTriangulationStrobes, " Networked: Map Triangulation Strobe Lines");
-            EwConfig.EnableAirbornePowerManagement = GUILayout.Toggle(EwConfig.EnableAirbornePowerManagement, " Airborne 3D: RAT, Fuel Drag, Shared Bus & Alt Cooling");
-            EwConfig.Enable3DJammingVectors = GUILayout.Toggle(EwConfig.Enable3DJammingVectors, " Airborne 3D: Elevation Cones, 2D-vs-3D Separation & Bank Mask");
-            EwConfig.EnableMultiBeamAndSalvoSaturation = GUILayout.Toggle(EwConfig.EnableMultiBeamAndSalvoSaturation, " Airborne 3D: MultiBeamAESA Splitting & DECM Salvo Saturation");
-            EwConfig.EnableWorkshopErpClamping = GUILayout.Toggle(EwConfig.EnableWorkshopErpClamping, " Airborne 3D: Soft Workshop Jammer ERP Outlier Clamping");
-            EwConfig.EnableRacetrackOrbit = GUILayout.Toggle(EwConfig.EnableRacetrackOrbit, " Tactical EW: Configurable Last-Waypoint Racetrack Orbit");
-            EwConfig.EnableCooperativeShotCaller = GUILayout.Toggle(EwConfig.EnableCooperativeShotCaller, " Tactical EW: Cooperative Shot Caller (Air & Ship Groups)");
-            EwConfig.EnableShipBacklobeEmiMitigation = GUILayout.Toggle(EwConfig.EnableShipBacklobeEmiMitigation, " Tactical EW: Ship Backlobe EMI Band-Split Mitigation");
-            EwConfig.EnableOutOfPanelEmiWarnings = GUILayout.Toggle(EwConfig.EnableOutOfPanelEmiWarnings, " Tactical EW: Out-of-Panel Tight Formation EMI Alerts");
-            EwConfig.EnableEnemyAiEwRacetrack = GUILayout.Toggle(EwConfig.EnableEnemyAiEwRacetrack, " Tactical EW: Enemy AI Stand-Off EW Racetrack");
-            EwConfig.EnableCounterArmDoctrine = GUILayout.Toggle(EwConfig.EnableCounterArmDoctrine, " Counter-ARM: Land SAM/Radar Counter-ARM & Triage");
-            EwConfig.EnableThreeGenArmSeeker = GUILayout.Toggle(EwConfig.EnableThreeGenArmSeeker, " Counter-ARM: 3-Gen ARM Seekers (No-Mem / INS / MMW)");
-            EwConfig.EnableAiCounterArm = GUILayout.Toggle(EwConfig.EnableAiCounterArm, " Counter-ARM: AI Land SAM/Radar Counter-ARM & Blinking");
-            EwConfig.EnableBandNormalization = GUILayout.Toggle(EwConfig.EnableBandNormalization, " Workshop Unrecognized Band Normalization");
-            EwConfig.ShowLegacyBottomBar = GUILayout.Toggle(EwConfig.ShowLegacyBottomBar, " Show Legacy Floating Bottom Bar (Optional)");
-            EwConfig.EnableMapOverlay = GUILayout.Toggle(EwConfig.EnableMapOverlay, " Tactical Map EW Overlay (Alt+E)");
-            EwConfig.ShowMapToggleShortcut = GUILayout.Toggle(EwConfig.ShowMapToggleShortcut, " Show Bottom-Right EW MAP Shortcut Button");
-            EwConfig.EnableEgBridge = GUILayout.Toggle(EwConfig.EnableEgBridge, " ExtendedGuidance Bridge");
-            EwConfig.VerboseLogging = GUILayout.Toggle(EwConfig.VerboseLogging, " Verbose Diagnostics");
+            GUILayout.Label(string.Format(DiagText.Get("Comms Relay · {0} hubs · {1} peers · {2} uplinks · {3} C2 reliefs · {4} ESM hits · {5}"), EwDatalinkRelayManager.ActiveRelayNodeCount, EwDatalinkRelayManager.ActiveRelayedPeerCount, EwDatalinkRelayManager.ActiveRelayedUplinkCount, EwDatalinkRelayManager.TotalC2IsolationReliefs, EwDatalinkRelayManager.TotalRelayEsmDetections, EwConfig.MapRelayOverlayMode), EwGuiStyles.LabelMuted);
+            GUILayout.Label(string.Format(DiagText.Get("C2 Attack · {0} jammers · {1} disrupted · {2} isolated · {3} off-board blocks · {4} launch delays · {5} deferred alerts"), EwC2AttackManager.ActiveC2JammerCount, EwC2AttackManager.TotalDisruptedUnits, EwC2AttackManager.TotalIsolatedUnits, EwC2AttackManager.TotalBlockedOffboardTargets, EwC2AttackManager.TotalDelayedAiLaunches, EwC2AttackManager.TotalDeferredAlerts), EwGuiStyles.LabelMuted);
+            EwConfig.EnableDirectionalJamming = GUILayout.Toggle(EwConfig.EnableDirectionalJamming, DiagText.Get(" Directional Mainlobe vs. Sidelobe Attenuation"));
+            EwConfig.EnableFiniteBandPower = GUILayout.Toggle(EwConfig.EnableFiniteBandPower, DiagText.Get(" Finite Jammer Band Power Dilution"));
+            EwConfig.EnableSearchRadarSelfScreening = GUILayout.Toggle(EwConfig.EnableSearchRadarSelfScreening, DiagText.Get(" Search Radar Self-Screening (R^2 Burn-Through)"));
+            EwConfig.EnableFriendlyCoBandEmi = GUILayout.Toggle(EwConfig.EnableFriendlyCoBandEmi, DiagText.Get(" Friendly Co-Band EMI (ON by default)"));
+            EwConfig.EnableMissileBonusNormalization = GUILayout.Toggle(EwConfig.EnableMissileBonusNormalization, DiagText.Get(" Terminal: Normalize Missing AntiJammerBonus (RF/Cmd)"));
+            EwConfig.EnableTerminalMissileOverhaul = GUILayout.Toggle(EwConfig.EnableTerminalMissileOverhaul, DiagText.Get(" Terminal: Continuous Burn-Through & Wide-Miss Soft-Kill"));
+            EwConfig.EnableChaffJammerSynergy = GUILayout.Toggle(EwConfig.EnableChaffJammerSynergy, DiagText.Get(" Terminal: Jammer + Chaff/Decoy Seduction Synergy"));
+            EwConfig.EnableSloppyHoj = GUILayout.Toggle(EwConfig.EnableSloppyHoj, DiagText.Get(" Terminal: RTS-Friendly Sloppy HOJ Fallback"));
+            EwConfig.EnableStrictDefensiveEmcon = GUILayout.Toggle(EwConfig.EnableStrictDefensiveEmcon, DiagText.Get(" Terminal: Strict EMCON & Defensive ECM Auto-Shutoff"));
+            EwConfig.EnableEscortCoverBubbles = GUILayout.Toggle(EwConfig.EnableEscortCoverBubbles, DiagText.Get(" Escort: Escort Cover Bubbles (_coverRange)"));
+            EwConfig.EnableSmartMultiPodFocusing = GUILayout.Toggle(EwConfig.EnableSmartMultiPodFocusing, DiagText.Get(" Escort: Smart Multi-Pod & Threat-Band Focusing"));
+            EwConfig.EnableJammerSurge = GUILayout.Toggle(EwConfig.EnableJammerSurge, DiagText.Get(" Escort: Jammer Surge Thermal Cooldown"));
+            EwConfig.EnableDatalinkJamming = GUILayout.Toggle(EwConfig.EnableDatalinkJamming, DiagText.Get(" Networked: Datalink & Command-Uplink Jamming"));
+            EwConfig.EnableStrobeTriangulation = GUILayout.Toggle(EwConfig.EnableStrobeTriangulation, DiagText.Get(" Networked: Strobe Triangulation"));
+            EwConfig.MapShowTriangulationStrobes = GUILayout.Toggle(EwConfig.MapShowTriangulationStrobes, DiagText.Get(" Networked: Map Triangulation Strobe Lines"));
+            EwConfig.EnableAirbornePowerManagement = GUILayout.Toggle(EwConfig.EnableAirbornePowerManagement, DiagText.Get(" Airborne 3D: RAT, Fuel Drag, Shared Bus & Alt Cooling"));
+            EwConfig.Enable3DJammingVectors = GUILayout.Toggle(EwConfig.Enable3DJammingVectors, DiagText.Get(" Airborne 3D: Elevation Cones, 2D-vs-3D Separation & Bank Mask"));
+            EwConfig.EnableMultiBeamAndSalvoSaturation = GUILayout.Toggle(EwConfig.EnableMultiBeamAndSalvoSaturation, DiagText.Get(" Airborne 3D: MultiBeamAESA Splitting & DECM Salvo Saturation"));
+            EwConfig.EnableWorkshopErpClamping = GUILayout.Toggle(EwConfig.EnableWorkshopErpClamping, DiagText.Get(" Airborne 3D: Soft Workshop Jammer ERP Outlier Clamping"));
+            EwConfig.EnableRacetrackOrbit = GUILayout.Toggle(EwConfig.EnableRacetrackOrbit, DiagText.Get(" Tactical EW: Configurable Last-Waypoint Racetrack Orbit"));
+            EwConfig.EnableCooperativeShotCaller = GUILayout.Toggle(EwConfig.EnableCooperativeShotCaller, DiagText.Get(" Tactical EW: Cooperative Shot Caller (Air & Ship Groups)"));
+            EwConfig.EnableShipBacklobeEmiMitigation = GUILayout.Toggle(EwConfig.EnableShipBacklobeEmiMitigation, DiagText.Get(" Tactical EW: Ship Backlobe EMI Band-Split Mitigation"));
+            EwConfig.EnableOutOfPanelEmiWarnings = GUILayout.Toggle(EwConfig.EnableOutOfPanelEmiWarnings, DiagText.Get(" Tactical EW: Out-of-Panel Tight Formation EMI Alerts"));
+            EwConfig.EnableEnemyAiEwRacetrack = GUILayout.Toggle(EwConfig.EnableEnemyAiEwRacetrack, DiagText.Get(" Tactical EW: Enemy AI Stand-Off EW Racetrack"));
+            EwConfig.EnableCounterArmDoctrine = GUILayout.Toggle(EwConfig.EnableCounterArmDoctrine, DiagText.Get(" Counter-ARM: Land SAM/Radar Counter-ARM & Triage"));
+            EwConfig.EnableThreeGenArmSeeker = GUILayout.Toggle(EwConfig.EnableThreeGenArmSeeker, DiagText.Get(" Counter-ARM: 3-Gen ARM Seekers (No-Mem / INS / MMW)"));
+            EwConfig.EnableAiCounterArm = GUILayout.Toggle(EwConfig.EnableAiCounterArm, DiagText.Get(" Counter-ARM: AI Land SAM/Radar Counter-ARM & Blinking"));
+            EwConfig.EnableBandNormalization = GUILayout.Toggle(EwConfig.EnableBandNormalization, DiagText.Get(" Workshop Unrecognized Band Normalization"));
+            EwConfig.ShowLegacyBottomBar = GUILayout.Toggle(EwConfig.ShowLegacyBottomBar, DiagText.Get(" Show Legacy Floating Bottom Bar (Optional)"));
+            EwConfig.EnableMapOverlay = GUILayout.Toggle(EwConfig.EnableMapOverlay, DiagText.Get(" Tactical Map EW Overlay (Alt+E)"));
+            EwConfig.ShowMapToggleShortcut = GUILayout.Toggle(EwConfig.ShowMapToggleShortcut, DiagText.Get(" Show Bottom-Right EW MAP Shortcut Button"));
+            EwConfig.EnableEgBridge = GUILayout.Toggle(EwConfig.EnableEgBridge, DiagText.Get(" ExtendedGuidance Bridge"));
+            EwConfig.VerboseLogging = GUILayout.Toggle(EwConfig.VerboseLogging, DiagText.Get(" Verbose Diagnostics"));
 
             if (prevMod != EwConfig.EnableMod ||
                 prevDir != EwConfig.EnableDirectionalJamming ||
@@ -253,25 +253,25 @@ namespace DynamicEwMod.UI
             }
 
             GUILayout.Space(6f);
-            GUILayout.Label($"EW Drawer: {EwDrawerShell.DiagnosticStatus}", EwGuiStyles.LabelMuted);
-            if (GUILayout.Button("Reset EW Rail Position", GUILayout.Width(180f)))
+            GUILayout.Label(string.Format(DiagText.Get("EW Drawer: {0}"), EwDrawerShell.DiagnosticStatus), EwGuiStyles.LabelMuted);
+            if (GUILayout.Button(DiagText.Get("Reset EW Rail Position"), GUILayout.Width(180f)))
             {
                 EwDrawerShell.ResetRailPosition();
             }
-            GUILayout.Label($"Active Registry Jammers: {EwJammerRegistry.ActiveJammers.Count} | Macro Radar: {EwUnitStateManager.MacroRadarMode} | Macro Jam: {EwUnitStateManager.MacroJammerMode}", EwGuiStyles.LabelText);
-            GUILayout.Label($"Racetrack AimClick={EwRacetrackManager.IsAwaitingAimPointClick} | TightEmiAlert={EwShotCallerManager.HasActivePlayerTightFormationEmi}", EwGuiStyles.LabelMuted);
-            GUILayout.Label($"Counter-ARM: Shutoffs={EwCounterArmManager.TotalCounterArmShutoffs} | Blinks={EwCounterArmManager.TotalBlinkHandoffs} | TriageHolds={EwCounterArmManager.TotalTriageHolds} | Umbrella={EwCounterArmManager.TotalUmbrellaHolds} | Gen1Miss={EwCounterArmManager.TotalGen1LockLossMisses} | BlinkSeduce={EwCounterArmManager.TotalBlinkSeductions} | Gen3MMW={EwCounterArmManager.TotalGen3MmwAcquisitions}", EwGuiStyles.LabelMuted);
+            GUILayout.Label(string.Format(DiagText.Get("Active Registry Jammers: {0} | Macro Radar: {1} | Macro Jam: {2}"), EwJammerRegistry.ActiveJammers.Count, EwUnitStateManager.MacroRadarMode, EwUnitStateManager.MacroJammerMode), EwGuiStyles.LabelText);
+            GUILayout.Label(string.Format(DiagText.Get("Racetrack AimClick={0} | TightEmiAlert={1}"), EwRacetrackManager.IsAwaitingAimPointClick, EwShotCallerManager.HasActivePlayerTightFormationEmi), EwGuiStyles.LabelMuted);
+            GUILayout.Label(string.Format(DiagText.Get("Counter-ARM: Shutoffs={0} | Blinks={1} | TriageHolds={2} | Umbrella={3} | Gen1Miss={4} | BlinkSeduce={5} | Gen3MMW={6}"), EwCounterArmManager.TotalCounterArmShutoffs, EwCounterArmManager.TotalBlinkHandoffs, EwCounterArmManager.TotalTriageHolds, EwCounterArmManager.TotalUmbrellaHolds, EwCounterArmManager.TotalGen1LockLossMisses, EwCounterArmManager.TotalBlinkSeductions, EwCounterArmManager.TotalGen3MmwAcquisitions), EwGuiStyles.LabelMuted);
 
-            GUILayout.Label($"Auto-EW Crew  Active={EwAutoCrewManager.TotalActiveAutoCrewUnits}  Posture={EwAutoCrewManager.TotalPostureShifts}  Bands={EwAutoCrewManager.TotalBandShifts}  Pods={EwAutoCrewManager.TotalPodShifts}  Quiet={EwAutoCrewManager.TotalQuietJamToggles}  Surge={EwAutoCrewManager.TotalSurgeActivations}  Thermal cuts={EwAutoCrewManager.TotalSurgeThermalCutoffs}", EwGuiStyles.LabelMuted);
+            GUILayout.Label(string.Format(DiagText.Get("Auto-EW Crew  Active={0}  Posture={1}  Bands={2}  Pods={3}  Quiet={4}  Surge={5}  Thermal cuts={6}"), EwAutoCrewManager.TotalActiveAutoCrewUnits, EwAutoCrewManager.TotalPostureShifts, EwAutoCrewManager.TotalBandShifts, EwAutoCrewManager.TotalPodShifts, EwAutoCrewManager.TotalQuietJamToggles, EwAutoCrewManager.TotalSurgeActivations, EwAutoCrewManager.TotalSurgeThermalCutoffs), EwGuiStyles.LabelMuted);
 
             // Selected unit diagnostics
             ObjectBase sel = GetSelectedUnit();
             if (sel != null && !sel.IsDestroyed)
             {
                 GUILayout.Space(6f);
-                GUILayout.Label($"Selected Unit: {sel.DisplayNameShort} (UID {sel.UniqueID})", EwGuiStyles.LabelHeader);
+                GUILayout.Label(string.Format(DiagText.Get("Selected Unit: {0} (UID {1})"), sel.DisplayNameShort, sel.UniqueID), EwGuiStyles.LabelHeader);
                 if (EwAutoCrewManager.TryGetUnitView(sel, out var crew))
-                    GUILayout.Label($"  • Auto-EW {(crew.Enabled ? "ON" : "OFF")}  Next={crew.SecondsToNextEval:0.0}s  C2 slowed={YesNo(crew.C2Slowed)}  Locks={crew.LockedKnobs}  Last={crew.LastAction}", EwGuiStyles.LabelText);
+                    GUILayout.Label(string.Format(DiagText.Get("  • Auto-EW {0}  Next={1:0.0}s  C2 slowed={2}  Locks={3}  Last={4}"), (crew.Enabled ? DiagText.Get("ON") : DiagText.Get("OFF")), crew.SecondsToNextEval, YesNo(crew.C2Slowed), EwText.FormatLocks(crew.LockedKnobs), EwText.Translate(crew.LastAction)), EwGuiStyles.LabelText);
                 if (sel._obp?._searchRadarSystems != null)
                 {
                     for (int i = 0; i < sel._obp._searchRadarSystems.Count; i++)
@@ -302,8 +302,8 @@ namespace DynamicEwMod.UI
                             int defaultCap = Physics.AirborneAnd3DEwMath.ComputeDecmChannelCapacity(dArch, dSim);
                             EwTerminalState.GetUnitDecmChannelStatus(sel.UniqueID, GameTime.missionElapsedTime, out int activeM, out int cap, out bool sat);
                             int showCap = activeM > 0 ? cap : defaultCap;
-                            string stStr = sat ? "SATURATED" : (activeM > 0 ? "Tracking" : "Ready");
-                            GUILayout.Label($"  • DECM Channels ({decm.DisplayName.Value}): {activeM}/{showCap} ({stStr})", EwGuiStyles.LabelText);
+                            string stStr = sat ? DiagText.Get("SATURATED") : (activeM > 0 ? DiagText.Get("Tracking") : DiagText.Get("Ready"));
+                            GUILayout.Label(string.Format(DiagText.Get("  • DECM Channels ({0}): {1}/{2} ({3})"), decm.DisplayName.Value, activeM, showCap, stStr), EwGuiStyles.LabelText);
                             break;
                         }
                     }
@@ -315,7 +315,7 @@ namespace DynamicEwMod.UI
                     bool selManual = EwUnitStateManager.HasManualEaModeOverride(sel);
                     EwC2AttackManager.GetJammerDisruptedSummary(sel, out int c2Tot, out int c2Iso);
                     GUILayout.Label(
-                        $"  • EA Mission: {selEaMode} (Manual={YesNo(selManual)}) | Disrupting {c2Tot} ({c2Iso} isolated)",
+                        string.Format(DiagText.Get("  • EA Mission: {0} (Manual={1}) | Disrupting {2} ({3} isolated)"), selEaMode, YesNo(selManual), c2Tot, c2Iso),
                         EwGuiStyles.LabelText);
 
                     var ecmSlots = sel._obp?._ecmSystems;
@@ -339,13 +339,13 @@ namespace DynamicEwMod.UI
                                 {
                                     float faceRangeNm = faceEp._maxRange / Physics.EscortAndSurgeMath.UnityPerNmi;
                                     GUILayout.Label(
-                                        $"  • Active Face -> {assoc.DisplayNameShort} ({tgtRangeNm:0.0}nm): {faceEp._systemName} (P={faceEp._peakPower:0}kW G={faceEp._gainFactor:0} R={faceRangeNm:0}nm)",
+                                        string.Format(DiagText.Get("  • Active Face -> {0} ({1:0.0}nm): {2} (P={3:0}kW G={4:0} R={5:0}nm)"), assoc.DisplayNameShort, tgtRangeNm, faceEp._systemName, faceEp._peakPower, faceEp._gainFactor, faceRangeNm),
                                         EwGuiStyles.LabelText);
                                 }
                                 else
                                 {
                                     GUILayout.Label(
-                                        $"  • Active Face -> {assoc.DisplayNameShort} ({tgtRangeNm:0.0}nm): OUT OF SECTOR/RANGE",
+                                        string.Format(DiagText.Get("  • Active Face -> {0} ({1:0.0}nm): OUT OF SECTOR/RANGE"), assoc.DisplayNameShort, tgtRangeNm),
                                         EwGuiStyles.LabelAmber);
                                 }
                             }
@@ -357,31 +357,31 @@ namespace DynamicEwMod.UI
                 if (EwC2AttackManager.TryGetVictimState(sel, out C2VictimSnapshot selC2))
                 {
                     GUILayout.Label(
-                        $"  • C2 Disrupted: {selC2.Level} (Load={selC2.C2Load:0.00}, Orient=x{selC2.OrientMult:0.00}, LocalPlot={YesNo(selC2.LocalPlotOnly)})",
+                        string.Format(DiagText.Get("  • C2 Disrupted: {0} (Load={1:0.00}, Orient=x{2:0.00}, LocalPlot={3})"), selC2.Level, selC2.C2Load, selC2.OrientMult, YesNo(selC2.LocalPlotOnly)),
                         selC2.LocalPlotOnly ? EwGuiStyles.LabelAmber : EwGuiStyles.LabelText);
                 }
 
                 if (EwCounterArmManager.TryGetUnitView(sel, GameTime.missionElapsedTime, out CounterArmUnitView caView))
                 {
-                    GUILayout.Label($"  • Counter-ARM: Mode={caView.Mode} | Phase={caView.Phase} | Triage={caView.Triage} ({caView.RemainingSeconds:0.0}s)", EwGuiStyles.LabelText);
+                    GUILayout.Label(string.Format(DiagText.Get("  • Counter-ARM: Mode={0} | Phase={1} | Triage={2} ({3:0.0}s)"), caView.Mode, caView.Phase, caView.Triage, caView.RemainingSeconds), EwGuiStyles.LabelText);
                 }
 
                 if (sel._ECMSystemsTryingToJamMe != null && sel._ECMSystemsTryingToJamMe.Count > 0)
                 {
-                    GUILayout.Label($"Attacking Jammers ({sel._ECMSystemsTryingToJamMe.Count}):", EwGuiStyles.LabelAmber);
+                    GUILayout.Label(string.Format(DiagText.Get("Attacking Jammers ({0}):"), sel._ECMSystemsTryingToJamMe.Count), EwGuiStyles.LabelAmber);
                     for (int i = 0; i < sel._ECMSystemsTryingToJamMe.Count; i++)
                     {
                         SensorSystemECM j = sel._ECMSystemsTryingToJamMe[i];
                         if (j == null) continue;
                         string jHost = j._baseObject != null ? j._baseObject.DisplayNameShort : "?";
-                        GUILayout.Label($"  • {jHost} [{j.DisplayName.Value}] On={j.IsOn.Value}", EwGuiStyles.LabelText);
+                        GUILayout.Label(string.Format(DiagText.Get("  • {0} [{1}] On={2}"), jHost, j.DisplayName.Value, DiagText.Flag(j.IsOn.Value)), EwGuiStyles.LabelText);
                     }
                 }
             }
 
             // Telemetry summary (Live evaluation works even while paused x0)
             GUILayout.Space(6f);
-            GUILayout.Label("Live EW Telemetry (Jammed / EMI Units):", EwGuiStyles.LabelHeader);
+            GUILayout.Label(DiagText.Get("Live EW Telemetry (Jammed / EMI Units):"), EwGuiStyles.LabelHeader);
             int shown = 0;
             var playerUnits = Singleton<ObjectsManager>.Instance?._listOfAllPlayerObjects;
             if (playerUnits != null)
@@ -428,34 +428,34 @@ namespace DynamicEwMod.UI
                     if (jammed)
                     {
                         int trueJamBrg = Mathf.RoundToInt(EwUnitStateManager.UnityYawToDisplayTrueBearing(jBrg, u.Position.Value)) % 360;
-                        msg += $"JAM -{jLoss:0}% ({jCount}x @ {trueJamBrg:000}°) ";
+                        msg += string.Format(DiagText.Get("JAM -{0:0}% ({1}x @ {2:000}°) "), jLoss, jCount, trueJamBrg);
                     }
                     if (emi)
-                        msg += $"EMI -{eLoss:0}% ({eSrc} -> {eRad})";
+                        msg += string.Format(DiagText.Get("EMI -{0:0}% ({1} -> {2})"), eLoss, eSrc, eRad);
                     GUILayout.Label(msg, EwGuiStyles.LabelText);
                 }
             }
             if (shown == 0)
             {
-                GUILayout.Label("  (None currently jammed or experiencing EMI)", EwGuiStyles.LabelMuted);
+                GUILayout.Label(DiagText.Get("  (None currently jammed or experiencing EMI)"), EwGuiStyles.LabelMuted);
             }
 
             // Phase 2 Live Terminal Missile EW Telemetry
             GUILayout.Space(6f);
-            GUILayout.Label($"Live Terminal Missile EW ({EwTerminalState.ActiveTrackedMissileCount} tracked | {EwTerminalState.AutoTriggeredEcmCount} auto-DECM):", EwGuiStyles.LabelHeader);
+            GUILayout.Label(string.Format(DiagText.Get("Live Terminal Missile EW ({0} tracked | {1} auto-DECM):"), EwTerminalState.ActiveTrackedMissileCount, EwTerminalState.AutoTriggeredEcmCount), EwGuiStyles.LabelHeader);
             EwTerminalState.CopyActiveRecordsForOverlay(_terminalScratch, 10);
             if (_terminalScratch.Count == 0)
             {
-                GUILayout.Label("  (No active RF missiles in terminal EW engagement)", EwGuiStyles.LabelMuted);
+                GUILayout.Label(DiagText.Get("  (No active RF missiles in terminal EW engagement)"), EwGuiStyles.LabelMuted);
             }
             else
             {
                 for (int i = 0; i < _terminalScratch.Count; i++)
                 {
                     TerminalMissileRecord r = _terminalScratch[i];
-                    string hojTag = r.InHojFallback ? " [HOJ]" : string.Empty;
+                    string hojTag = r.InHojFallback ? DiagText.Get(" [HOJ]") : string.Empty;
                     GUILayout.Label(
-                        $"  • {r.AmmoName} [{r.Tier}] {r.Stage} Pull={r.DeceptionPullLevel * 100f:0}% Noise={r.NoiseDegradationLevel * 100f:0}%{hojTag}",
+                        string.Format(DiagText.Get("  • {0} [{1}] {2} Pull={3:0}% Noise={4:0}%{5}"), r.AmmoName, r.Tier, r.Stage, r.DeceptionPullLevel * 100f, r.NoiseDegradationLevel * 100f, hojTag),
                         EwGuiStyles.LabelText);
                 }
             }
@@ -472,7 +472,7 @@ namespace DynamicEwMod.UI
                         continue;
                     float rem = Mathf.Max(0f, delay - (float)(now - st.LastThreatTime));
                     GUILayout.Label(
-                        $"  • Auto-DECM: {st.HostUnit.DisplayNameShort} [{st.Ecm.DisplayName.Value}] shutoff in {rem:0.0}s",
+                        string.Format(DiagText.Get("  • Auto-DECM: {0} [{1}] shutoff in {2:0.0}s"), st.HostUnit.DisplayNameShort, st.Ecm.DisplayName.Value, rem),
                         EwGuiStyles.LabelMuted);
                 }
             }
@@ -480,10 +480,10 @@ namespace DynamicEwMod.UI
             // Phase 3 Live Escort, Multi-Pod & Surge Telemetry
             GUILayout.Space(6f);
             EwMultiPodAndSurgeManager.CopyActiveStatesForOverlay(_podSurgeScratch, 10);
-            GUILayout.Label($"Live Escort & Surge ({_podSurgeScratch.Count} active):", EwGuiStyles.LabelHeader);
+            GUILayout.Label(string.Format(DiagText.Get("Live Escort & Surge ({0} active):"), _podSurgeScratch.Count), EwGuiStyles.LabelHeader);
             if (_podSurgeScratch.Count == 0)
             {
-                GUILayout.Label("  (No active escort jammers or thermal load)", EwGuiStyles.LabelMuted);
+                GUILayout.Label(DiagText.Get("  (No active escort jammers or thermal load)"), EwGuiStyles.LabelMuted);
             }
             else
             {
@@ -491,15 +491,15 @@ namespace DynamicEwMod.UI
                 {
                     UnitPodAndSurgeState st = _podSurgeScratch[i];
                     if (st.UnitRef == null) continue;
-                    string surgeStr = st.IsOverheated ? "COOLING" : (st.IsSurging ? "SURGE" : "Norm");
+                    string surgeStr = st.IsOverheated ? DiagText.Get("COOLING") : (st.IsSurging ? DiagText.Get("SURGE") : DiagText.Get("Norm"));
                     string p5Tag = st.UnitRef is Aircraft
-                        ? $" RAT={st.LiveRatPowerMult * 100f:0}% Fuel={st.LiveFuelDragMult:0.00}x Bank={st.LiveBankRollDeg:0}°({st.LiveBankMaskMult * 100f:0}%)"
+                        ? string.Format(DiagText.Get(" RAT={0:0}% Fuel={1:0.00}x Bank={2:0}°({3:0}%)"), st.LiveRatPowerMult * 100f, st.LiveFuelDragMult, st.LiveBankRollDeg, st.LiveBankMaskMult * 100f)
                         : string.Empty;
                     string beamTag = st.PrimaryArchitecture == EcmArchitecture.MultiBeamAESA && st.ActiveVirtualBeamCount > 0
-                        ? $" Beams={st.ActiveVirtualBeamCount}/3{(st.UncoveredThreatBearingCount > 0 ? "(SAT)" : string.Empty)}"
+                        ? string.Format(DiagText.Get(" Beams={0}/3{1}"), st.ActiveVirtualBeamCount, (st.UncoveredThreatBearingCount > 0 ? DiagText.Get("(SAT)") : string.Empty))
                         : string.Empty;
                     GUILayout.Label(
-                        $"  • {st.UnitRef.DisplayNameShort}: Cov={st.EffectiveCoverRangeNm:0.0}nm (Scr={st.ScreenedFriendlyCount}) Pods={st.CorridorPodCount}+{st.SecondaryPodCount}/{st.TotalOffensivePods} {surgeStr} H={st.Heat * 100f:0}%{p5Tag}{beamTag}",
+                        string.Format(DiagText.Get("  • {0}: Cov={1:0.0}nm (Scr={2}) Pods={3}+{4}/{5} {6} H={7:0}%{8}{9}"), st.UnitRef.DisplayNameShort, st.EffectiveCoverRangeNm, st.ScreenedFriendlyCount, st.CorridorPodCount, st.SecondaryPodCount, st.TotalOffensivePods, surgeStr, st.Heat * 100f, p5Tag, beamTag),
                         EwGuiStyles.LabelText);
                 }
             }
@@ -508,11 +508,11 @@ namespace DynamicEwMod.UI
             GUILayout.Space(6f);
             EwC2AttackManager.CopyOverlayVictims(_c2VictimScratch, 16);
             GUILayout.Label(
-                $"Live C2 Attack Targets ({EwC2AttackManager.ActiveC2JammerCount} jammers | {EwC2AttackManager.TotalDisruptedUnits} disrupted | {EwC2AttackManager.TotalIsolatedUnits} isolated):",
+                string.Format(DiagText.Get("Live C2 Attack Targets ({0} jammers | {1} disrupted | {2} isolated):"), EwC2AttackManager.ActiveC2JammerCount, EwC2AttackManager.TotalDisruptedUnits, EwC2AttackManager.TotalIsolatedUnits),
                 EwGuiStyles.LabelHeader);
             if (_c2VictimScratch.Count == 0)
             {
-                GUILayout.Label("  (No units currently under C2 Attack disruption)", EwGuiStyles.LabelMuted);
+                GUILayout.Label(DiagText.Get("  (No units currently under C2 Attack disruption)"), EwGuiStyles.LabelMuted);
             }
             else
             {
@@ -520,7 +520,7 @@ namespace DynamicEwMod.UI
                 {
                     C2OverlayVictimEntry v = _c2VictimScratch[i];
                     GUILayout.Label(
-                        $"  • {v.VictimName}: {v.Level} (Load={v.C2Load:0.00}) @ {v.RangeNm:0.0}nm via {v.DominantJammerName}[{v.DominantFaceName}] ({v.JammerMode})",
+                        string.Format(DiagText.Get("  • {0}: {1} (Load={2:0.00}) @ {3:0.0}nm via {4}[{5}] ({6})"), v.VictimName, v.Level, v.C2Load, v.RangeNm, v.DominantJammerName, v.DominantFaceName, v.JammerMode),
                         v.Level == C2DisruptionLevel.Severe ? EwGuiStyles.LabelAmber : EwGuiStyles.LabelText);
                 }
             }
@@ -529,10 +529,10 @@ namespace DynamicEwMod.UI
             GUILayout.Space(6f);
             EwDatalinkManager.CopyOverlayTelemetry(_uplinkScratch, _peerJamScratch, 8);
             EwTriangulationManager.CopyPlayerTelemetry(_triFixScratch, null, 8, 0);
-            GUILayout.Label($"Live Networked EW (Uplinks={_uplinkScratch.Count}, Peers={_peerJamScratch.Count}, Fixes={_triFixScratch.Count}):", EwGuiStyles.LabelHeader);
+            GUILayout.Label(string.Format(DiagText.Get("Live Networked EW (Uplinks={0}, Peers={1}, Fixes={2}):"), _uplinkScratch.Count, _peerJamScratch.Count, _triFixScratch.Count), EwGuiStyles.LabelHeader);
             if (_uplinkScratch.Count == 0 && _peerJamScratch.Count == 0 && _triFixScratch.Count == 0)
             {
-                GUILayout.Label("  (No active datalink jamming or triangulated jammer fixes)", EwGuiStyles.LabelMuted);
+                GUILayout.Label(DiagText.Get("  (No active datalink jamming or triangulated jammer fixes)"), EwGuiStyles.LabelMuted);
             }
             else
             {
@@ -540,21 +540,21 @@ namespace DynamicEwMod.UI
                 {
                     var u = _uplinkScratch[i];
                     GUILayout.Label(
-                        $"  • Uplink: {u.AmmoName} ({u.GuiderName}) [{u.Tier}] Load={u.JamLoad:0.00} {(u.Dropped ? "DROPPED" : u.Relayed ? "RELAYED" : "STRESSED")}",
+                        string.Format(DiagText.Get("  • Uplink: {0} ({1}) [{2}] Load={3:0.00} {4}"), u.AmmoName, u.GuiderName, u.Tier, u.JamLoad, (u.Dropped ? DiagText.Get("DROPPED") : u.Relayed ? DiagText.Get("RELAYED") : DiagText.Get("STRESSED"))),
                         EwGuiStyles.LabelText);
                 }
                 for (int i = 0; i < _peerJamScratch.Count; i++)
                 {
                     var p = _peerJamScratch[i];
                     GUILayout.Label(
-                        $"  • PeerLink: {p.PairLabel} [{p.Tier}] Load={p.JamLoad:0.00} JAMMED",
+                        string.Format(DiagText.Get("  • PeerLink: {0} [{1}] Load={2:0.00} JAMMED"), p.PairLabel, p.Tier, p.JamLoad),
                         EwGuiStyles.LabelText);
                 }
                 for (int i = 0; i < _triFixScratch.Count; i++)
                 {
                     var f = _triFixScratch[i];
                     GUILayout.Label(
-                        $"  • TriFix: {f.JamHostName} ({f.ReceiverCount}x Rx, Cross={f.MaxCrossAngleDeg:0}°, GDOP={f.Gdop:0.0}, ±{f.RangeErrorNm:0.0}nm)",
+                        string.Format(DiagText.Get("  • TriFix: {0} ({1}x Rx, Cross={2:0}°, GDOP={3:0.0}, ±{4:0.0}nm)"), f.JamHostName, f.ReceiverCount, f.MaxCrossAngleDeg, f.Gdop, f.RangeErrorNm),
                         EwGuiStyles.LabelText);
                 }
             }
@@ -563,32 +563,32 @@ namespace DynamicEwMod.UI
             GUILayout.Space(6f);
             EwRacetrackManager.CopyActiveRacetracksForOverlay(_racetrackScratch, 8);
             EwShotCallerManager.CopyActiveGroupsForOverlay(_shotCallerScratch, 8);
-            GUILayout.Label($"Live Racetrack ({_racetrackScratch.Count}) & Shot Caller ({_shotCallerScratch.Count}):", EwGuiStyles.LabelHeader);
+            GUILayout.Label(string.Format(DiagText.Get("Live Racetrack ({0}) & Shot Caller ({1}):"), _racetrackScratch.Count, _shotCallerScratch.Count), EwGuiStyles.LabelHeader);
             if (_racetrackScratch.Count == 0 && _shotCallerScratch.Count == 0)
             {
-                GUILayout.Label("  (No active racetrack orbits or coordinated EW groups)", EwGuiStyles.LabelMuted);
+                GUILayout.Label(DiagText.Get("  (No active racetrack orbits or coordinated EW groups)"), EwGuiStyles.LabelMuted);
             }
             else
             {
                 for (int i = 0; i < _racetrackScratch.Count; i++)
                 {
                     var rt = _racetrackScratch[i];
-                    string stateStr = rt.IsActive ? "ACTIVE" : "ARMED";
+                    string stateStr = rt.IsActive ? DiagText.Get("ACTIVE") : DiagText.Get("ARMED");
                     string anchorStr = rt.AnchorMode == RacetrackAnchorMode.FollowCarrier
-                        ? $"Follow({rt.FollowStation})"
-                        : (rt.AnchorMode == RacetrackAnchorMode.Standoff ? "Standoff" : "Fixed");
-                    string altStr = rt.StaggerAlt ? "+AltStag" : string.Empty;
+                        ? string.Format(DiagText.Get("Follow({0})"), rt.FollowStation)
+                        : (rt.AnchorMode == RacetrackAnchorMode.Standoff ? DiagText.Get("Standoff") : DiagText.Get("Fixed"));
+                    string altStr = rt.StaggerAlt ? DiagText.Get("+AltStag") : string.Empty;
                     GUILayout.Label(
-                        $"  • Orbit [{stateStr}]: {rt.LeaderName} ({rt.MemberCount} ac / {rt.SlotCount} slots) {rt.Preset} {rt.Pattern} {anchorStr} {altStr}",
+                        string.Format(DiagText.Get("  • Orbit [{0}]: {1} ({2} ac / {3} slots) {4} {5} {6} {7}"), stateStr, rt.LeaderName, rt.MemberCount, rt.SlotCount, rt.Preset, rt.Pattern, anchorStr, altStr),
                         EwGuiStyles.LabelText);
                 }
                 for (int i = 0; i < _shotCallerScratch.Count; i++)
                 {
                     var sc = _shotCallerScratch[i];
-                    string kind = sc.IsShipGroup ? "Ships" : "Air";
-                    string emiStr = sc.HasTightEmi ? $" [TIGHT EMI -{sc.MaxRealEmiLossPct:0}%]" : string.Empty;
+                    string kind = sc.IsShipGroup ? DiagText.Get("Ships") : DiagText.Get("Air");
+                    string emiStr = sc.HasTightEmi ? string.Format(DiagText.Get(" [TIGHT EMI -{0:0}%]"), sc.MaxRealEmiLossPct) : string.Empty;
                     GUILayout.Label(
-                        $"  • ShotCaller ({kind}): {sc.GroupName} ({sc.ActiveJammers}/{sc.MemberCount} coord){emiStr}",
+                        string.Format(DiagText.Get("  • ShotCaller ({0}): {1} ({2}/{3} coord){4}"), kind, sc.GroupName, sc.ActiveJammers, sc.MemberCount, emiStr),
                         sc.HasTightEmi ? EwGuiStyles.LabelAmber : EwGuiStyles.LabelText);
                 }
             }
@@ -597,7 +597,7 @@ namespace DynamicEwMod.UI
             scrollStarted = false;
 
             GUILayout.Space(4f);
-            if (GUILayout.Button("Close (Ctrl+Shift+F12)", EwGuiStyles.BtnNormal))
+            if (GUILayout.Button(DiagText.Get("Close (Ctrl+Shift+F12)"), EwGuiStyles.BtnNormal))
             {
                 IsOpen = false;
             }
@@ -622,10 +622,10 @@ namespace DynamicEwMod.UI
             CachedRadarMeta meta = EwUnitStateManager.GetOrCreateRadarMeta(rp, r._type == SensorSystemRadar.RadarType.Targeting);
             RadarEwProfile prof = meta != null ? meta.Profile : RadarEwProfile.FromTier(RadarEccmTier.Monopulse, SPEAR.Core.EwDbCompat.JamResistanceDbToLegacy(rp._jamResistanceDb));
             RadarEnergyMode mode = EwUnitStateManager.GetEffectiveRadarMode(unit, r, in prof);
-            string steer = prof.CanElectronicSteer ? mode.ToString() : "FIXED";
+            string steer = prof.CanElectronicSteer ? mode.ToString() : DiagText.Get("FIXED");
             string beamGeom = prof.Is3DPencilBeam ? $"3D({prof.VerticalBeamWidthDeg:0.#}°)" : $"2D({prof.VerticalBeamWidthDeg:0}°)";
             GUILayout.Label(
-                $"  • {r.DisplayName.Value} [{rp._frequency}] Tier={prof.Tier} {beamGeom} JR={prof.BaseJamResistance:0.00} Mode={steer} On={r.IsOn.Value}",
+                string.Format(DiagText.Get("  • {0} [{1}] Tier={2} {3} JR={4:0.00} Mode={5} On={6}"), r.DisplayName.Value, rp._frequency, prof.Tier, beamGeom, prof.BaseJamResistance, steer, DiagText.Flag(r.IsOn.Value)),
                 EwGuiStyles.LabelText);
         }
 
@@ -635,6 +635,6 @@ namespace DynamicEwMod.UI
             return (sel as ObjectBase) ?? (sel as Vehicle)?.Object;
         }
 
-        private static string YesNo(bool v) => v ? "YES" : "NO";
+        private static string YesNo(bool v) => v ? DiagText.Get("YES") : DiagText.Get("NO");
     }
 }

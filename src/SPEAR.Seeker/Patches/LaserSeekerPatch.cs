@@ -403,10 +403,10 @@ namespace SPEAR.Seeker.Patches
                 LaserSeekerHelpers.RecordFailure(source.UniqueID, target.UniqueID, blockFlags);
                 if (__instance._displayOrderText)
                 {
-                    string reason = LaserSeekerHelpers.DescribeBlockReason(blockFlags);
+                    string reason = SPEAR.Core.DiagText.Get(LaserSeekerHelpers.DescribeBlockReason(blockFlags));
                     string msg = string.IsNullOrEmpty(reason)
                         ? Singleton<LanguageResourceHandler>.Instance.getText("OrderLog", "CannotLaser")
-                        : $"Cannot laser — {reason}";
+                        : string.Format(SPEAR.Core.DiagText.Get("Cannot laser — {0}"), reason);
                     Globals._mainGameViewModel?.RaiseAlert(source, target, msg);
                     Singleton<VoiceMessage>.Instance?.PlayVoiceSequence("CannotLaser", source, target.GetMapContactID());
                 }
@@ -505,11 +505,11 @@ namespace SPEAR.Seeker.Patches
                 LaserSeekerHelpers.RecordFailure(source.UniqueID, target.UniqueID, blockFlags);
                 if (__instance._displayOrderText)
                 {
-                    string reason = LaserSeekerHelpers.DescribeBlockReason(blockFlags);
+                    string reason = SPEAR.Core.DiagText.Get(LaserSeekerHelpers.DescribeBlockReason(blockFlags));
                     string weaponLabel = !string.IsNullOrEmpty(ap._displayedName) ? ap._displayedName : ammoName;
                     string msg = string.IsNullOrEmpty(reason)
                         ? Singleton<LanguageResourceHandler>.Instance.getText("OrderLog", "CannotLaser")
-                        : $"Cannot engage with {weaponLabel} — {reason}";
+                        : string.Format(SPEAR.Core.DiagText.Get("Cannot engage with {0} — {1}"), weaponLabel, reason);
                     Globals._mainGameViewModel?.RaiseAlert(source, target, msg);
                     Singleton<VoiceMessage>.Instance?.PlayVoiceSequence("CannotLaser", source, target.GetMapContactID());
                 }
@@ -528,8 +528,6 @@ namespace SPEAR.Seeker.Patches
     [HarmonyPatch(typeof(WeaponSystem), nameof(WeaponSystem.GetStatus))]
     internal static class WeaponSystemLaserStatusPatch
     {
-        private static string _cachedVanillaText;
-
         [HarmonyPostfix]
         private static void Postfix(WeaponSystem __instance, ref string __result)
         {
@@ -551,12 +549,12 @@ namespace SPEAR.Seeker.Patches
             if (string.IsNullOrEmpty(reason))
                 return;
 
-            if (_cachedVanillaText == null && Singleton<LanguageResourceHandler>.InstanceExists())
-                _cachedVanillaText = Singleton<LanguageResourceHandler>.Instance.getText("Status", "Weapon_LaserCantPaintTarget");
+            if (!Singleton<LanguageResourceHandler>.InstanceExists()) return;
+            string vanillaText = Singleton<LanguageResourceHandler>.Instance.getText("Status", "Weapon_LaserCantPaintTarget");
 
-            if (!string.IsNullOrEmpty(_cachedVanillaText) && __result.Contains(_cachedVanillaText))
+            if (!string.IsNullOrEmpty(vanillaText) && __result.Contains(vanillaText))
             {
-                __result = __result.Replace(_cachedVanillaText, reason);
+                __result = __result.Replace(vanillaText, SPEAR.Core.DiagText.Get(reason));
             }
         }
     }

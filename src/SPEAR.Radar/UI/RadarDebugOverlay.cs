@@ -92,7 +92,7 @@ namespace SPEAR.Radar.UI
             }
 
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 520f, 300f);
-            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, "SPEAR Radar Diagnostics (Ctrl+Shift+F6)");
+            _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, DiagText.Get("SPEAR Radar Diagnostics (Ctrl+Shift+F6)"));
             _windowRect = SpearOverlayUi.ClampToScreen(_windowRect, PreferredWidth, PreferredHeight, 520f, 300f);
             SpearOverlayUi.ApplyBringToFront(WindowId, ref _bringToFrontFrames);
             SpearOverlayUi.RegisterWindow(WindowId, _windowRect);
@@ -112,29 +112,29 @@ namespace SPEAR.Radar.UI
             {
             EnvironmentSnapshot env = RadarStateManager.CaptureEnvironmentSnapshot(forceRefresh: true);
             GUILayout.Label(
-                $"Status: {(RadarPlugin.IsActive ? "Active" : "Inactive")} | " +
-                $"SeaState {env.SeaState} (Hs={env.SignificantWaveHeightMeters:F2}m, Tp={env.WavePeriodSeconds:F1}s) | " +
-                $"Rain={env.IsRaining} Snow={env.IsSnowing} Fog={env.IsFog} Clouds={env.Clouds} Top={env.CloudTopMeters:F0}m | " +
-                $"Catalog: {RadarStateManager.Catalog.BaseCount} | Registered: {RadarStateManager.RegisteredRadarCount}");
+                string.Format(DiagText.Get("Status: {0} | "), (RadarPlugin.IsActive ? DiagText.Get("Active") : DiagText.Get("Inactive"))) +
+                string.Format(DiagText.Get("SeaState {0} (Hs={1:F2}m, Tp={2:F1}s) | "), env.SeaState, env.SignificantWaveHeightMeters, env.WavePeriodSeconds) +
+                string.Format(DiagText.Get("Rain={0} Snow={1} Fog={2} Clouds={3} Top={4:F0}m | "), env.IsRaining, env.IsSnowing, env.IsFog, env.Clouds, env.CloudTopMeters) +
+                string.Format(DiagText.Get("Catalog: {0} | Registered: {1}"), RadarStateManager.Catalog.BaseCount, RadarStateManager.RegisteredRadarCount));
 
             GUILayout.Label(
-                $"Look-Down: {RadarStateManager.LookdownEvents} | " +
-                $"Notch: {RadarStateManager.DopplerNotchEvents} | " +
-                $"Multipath: {RadarStateManager.MultipathEvents} | " +
-                $"Wave Shadow: {RadarStateManager.WaveShadowEvents} | " +
-                $"Surface Clutter: {RadarStateManager.SurfaceSeaClutterEvents} | " +
-                $"Weather: {RadarStateManager.WeatherAttenEvents} | " +
-                $"Chaff: {(ChaffCloudRegistry.EnableChaffClutter ? RadarStateManager.ChaffClutterEvents.ToString() : "OFF")} (clouds={ChaffCloudRegistry.PassiveSnapshotCount}) | " +
-                $"Scan Loss: {RadarStateManager.ScanLossEvents} | " +
-                $"Zenith Blind: {RadarStateManager.ZenithBlindEvents} | " +
-                $"FCR Coast: {RadarStateManager.FcrCoastEvents} | Break: {RadarStateManager.FcrBreakEvents} | " +
-                $"2D Alt: {RadarStateManager.Altitude2DMaskedEvents} | Tight: {RadarStateManager.FcrTightLockEvents} | DL Cue: {RadarStateManager.DatalinkCueUncertaintyEvents}");
+                string.Format(DiagText.Get("Look-Down: {0} | "), RadarStateManager.LookdownEvents) +
+                string.Format(DiagText.Get("Notch: {0} | "), RadarStateManager.DopplerNotchEvents) +
+                string.Format(DiagText.Get("Multipath: {0} | "), RadarStateManager.MultipathEvents) +
+                string.Format(DiagText.Get("Wave Shadow: {0} | "), RadarStateManager.WaveShadowEvents) +
+                string.Format(DiagText.Get("Surface Clutter: {0} | "), RadarStateManager.SurfaceSeaClutterEvents) +
+                string.Format(DiagText.Get("Weather: {0} | "), RadarStateManager.WeatherAttenEvents) +
+                string.Format(DiagText.Get("Chaff: {0} (clouds={1}) | "), (ChaffCloudRegistry.EnableChaffClutter ? RadarStateManager.ChaffClutterEvents.ToString() : DiagText.Get("OFF")), ChaffCloudRegistry.PassiveSnapshotCount) +
+                string.Format(DiagText.Get("Scan Loss: {0} | "), RadarStateManager.ScanLossEvents) +
+                string.Format(DiagText.Get("Zenith Blind: {0} | "), RadarStateManager.ZenithBlindEvents) +
+                string.Format(DiagText.Get("FCR Coast: {0} | Break: {1} | "), RadarStateManager.FcrCoastEvents, RadarStateManager.FcrBreakEvents) +
+                string.Format(DiagText.Get("2D Alt: {0} | Tight: {1} | DL Cue: {2}"), RadarStateManager.Altitude2DMaskedEvents, RadarStateManager.FcrTightLockEvents, RadarStateManager.DatalinkCueUncertaintyEvents));
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"External Profiles: {RadarExternalProfileLoader.Status}", GUILayout.ExpandWidth(true));
-            if (GUILayout.Button("Reload Profiles", GUILayout.Width(130f)))
+            GUILayout.Label(string.Format(DiagText.Get("External Profiles: {0}"), RadarExternalProfileLoader.Status), GUILayout.ExpandWidth(true));
+            if (GUILayout.Button(DiagText.Get("Reload Profiles"), GUILayout.Width(130f)))
                 RadarExternalProfileLoader.Reload();
-            if (GUILayout.Button("Close", GUILayout.Width(80f)))
+            if (GUILayout.Button(DiagText.Get("Close"), GUILayout.Width(80f)))
                 IsOpen = false;
             GUILayout.EndHorizontal();
 
@@ -147,7 +147,7 @@ namespace SPEAR.Radar.UI
 
             if (selected?._obp?._sensorSystems != null)
             {
-                GUILayout.Label($"Selected Unit: {selected.DisplayNameShort} — Equipped Radars:");
+                GUILayout.Label(string.Format(DiagText.Get("Selected Unit: {0} — Equipped Radars:"), selected.DisplayNameShort));
                 for (int i = 0; i < selected._obp._sensorSystems.Count; i++)
                 {
                     if (selected._obp._sensorSystems[i] is SensorSystemRadar ssr && ssr._radar?._rp != null)
@@ -163,82 +163,82 @@ namespace SPEAR.Radar.UI
                         GUILayout.BeginHorizontal();
                         GUILayout.Label($"  {Trim(ssr._systemName, 22)}", GUILayout.Width(175f));
                         GUILayout.Label(p.ToShortBadge(), GUILayout.Width(160f));
-                        GUILayout.Label($"Topo={p.ToShortTopologyLabel()}", GUILayout.Width(90f));
-                        GUILayout.Label(ssr._type == SensorSystemRadar.RadarType.Targeting ? "FCR" : $"Sweep={sweepSec:F1}s/{(twoSweep ? "2h" : "1h")}", GUILayout.Width(115f));
-                        GUILayout.Label($"Band={p.Band}", GUILayout.Width(82f));
-                        GUILayout.Label($"wl={p.WavelengthMeters:F3}m", GUILayout.Width(86f));
-                        GUILayout.Label($"Notch={p.NotchHalfWidthKt:F0}kt", GUILayout.Width(90f));
-                        GUILayout.Label($"Coast={p.FcrCoastSeconds:F1}s", GUILayout.Width(80f));
-                        GUILayout.Label($"On={ssr.IsOn.Value}", GUILayout.Width(68f));
-                        GUILayout.Label($"Src={p.Provenance}", GUILayout.ExpandWidth(true));
+                        GUILayout.Label(string.Format(DiagText.Get("Topo={0}"), DiagText.Get(p.ToShortTopologyLabel())), GUILayout.Width(90f));
+                        GUILayout.Label(ssr._type == SensorSystemRadar.RadarType.Targeting ? DiagText.Get("FCR") : string.Format(DiagText.Get("Sweep={0:F1}s/{1}"), sweepSec, (twoSweep ? DiagText.Get("2h") : DiagText.Get("1h"))), GUILayout.Width(115f));
+                        GUILayout.Label(string.Format(DiagText.Get("Band={0}"), p.Band), GUILayout.Width(82f));
+                        GUILayout.Label(string.Format(DiagText.Get("wl={0:F3}m"), p.WavelengthMeters), GUILayout.Width(86f));
+                        GUILayout.Label(string.Format(DiagText.Get("Notch={0:F0}kt"), p.NotchHalfWidthKt), GUILayout.Width(90f));
+                        GUILayout.Label(string.Format(DiagText.Get("Coast={0:F1}s"), p.FcrCoastSeconds), GUILayout.Width(80f));
+                        GUILayout.Label(string.Format(DiagText.Get("On={0}"), DiagText.Flag(ssr.IsOn.Value)), GUILayout.Width(68f));
+                        GUILayout.Label(string.Format(DiagText.Get("Src={0}"), p.Provenance), GUILayout.ExpandWidth(true));
                         GUILayout.EndHorizontal();
                     }
                 }
             }
             else
             {
-                GUILayout.Label("Select a unit to inspect its radar profiles and live per-contact propagation.");
+                GUILayout.Label(DiagText.Get("Select a unit to inspect its radar profiles and live per-contact propagation."));
             }
 
             GUILayout.Space(8f);
             int selectedUid = selected != null ? selected.UniqueID : 0;
             RadarStateManager.CopySelectedContacts(selectedUid, _contactBuffer);
-            GUILayout.Label($"Recent Contact Evaluations ({_contactBuffer.Count}):");
+            GUILayout.Label(string.Format(DiagText.Get("Recent Contact Evaluations ({0}):"), _contactBuffer.Count));
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Radar", GUILayout.Width(140f));
-            GUILayout.Label("Target", GUILayout.Width(165f));
-            GUILayout.Label("Domain", GUILayout.Width(76f));
-            GUILayout.Label("Dist", GUILayout.Width(48f));
-            GUILayout.Label("R0", GUILayout.Width(52f));
-            GUILayout.Label("Rjam", GUILayout.Width(52f));
-            GUILayout.Label("Clut", GUILayout.Width(44f));
-            GUILayout.Label("MP", GUILayout.Width(42f));
-            GUILayout.Label("Rain", GUILayout.Width(44f));
-            GUILayout.Label("Wave", GUILayout.Width(44f));
-            GUILayout.Label("Scan", GUILayout.Width(54f));
-            GUILayout.Label("El°", GUILayout.Width(48f));
-            GUILayout.Label("Vr(kt)", GUILayout.Width(48f));
-            GUILayout.Label("σBrg/Rng", GUILayout.Width(86f));
-            GUILayout.Label("Alt", GUILayout.Width(32f));
-            GUILayout.Label("Final", GUILayout.Width(52f));
-            GUILayout.Label("Flags", GUILayout.ExpandWidth(true));
+            GUILayout.Label(DiagText.Get("Radar"), GUILayout.Width(140f));
+            GUILayout.Label(DiagText.Get("Target"), GUILayout.Width(165f));
+            GUILayout.Label(DiagText.Get("Domain"), GUILayout.Width(76f));
+            GUILayout.Label(DiagText.Get("Dist"), GUILayout.Width(48f));
+            GUILayout.Label(DiagText.Get("R0"), GUILayout.Width(52f));
+            GUILayout.Label(DiagText.Get("Rjam"), GUILayout.Width(52f));
+            GUILayout.Label(DiagText.Get("Clut"), GUILayout.Width(44f));
+            GUILayout.Label(DiagText.Get("MP"), GUILayout.Width(42f));
+            GUILayout.Label(DiagText.Get("Rain"), GUILayout.Width(44f));
+            GUILayout.Label(DiagText.Get("Wave"), GUILayout.Width(44f));
+            GUILayout.Label(DiagText.Get("Scan"), GUILayout.Width(54f));
+            GUILayout.Label(DiagText.Get("El°"), GUILayout.Width(48f));
+            GUILayout.Label(DiagText.Get("Vr(kt)"), GUILayout.Width(48f));
+            GUILayout.Label(DiagText.Get("σBrg/Rng"), GUILayout.Width(86f));
+            GUILayout.Label(DiagText.Get("Alt"), GUILayout.Width(32f));
+            GUILayout.Label(DiagText.Get("Final"), GUILayout.Width(52f));
+            GUILayout.Label(DiagText.Get("Flags"), GUILayout.ExpandWidth(true));
             GUILayout.EndHorizontal();
 
             for (int i = 0; i < _contactBuffer.Count; i++)
             {
                 RadarContactRecord r = _contactBuffer[i];
                 string flags = string.Empty;
-                if (r.IsNotched) flags += "[NOTCH]";
-                if (r.IsWaveShadowed) flags += "[WAVE]";
-                if (r.IsFcrCoasting) flags += "[COAST]";
-                if (r.IsZenithBlind) flags += "[ZENITH]";
-                else if (r.IsForeAftBlind) flags += "[BLIND]";
-                else if (r.IsScanLossDegraded) flags += "[SCAN]";
+                if (r.IsNotched) flags += DiagText.Get("[NOTCH]");
+                if (r.IsWaveShadowed) flags += DiagText.Get("[WAVE]");
+                if (r.IsFcrCoasting) flags += DiagText.Get("[COAST]");
+                if (r.IsZenithBlind) flags += DiagText.Get("[ZENITH]");
+                else if (r.IsForeAftBlind) flags += DiagText.Get("[BLIND]");
+                else if (r.IsScanLossDegraded) flags += DiagText.Get("[SCAN]");
                 if (r.IsChaffDegraded)
                 {
                     bool hasClut = r.ChaffClutterMult < 0.985f;
                     bool hasAtt = r.ChaffAttenDb > 0.05f;
                     if (hasClut && hasAtt)
-                        flags += $"[CHAFF x{r.ChaffClutterMult:F2} -{r.ChaffAttenDb:F1}dB]";
+                        flags += string.Format(DiagText.Get("[CHAFF x{0:F2} -{1:F1}dB]"), r.ChaffClutterMult, r.ChaffAttenDb);
                     else if (hasClut)
-                        flags += $"[CHAFF x{r.ChaffClutterMult:F2}]";
+                        flags += string.Format(DiagText.Get("[CHAFF x{0:F2}]"), r.ChaffClutterMult);
                     else if (hasAtt)
-                        flags += $"[CHAFF -{r.ChaffAttenDb:F1}dB]";
+                        flags += string.Format(DiagText.Get("[CHAFF -{0:F1}dB]"), r.ChaffAttenDb);
                     else
-                        flags += "[CHAFF]";
+                        flags += DiagText.Get("[CHAFF]");
                 }
                 string targetLabel = r.Domain == RadarTargetDomain.Airborne
-                    ? $"{Trim(r.TargetName, 12)} ({r.TargetAltFt}ft)"
+                    ? string.Format(DiagText.Get("{0} ({1}ft)"), Trim(r.TargetName, 12), r.TargetAltFt)
                     : $"{Trim(r.TargetName, 12)} #{r.TargetUid}";
                 string domainLabel = r.Domain switch
                 {
-                    RadarTargetDomain.SurfaceVessel => "Surface",
-                    RadarTargetDomain.SubmarinePeriscope => "Periscope",
-                    RadarTargetDomain.LandUnit => "Land",
-                    _ => "Airborne"
+                    RadarTargetDomain.SurfaceVessel => DiagText.Get("Surface"),
+                    RadarTargetDomain.SubmarinePeriscope => DiagText.Get("Periscope"),
+                    RadarTargetDomain.LandUnit => DiagText.Get("Land"),
+                    _ => DiagText.Get("Airborne")
                 };
-                string scanLabel = (r.IsZenithBlind || r.IsForeAftBlind) ? "BLIND" : $"{r.ScanMult:F2}";
+                string scanLabel = (r.IsZenithBlind || r.IsForeAftBlind) ? DiagText.Get("BLIND") : $"{r.ScanMult:F2}";
 
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(Trim(r.RadarName, 18), GUILayout.Width(140f));

@@ -10,6 +10,7 @@ using SeaPower;
 using SeapowerUI;
 using SeapowerUI.ViewModels;
 using UnityEngine;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -148,7 +149,7 @@ namespace DynamicEwMod.UI
         private static int _diagRailY;
         private static string _diagnosticStatus = "Not attached";
 
-        internal static string DiagnosticStatus => _diagnosticStatus;
+        internal static string DiagnosticStatus => SPEAR.Core.DiagText.Get(_diagnosticStatus);
         internal static EwDrawerState State => _state;
 
         private static TabSlot[] CreateSlots()
@@ -217,9 +218,9 @@ namespace DynamicEwMod.UI
 
             slot.Registered = view != null;
             if (!string.IsNullOrEmpty(title))
-                slot.Title = title;
+                slot.Title = Translate(title);
             if (!string.IsNullOrEmpty(railLabel))
-                slot.RailLabel = railLabel;
+                slot.RailLabel = tab == EwDrawerTab.Ew ? DefaultRailLabel(tab) : Translate(railLabel);
             slot.Icon = icon;
             slot.View = view;
 
@@ -576,6 +577,43 @@ namespace DynamicEwMod.UI
             UpdateDiagnosticStatus(force: true);
         }
 
+        internal static void RefreshLanguage()
+        {
+            // Rebuild cached labels and tooltips, retaining the current panel layout.
+            Grid overlay = _boundOverlay;
+            EwDrawerTab? docked = _state.DockedTab;
+            bool layers = _layersOpen;
+            var pinned = new bool[TabCount];
+            for (int i = 0; i < TabCount; i++) pinned[i] = _state.IsPinned((EwDrawerTab)i);
+            ResetMission();
+            for (int i = 0; i < TabCount; i++)
+            {
+                TabSlot slot = _slots[i];
+                slot.Title = DefaultTitle(slot.Tab);
+                slot.RailLabel = DefaultRailLabel(slot.Tab);
+                IEwDrawerPanelView replacement = slot.View switch
+                {
+                    EwControlsView _ => new EwControlsView(),
+                    Ew3DProfileView _ => new Ew3DProfileView(),
+                    EwElintView _ => new EwElintView(),
+                    EwOrbitView _ => new EwOrbitView(),
+                    _ => null
+                };
+                if (replacement != null)
+                    RegisterView(slot.Tab, null, null, slot.Icon, replacement);
+            }
+            if (!IsAlive(overlay)) return;
+            EnsureAttached(overlay);
+            for (int i = 0; i < TabCount; i++)
+            {
+                if (!pinned[i]) continue;
+                _state.OpenTab((EwDrawerTab)i, tabEnabled: true);
+                PinTab((EwDrawerTab)i);
+            }
+            if (docked.HasValue) _state.OpenTab(docked.Value, tabEnabled: true);
+            SetLayersOpen(layers);
+        }
+
         internal static void ResetMission()
         {
             if (_isDraggingRail)
@@ -851,7 +889,7 @@ namespace DynamicEwMod.UI
                 Background = EwTheme.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 IsHitTestVisible = true,
-                ToolTip = "SPEAR — Electronic Warfare",
+                ToolTip = SPEAR.Core.DiagText.Get("SPEAR — Electronic Warfare"),
                 Child = SPEAR.Game.SpearBrandIcon.CreateNoesisColorIcon(12f)
             };
             railStack.Children.Add(railBrandCap);
@@ -970,8 +1008,8 @@ namespace DynamicEwMod.UI
 
             EwUiPrimitives.AttachTooltip(
                 grip,
-                "EW Rail Handle",
-                "Drag vertically along the edge or pull away to float anywhere.\nDrag near the Left/Right edge to snap back.\nDouble-click to reset to default.");
+                Translate("EW Rail Handle"),
+                Translate("Drag vertically along the edge or pull away to float anywhere.\nDrag near the Left/Right edge to snap back.\nDouble-click to reset to default."));
 
             return grip;
         }
@@ -1001,7 +1039,7 @@ namespace DynamicEwMod.UI
 
             _drawerHeaderTitle = new TextBlock
             {
-                Text = "ELECTRONIC WARFARE",
+                Text = Translate("ELECTRONIC WARFARE"),
                 Foreground = EwTheme.TextLight,
                 FontSize = 11f,
                 FontWeight = FontWeights.Bold,
@@ -1012,11 +1050,11 @@ namespace DynamicEwMod.UI
             grid.Children.Add(titleStack);
 
             _layersBtn = EwUiPrimitives.MakeButton(
-                "ON",
+                Translate("ON"),
                 EwIconKind.Layers,
                 OnToggleLayersClick,
-                "Map Overlays",
-                "Show/hide tactical map overlay layers (RDR, ESM, JAM, ESC, FIX) and scope across all tabs.");
+                Translate("Map Overlays"),
+                Translate("Show/hide tactical map overlay layers (RDR, ESM, JAM, ESC, FIX) and scope across all tabs."));
             _layersBtn.Margin = new Thickness(4f, 0f, 3f, 0f);
             _layersBtn.Padding = new Thickness(5f, 3f, 5f, 3f);
             if (_layersBtn.Content is StackPanel lp)
@@ -1041,11 +1079,11 @@ namespace DynamicEwMod.UI
             grid.Children.Add(_drawerExtraHost);
 
             Button pinBtn = EwUiPrimitives.MakeButton(
-                "POP OUT",
+                Translate("POP OUT"),
                 EwIconKind.PopOut,
                 OnDrawerPinClick,
-                "Pop Out Window",
-                "Detach this panel into a draggable, resizable floating window.");
+                Translate("Pop Out Window"),
+                Translate("Detach this panel into a draggable, resizable floating window."));
             pinBtn.Margin = new Thickness(0f, 0f, 3f, 0f);
             Grid.SetColumn(pinBtn, 3);
             grid.Children.Add(pinBtn);
@@ -1054,8 +1092,8 @@ namespace DynamicEwMod.UI
                 "×",
                 null,
                 OnDrawerCloseClick,
-                "Close Drawer",
-                "Slide this drawer closed.");
+                Translate("Close Drawer"),
+                Translate("Slide this drawer closed."));
             closeBtn.MinWidth = 22f;
             Grid.SetColumn(closeBtn, 4);
             grid.Children.Add(closeBtn);
@@ -1090,7 +1128,7 @@ namespace DynamicEwMod.UI
             var labelStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             labelStack.Children.Add(new TextBlock
             {
-                Text = "MAP OVERLAYS",
+                Text = Translate("MAP OVERLAYS"),
                 Foreground = EwTheme.SandActive,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.Bold,
@@ -1098,7 +1136,7 @@ namespace DynamicEwMod.UI
             });
             labelStack.Children.Add(new TextBlock
             {
-                Text = " · all tabs",
+                Text = Translate(" · all tabs"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9f,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1107,11 +1145,11 @@ namespace DynamicEwMod.UI
             topRow.Children.Add(labelStack);
 
             _layersMasterBtn = EwUiPrimitives.MakeButton(
-                "OVERLAYS: ON",
+                Translate("OVERLAYS: ON"),
                 null,
                 OnToggleMapOverlayMasterClick,
-                "Map Overlay Master",
-                "Toggle all EW tactical map rings, corridors, and emitter strobes.");
+                Translate("Map Overlay Master"),
+                Translate("Toggle all EW tactical map rings, corridors, and emitter strobes."));
             _layersMasterBtn.Padding = new Thickness(6f, 2f, 6f, 2f);
             _layersMasterBtn.MinHeight = 19f;
             if (_layersMasterBtn.Content is StackPanel mp && mp.Children.Count > 0 && mp.Children[0] is TextBlock mtb)
@@ -1120,14 +1158,14 @@ namespace DynamicEwMod.UI
             topRow.Children.Add(_layersMasterBtn);
             stack.Children.Add(topRow);
 
-            _layersScopeShip = EwUiPrimitives.MakeSegButton("SHIP", null, () => SetMapOverlayScope(EwMapScope.Ship),
-                "Scope: Ship", "Show overlays for the selected unit only.");
-            _layersScopeGrp = EwUiPrimitives.MakeSegButton("GROUP", null, () => SetMapOverlayScope(EwMapScope.Group),
-                "Scope: Group", "Show overlays for the selected unit's formation / task group.");
-            _layersScopeFlt = EwUiPrimitives.MakeSegButton("FLEET", null, () => SetMapOverlayScope(EwMapScope.Fleet),
-                "Scope: Fleet", "Show overlays across the fleet (up to 16 units).");
+            _layersScopeShip = EwUiPrimitives.MakeSegButton(Translate("SHIP"), null, () => SetMapOverlayScope(EwMapScope.Ship),
+                Translate("Scope: Ship"), Translate("Show overlays for the selected unit only."));
+            _layersScopeGrp = EwUiPrimitives.MakeSegButton(Translate("GROUP"), null, () => SetMapOverlayScope(EwMapScope.Group),
+                Translate("Scope: Group"), Translate("Show overlays for the selected unit's formation / task group."));
+            _layersScopeFlt = EwUiPrimitives.MakeSegButton(Translate("FLEET"), null, () => SetMapOverlayScope(EwMapScope.Fleet),
+                Translate("Scope: Fleet"), Translate("Show overlays across the fleet (up to 16 units)."));
 
-            Grid scopeRow = EwUiPrimitives.MakeLabeledTrayRow("SCOPE", out _, _layersScopeShip, _layersScopeGrp, _layersScopeFlt);
+            Grid scopeRow = EwUiPrimitives.MakeLabeledTrayRow(Translate("SCOPE"), out _, _layersScopeShip, _layersScopeGrp, _layersScopeFlt);
             scopeRow.Margin = new Thickness(0f, 0f, 0f, 6f);
             stack.Children.Add(scopeRow);
 
@@ -1142,16 +1180,16 @@ namespace DynamicEwMod.UI
             keysGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4f, GridUnitType.Pixel) });
             keysGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
 
-            _layerKeyRdr = EwUiPrimitives.MakePushKey("RDR", EwIconKind.Radar, OnToggleLayerRdrClick,
-                "Radar Envelope Layer", "Effective radar range including jamming notches, Stealth pull-in, and Burn-Through wedges.");
-            _layerKeyEsm = EwUiPrimitives.MakePushKey("ESM", EwIconKind.Listen, OnToggleLayerEsmClick,
-                "ESM Exposure Layer", "Dashed ring showing how far hostile passive ESM receivers can detect your radar emissions.");
-            _layerKeyJam = EwUiPrimitives.MakePushKey("JAM", EwIconKind.Jam, OnToggleLayerJamClick,
-                "Jammer Beams Layer", "Hostile standoff jammer corridors and friendly jammer halos/beams.");
-            _layerKeyEsc = EwUiPrimitives.MakePushKey("ESC", EwIconKind.Escort, OnToggleLayerEscClick,
-                "Escort Bubbles Layer", "Active escort jamming cover zones around friendly formations.");
-            _layerKeyFix = EwUiPrimitives.MakePushKey("FIX", EwIconKind.Target, OnToggleLayerFixClick,
-                "Triangulation Fixes Layer", "Outer CEP rings and receiver bearing ticks for high-value EW fixes. Select a unit or contact to expand cross-fix lines.");
+            _layerKeyRdr = EwUiPrimitives.MakePushKey(Translate("RDR"), EwIconKind.Radar, OnToggleLayerRdrClick,
+                Translate("Radar Envelope Layer"), Translate("Effective radar range including jamming notches, Stealth pull-in, and Burn-Through wedges."));
+            _layerKeyEsm = EwUiPrimitives.MakePushKey(Translate("ESM"), EwIconKind.Listen, OnToggleLayerEsmClick,
+                Translate("ESM Exposure Layer"), Translate("Dashed ring showing how far hostile passive ESM receivers can detect your radar emissions."));
+            _layerKeyJam = EwUiPrimitives.MakePushKey(Translate("JAM"), EwIconKind.Jam, OnToggleLayerJamClick,
+                Translate("Jammer Beams Layer"), Translate("Hostile standoff jammer corridors and friendly jammer halos/beams."));
+            _layerKeyEsc = EwUiPrimitives.MakePushKey(Translate("ESC"), EwIconKind.Escort, OnToggleLayerEscClick,
+                Translate("Escort Bubbles Layer"), Translate("Active escort jamming cover zones around friendly formations."));
+            _layerKeyFix = EwUiPrimitives.MakePushKey(Translate("FIX"), EwIconKind.Target, OnToggleLayerFixClick,
+                Translate("Triangulation Fixes Layer"), Translate("Outer CEP rings and receiver bearing ticks for high-value EW fixes. Select a unit or contact to expand cross-fix lines."));
 
             Grid.SetColumn(_layerKeyRdr.Button, 0);
             Grid.SetColumn(_layerKeyEsm.Button, 2);
@@ -1177,9 +1215,11 @@ namespace DynamicEwMod.UI
             };
         }
 
-        private static void OnToggleLayersClick()
+        private static void OnToggleLayersClick() => SetLayersOpen(!_layersOpen);
+
+        private static void SetLayersOpen(bool open)
         {
-            _layersOpen = !_layersOpen;
+            _layersOpen = open;
             if (IsAlive(_layersPopover))
                 _layersPopover.Visibility = _layersOpen ? Visibility.Visible : Visibility.Collapsed;
             SyncLayersPopoverVisuals();
@@ -1244,7 +1284,7 @@ namespace DynamicEwMod.UI
             {
                 if (_layersBtnLabel != null)
                 {
-                    string next = masterOn ? "ON" : "OFF";
+                    string next = masterOn ? Translate("ON") : Translate("OFF");
                     if (!string.Equals(_layersBtnLabel.Text, next, StringComparison.Ordinal))
                         _layersBtnLabel.Text = next;
                 }
@@ -1259,7 +1299,7 @@ namespace DynamicEwMod.UI
             {
                 if (_layersMasterLabel != null)
                 {
-                    string next = masterOn ? "OVERLAYS: ON" : "OVERLAYS: OFF";
+                    string next = masterOn ? Translate("OVERLAYS: ON") : Translate("OVERLAYS: OFF");
                     if (!string.Equals(_layersMasterLabel.Text, next, StringComparison.Ordinal))
                         _layersMasterLabel.Text = next;
                 }
@@ -1496,13 +1536,13 @@ namespace DynamicEwMod.UI
             switch (tab)
             {
                 case EwDrawerTab.Ew:
-                    return EwUiPrimitives.MakeButton("↘ DOCK", EwIconKind.Dock, OnDockEwClick, "Dock Panel", "Return this window to the right-edge drawer.");
+                    return EwUiPrimitives.MakeButton(Translate("↘ DOCK"), EwIconKind.Dock, OnDockEwClick, Translate("Dock Panel"), Translate("Return this window to the right-edge drawer."));
                 case EwDrawerTab.Profile3D:
-                    return EwUiPrimitives.MakeButton("↘ DOCK", EwIconKind.Dock, OnDockProfile3DClick, "Dock Panel", "Return this window to the right-edge drawer.");
+                    return EwUiPrimitives.MakeButton(Translate("↘ DOCK"), EwIconKind.Dock, OnDockProfile3DClick, Translate("Dock Panel"), Translate("Return this window to the right-edge drawer."));
                 case EwDrawerTab.Elint:
-                    return EwUiPrimitives.MakeButton("↘ DOCK", EwIconKind.Dock, OnDockElintClick, "Dock Panel", "Return this window to the right-edge drawer.");
+                    return EwUiPrimitives.MakeButton(Translate("↘ DOCK"), EwIconKind.Dock, OnDockElintClick, Translate("Dock Panel"), Translate("Return this window to the right-edge drawer."));
                 default:
-                    return EwUiPrimitives.MakeButton("↘ DOCK", EwIconKind.Dock, OnDockOrbitClick, "Dock Panel", "Return this window to the right-edge drawer.");
+                    return EwUiPrimitives.MakeButton(Translate("↘ DOCK"), EwIconKind.Dock, OnDockOrbitClick, Translate("Dock Panel"), Translate("Return this window to the right-edge drawer."));
             }
         }
 
@@ -2473,19 +2513,19 @@ namespace DynamicEwMod.UI
             }
 
             _diagnosticStatus = attached
-                ? $"Drawer attached (Dock={dockedLabel}, Pinned={pinnedCount}, Hidden={_wasHidden}, Rail={railEdge}@{railX},{railY})"
-                : $"Drawer detached (Pinned={pinnedCount}, Rail={railEdge}@{railX},{railY})";
+                ? string.Format(SPEAR.Core.DiagText.Get("Drawer attached (Dock={0}, Pinned={1}, Hidden={2}, Rail={3}@{4},{5})"), dockedLabel, pinnedCount, SPEAR.Core.DiagText.Flag(_wasHidden), railEdge, railX, railY)
+                : string.Format(SPEAR.Core.DiagText.Get("Drawer detached (Pinned={0}, Rail={1}@{2},{3})"), pinnedCount, railEdge, railX, railY);
         }
 
         private static string DefaultTitle(EwDrawerTab tab)
         {
             switch (tab)
             {
-                case EwDrawerTab.Ew: return "ELECTRONIC WARFARE";
-                case EwDrawerTab.Profile3D: return "3D ELEVATION PROFILE";
-                case EwDrawerTab.Elint: return "ELINT INTERCEPTS";
-                case EwDrawerTab.Orbit: return "RACETRACK ORBIT";
-                default: return "EW";
+                case EwDrawerTab.Ew: return Translate("ELECTRONIC WARFARE");
+                case EwDrawerTab.Profile3D: return Translate("3D ELEVATION PROFILE");
+                case EwDrawerTab.Elint: return Translate("ELINT INTERCEPTS");
+                case EwDrawerTab.Orbit: return Translate("RACETRACK ORBIT");
+                default: return Translate("EW");
             }
         }
 
@@ -2493,11 +2533,11 @@ namespace DynamicEwMod.UI
         {
             switch (tab)
             {
-                case EwDrawerTab.Ew: return "EW";
+                case EwDrawerTab.Ew: return Translate("ew.rail.title", "EW");
                 case EwDrawerTab.Profile3D: return "3D";
-                case EwDrawerTab.Elint: return "ELINT";
-                case EwDrawerTab.Orbit: return "ORBIT";
-                default: return "EW";
+                case EwDrawerTab.Elint: return Translate("ELINT");
+                case EwDrawerTab.Orbit: return Translate("ORBIT");
+                default: return Translate("EW");
             }
         }
 
@@ -2516,10 +2556,10 @@ namespace DynamicEwMod.UI
         private static string GetRailTooltipBody(EwDrawerTab tab, bool enabled, bool pinned)
         {
             if (pinned)
-                return "Pinned floating window — click to re-dock.";
+                return Translate("Pinned floating window — click to re-dock.");
             if (tab == EwDrawerTab.Orbit && !enabled)
-                return "Select a friendly aircraft to configure Racetrack Orbit.";
-            return "Click to open or close docked panel.";
+                return Translate("Select a friendly aircraft to configure Racetrack Orbit.");
+            return Translate("Click to open or close docked panel.");
         }
     }
 }

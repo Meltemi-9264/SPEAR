@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using Noesis;
 using SeaPower;
 using UnityEngine;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -72,7 +73,7 @@ namespace DynamicEwMod.UI
             // Compact subtitle/badge bar for selected platform & radar geometry
             _badgeText = new TextBlock
             {
-                Text = "No Unit Selected",
+                Text = Translate("No Unit Selected"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 10f,
                 FontWeight = FontWeights.SemiBold,
@@ -130,7 +131,7 @@ namespace DynamicEwMod.UI
             }
 
             _lblHorizon = CreateCanvasLabel(bold: false);
-            _lblHorizon.Text = "Radar Horizon (4/3 Earth)";
+            _lblHorizon.Text = Translate("Radar Horizon (4/3 Earth)");
             _lblHorizon.Foreground = GetBrush(Ew3DProfileRenderer.ColHorizonLine);
             _lblHorizon.Visibility = Visibility.Collapsed;
             _overlayCanvas.Children.Add(_lblHorizon);
@@ -175,11 +176,11 @@ namespace DynamicEwMod.UI
             controlsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _autoBtn = EwUiPrimitives.MakeButton(
-                "AUTO",
+                Translate("AUTO"),
                 null,
                 OnAutoRangeClick,
-                "Auto Range Scale",
-                "Automatically fit the horizontal range axis to the selected radar coverage or active jamming geometry.",
+                Translate("Auto Range Scale"),
+                Translate("Automatically fit the horizontal range axis to the selected radar coverage or active jamming geometry."),
                 minWidth: 50f);
             _autoBtnLabel = ExtractLabel(_autoBtn);
             Grid.SetColumn(_autoBtn, 0);
@@ -187,7 +188,7 @@ namespace DynamicEwMod.UI
 
             var rangeLabel = new TextBlock
             {
-                Text = "RANGE",
+                Text = Translate("RANGE"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.Bold,
@@ -225,7 +226,7 @@ namespace DynamicEwMod.UI
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = "AUTO · 40 nm",
+                    Text = Translate("AUTO · 40 nm"),
                     Foreground = EwTheme.SandActive,
                     FontSize = 9.5f,
                     FontWeight = FontWeights.Bold,
@@ -246,15 +247,15 @@ namespace DynamicEwMod.UI
             stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6f, GridUnitType.Pixel) });
             stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
 
-            Border cell1 = MakeTelemetryCell("STATUS", out _cell1Title, out _cell1Value);
+            Border cell1 = MakeTelemetryCell(Translate("STATUS"), out _cell1Title, out _cell1Value);
             Grid.SetColumn(cell1, 0);
             stripGrid.Children.Add(cell1);
 
-            Border cell2 = MakeTelemetryCell("ENVELOPE", out _cell2Title, out _cell2Value);
+            Border cell2 = MakeTelemetryCell(Translate("ENVELOPE"), out _cell2Title, out _cell2Value);
             Grid.SetColumn(cell2, 2);
             stripGrid.Children.Add(cell2);
 
-            Border cell3 = MakeTelemetryCell("GEOMETRY", out _cell3Title, out _cell3Value);
+            Border cell3 = MakeTelemetryCell(Translate("GEOMETRY"), out _cell3Title, out _cell3Value);
             Grid.SetColumn(cell3, 4);
             stripGrid.Children.Add(cell3);
 
@@ -417,20 +418,20 @@ namespace DynamicEwMod.UI
             // Side labels (Y-flip: Noesis Canvas.Top = CanvasH - 1 - texY)
             if (_renderer.IsPlayerUnit)
             {
-                PlaceCanvasLabel(_lblLeftSide, Ew3DProfileRenderer.PlotLeft + 6f, Ew3DProfileRenderer.PlotTop - 2f, "HOSTILE", Ew3DProfileRenderer.ColRed, alignRight: false);
-                PlaceCanvasLabel(_lblRightSide, Ew3DProfileRenderer.PlotRight - 4f, Ew3DProfileRenderer.PlotTop - 2f, "OWN", Ew3DProfileRenderer.ColCyan, alignRight: true);
+                PlaceCanvasLabel(_lblLeftSide, Ew3DProfileRenderer.PlotLeft + 6f, Ew3DProfileRenderer.PlotTop - 2f, Translate("HOSTILE"), Ew3DProfileRenderer.ColRed, alignRight: false);
+                PlaceCanvasLabel(_lblRightSide, Ew3DProfileRenderer.PlotRight - 4f, Ew3DProfileRenderer.PlotTop - 2f, Translate("OWN"), Ew3DProfileRenderer.ColCyan, alignRight: true);
             }
             else
             {
-                PlaceCanvasLabel(_lblLeftSide, Ew3DProfileRenderer.PlotLeft + 6f, Ew3DProfileRenderer.PlotTop - 2f, "HOSTILE", Ew3DProfileRenderer.ColCyan, alignRight: false);
-                PlaceCanvasLabel(_lblRightSide, Ew3DProfileRenderer.PlotRight - 4f, Ew3DProfileRenderer.PlotTop - 2f, "OWN", Ew3DProfileRenderer.ColRed, alignRight: true);
+                PlaceCanvasLabel(_lblLeftSide, Ew3DProfileRenderer.PlotLeft + 6f, Ew3DProfileRenderer.PlotTop - 2f, Translate("HOSTILE"), Ew3DProfileRenderer.ColCyan, alignRight: false);
+                PlaceCanvasLabel(_lblRightSide, Ew3DProfileRenderer.PlotRight - 4f, Ew3DProfileRenderer.PlotTop - 2f, Translate("OWN"), Ew3DProfileRenderer.ColRed, alignRight: true);
             }
 
             // Altitude ticks
             for (int g = 0; g <= 4; g++)
             {
                 int texY = Ew3DProfileRenderer.PlotBottom + (int)((Ew3DProfileRenderer.PlotTop - Ew3DProfileRenderer.PlotBottom) * (g / 4f));
-                string altLbl = g == 0 ? "Sea" : $"{(_renderer.AxisMaxFt * (g / 4f)) / 1000f:0}k";
+                string altLbl = g == 0 ? Translate("Sea") : string.Format(Translate("{0:0}k"), (_renderer.AxisMaxFt * (g / 4f)) / 1000f);
                 PlaceCanvasLabel(_altTicks[g], Ew3DProfileRenderer.PlotLeft - 6f, texY + 6f, altLbl, Ew3DProfileRenderer.ColTextMuted, alignRight: true, boxWidth: Ew3DProfileRenderer.PlotLeft - 6f);
             }
 
@@ -438,7 +439,7 @@ namespace DynamicEwMod.UI
             for (int r = 0; r <= 4; r++)
             {
                 int texX = Ew3DProfileRenderer.XZero - (int)(Ew3DProfileRenderer.PlotSpanX * (r / 4f));
-                string nmLbl = $"{(_renderer.AxisMaxNm * (r / 4f)):0} nm";
+                string nmLbl = string.Format(Translate("{0:0} nm"), (_renderer.AxisMaxNm * (r / 4f)));
                 PlaceCanvasLabel(_rangeTicks[r], texX - 16f, Ew3DProfileRenderer.PlotBottom - 5f, nmLbl, Ew3DProfileRenderer.ColTextMuted, alignRight: false);
             }
 
@@ -446,7 +447,7 @@ namespace DynamicEwMod.UI
             if (_renderer.HasHorizonLabel)
             {
                 _lblHorizon.Visibility = Visibility.Visible;
-                PlaceCanvasLabel(_lblHorizon, _renderer.HorizonLabelX, _renderer.HorizonLabelY, "Radar Horizon (4/3 Earth)", Ew3DProfileRenderer.ColHorizonLine, alignRight: false);
+                PlaceCanvasLabel(_lblHorizon, _renderer.HorizonLabelX, _renderer.HorizonLabelY, Translate("Radar Horizon (4/3 Earth)"), Ew3DProfileRenderer.ColHorizonLine, alignRight: false);
             }
             else
             {
@@ -486,14 +487,14 @@ namespace DynamicEwMod.UI
                 _updatingSlider = false;
             }
 
-            string pillText = isAuto ? $"AUTO · {_renderer.AxisMaxNm:0} nm" : $"{_renderer.AxisMaxNm:0} nm";
+            string pillText = isAuto ? string.Format(Translate("AUTO · {0:0} nm"), _renderer.AxisMaxNm) : string.Format(Translate("{0:0} nm"), _renderer.AxisMaxNm);
             SetText(_rangePillText, pillText);
             _rangePillText.Foreground = isAuto ? EwTheme.SandActive : EwTheme.TextLight;
 
             // 3-cell telemetry strip
-            SetCell(_cell1Title, _cell1Value, "STATUS", _renderer.Cell1Label, _renderer.Cell1Value, _renderer.Cell1Color);
-            SetCell(_cell2Title, _cell2Value, "ENVELOPE", _renderer.Cell2Label, _renderer.Cell2Value, _renderer.Cell2Color);
-            SetCell(_cell3Title, _cell3Value, "GEOMETRY", _renderer.Cell3Label, _renderer.Cell3Value, _renderer.Cell3Color);
+            SetCell(_cell1Title, _cell1Value, Translate("STATUS"), _renderer.Cell1Label, _renderer.Cell1Value, _renderer.Cell1Color);
+            SetCell(_cell2Title, _cell2Value, Translate("ENVELOPE"), _renderer.Cell2Label, _renderer.Cell2Value, _renderer.Cell2Color);
+            SetCell(_cell3Title, _cell3Value, Translate("GEOMETRY"), _renderer.Cell3Label, _renderer.Cell3Value, _renderer.Cell3Color);
         }
 
         private void PlaceCanvasLabel(TextBlock tb, float texX, float texY, string text, Color32 col, bool alignRight, float boxWidth = 0f)

@@ -9,6 +9,7 @@ using SeaPower;
 using UnityEngine;
 using Report = DynamicEwMod.State.EwPassiveIntercepts.Contact;
 using Record = DynamicEwMod.State.ElintJournalStore.Record;
+using static DynamicEwMod.UI.EwText;
 
 namespace DynamicEwMod.UI
 {
@@ -179,7 +180,7 @@ namespace DynamicEwMod.UI
                 Visibility = Visibility.Collapsed,
                 Child = new TextBlock
                 {
-                    Text = "Select a friendly unit",
+                    Text = Translate("Select a friendly unit"),
                     Foreground = EwTheme.TextMuted,
                     FontSize = 11f,
                     FontWeight = FontWeights.SemiBold,
@@ -215,22 +216,22 @@ namespace DynamicEwMod.UI
             };
 
             _liveBtn = EwUiPrimitives.MakeButton(
-                "LIVE", EwIconKind.Listen, () => SetFilterMode(JournalView.Live),
-                "Live Intercepts", "Show currently radiating emitters and active warning rows.", minWidth: 58f);
+                Translate("LIVE"), EwIconKind.Listen, () => SetFilterMode(JournalView.Live),
+                Translate("Live Intercepts"), Translate("Show currently radiating emitters and active warning rows."), minWidth: 58f);
             ExtractButtonParts(_liveBtn, out _liveBtnLabel, out _liveBtnIcon);
             _liveBtn.Margin = new Thickness(0f, 0f, 3f, 0f);
             filterStrip.Children.Add(_liveBtn);
 
             _histBtn = EwUiPrimitives.MakeButton(
-                "HIST", EwIconKind.Clock, () => SetFilterMode(JournalView.History),
-                "History (Silent)", "Show previously heard emitters that are currently silent.", minWidth: 58f);
+                Translate("HIST"), EwIconKind.Clock, () => SetFilterMode(JournalView.History),
+                Translate("History (Silent)"), Translate("Show previously heard emitters that are currently silent."), minWidth: 58f);
             ExtractButtonParts(_histBtn, out _histBtnLabel, out _histBtnIcon);
             _histBtn.Margin = new Thickness(0f, 0f, 3f, 0f);
             filterStrip.Children.Add(_histBtn);
 
             _allBtn = EwUiPrimitives.MakeButton(
-                "ALL", EwIconKind.Layers, () => SetFilterMode(JournalView.All),
-                "All Intercepts", "Show both live and silent emitter records.", minWidth: 54f);
+                Translate("ALL"), EwIconKind.Layers, () => SetFilterMode(JournalView.All),
+                Translate("All Intercepts"), Translate("Show both live and silent emitter records."), minWidth: 54f);
             ExtractButtonParts(_allBtn, out _allBtnLabel, out _allBtnIcon);
             _allBtn.Margin = new Thickness(0f, 0f, 10f, 0f);
             filterStrip.Children.Add(_allBtn);
@@ -245,8 +246,8 @@ namespace DynamicEwMod.UI
             });
 
             _alertBtn = EwUiPrimitives.MakeButton(
-                "ALRT", EwIconKind.Warn, ToggleAlertsOnly,
-                "Warnings Only", "Filter to LOCK, LAUNCH, PITBULL, and MAWS rows only.", minWidth: 58f);
+                Translate("ALRT"), EwIconKind.Warn, ToggleAlertsOnly,
+                Translate("Warnings Only"), Translate("Filter to LOCK, LAUNCH, PITBULL, and MAWS rows only."), minWidth: 58f);
             ExtractButtonParts(_alertBtn, out _alertBtnLabel, out _alertBtnIcon);
             filterStrip.Children.Add(_alertBtn);
 
@@ -254,7 +255,7 @@ namespace DynamicEwMod.UI
 
             _summaryPill = EwUiPrimitives.MakeLcdStrip(new TextBlock
             {
-                Text = "No receiver",
+                Text = Translate("No receiver"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 FontWeight = FontWeights.SemiBold,
@@ -296,7 +297,7 @@ namespace DynamicEwMod.UI
 
             _emptyText = new TextBlock
             {
-                Text = "No live reports",
+                Text = Translate("No live reports"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 10f,
                 Margin = new Thickness(10f, 10f, 10f, 10f),
@@ -463,17 +464,17 @@ namespace DynamicEwMod.UI
             EwPillTone summaryTone;
             if (!receiver && hasMaws)
             {
-                summaryText = maws > 0 ? $"MAWS active · {maws} MAWS" : "MAWS active · No plume";
+                summaryText = maws > 0 ? string.Format(Translate("MAWS active · {0} MAWS"), maws) : Translate("MAWS active · No plume");
                 summaryTone = maws > 0 ? EwPillTone.Bad : EwPillTone.Ok;
             }
             else if (!receiver)
             {
-                summaryText = "No receiver";
+                summaryText = Translate("No receiver");
                 summaryTone = EwPillTone.Neutral;
             }
             else if (!active)
             {
-                summaryText = "Receiver inactive";
+                summaryText = Translate("Receiver inactive");
                 summaryTone = EwPillTone.Neutral;
             }
             else
@@ -658,7 +659,7 @@ namespace DynamicEwMod.UI
                 ResolveMapTarget(c.Host, fix, out string fixLabel, out int trackId, out bool hasMapTarget, out GeoPosition mapGeo);
                 string idText = c.WarningOnly
                     ? "RWR"
-                    : (c.Classified ? (trackId > 0 ? trackId.ToString() : "Known") : $"{(int)(100 * c.Progress)}%");
+                    : (c.Classified ? (trackId > 0 ? trackId.ToString() : Translate("Known")) : $"{(int)(100 * c.Progress)}%");
                 string bearingText = $"{(int)Math.Round(c.Bearing) % 360:000}°";
                 if (c.WarningOnly && c.Emitter is SensorSystemRadar wr &&
                     EwWarningManager.TryGetRadarWarning(unit, wr, out float qBrg, out float qRes, out _))
@@ -758,7 +759,7 @@ namespace DynamicEwMod.UI
                 bool isShared = c.Source == SourceKind.SharedFix;
                 ResolveMapTarget(host, isShared, out string fixLabel, out int trackId, out bool hasMapTarget, out GeoPosition mapGeo);
                 string idText = c.Classified
-                    ? (trackId > 0 ? trackId.ToString() : "Known")
+                    ? (trackId > 0 ? trackId.ToString() : Translate("Known"))
                     : (c.WarningOnly ? "RWR" : $"{(int)(100 * c.Progress)}%");
 
                 _entries.Add(new RowEntry
@@ -787,12 +788,12 @@ namespace DynamicEwMod.UI
 
             Record record = _journal?.Find(key);
             string status = silent
-                ? (record != null ? $"Silent · Last heard {FormatClock(record.LastHeard)} · Last report above" : "Silent")
-                : "Live";
+                ? (record != null ? string.Format(Translate("Silent · Last heard {0} · Last report above"), FormatClock(record.LastHeard)) : Translate("Silent"))
+                : Translate("Live");
             if (record != null && record.Pinned)
-                status += "   [PIN]";
+                status += Translate("   [PIN]");
             if (!string.IsNullOrEmpty(record?.PersonalLabel))
-                status += "   My label · " + record.PersonalLabel;
+                status += Translate("   My label · ") + record.PersonalLabel;
             return status;
         }
 
@@ -801,12 +802,12 @@ namespace DynamicEwMod.UI
             if (_entries.Count == 0)
             {
                 string msg = _alertsOnly
-                    ? "No emitter-linked warnings"
+                    ? Translate("No emitter-linked warnings")
                     : _view == JournalView.Live
-                        ? "No live reports"
+                        ? Translate("No live reports")
                         : _view == JournalView.History
-                            ? "No silent reports"
-                            : "No reports";
+                            ? Translate("No silent reports")
+                            : Translate("No reports");
                 SetText(_emptyText, msg);
                 if (_emptyText.Visibility != Visibility.Visible)
                     _emptyText.Visibility = Visibility.Visible;
@@ -964,7 +965,7 @@ namespace DynamicEwMod.UI
             fixStack.Children.Add(row.FixIcon);
             row.FixText = new TextBlock
             {
-                Text = "Bearing only",
+                Text = Translate("Bearing only"),
                 FontSize = 9.5f,
                 Foreground = EwTheme.TextMuted,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1067,7 +1068,7 @@ namespace DynamicEwMod.UI
             if (silentChanged || !string.Equals(row.BoundEmitter, entry.Emitter, StringComparison.Ordinal))
             {
                 row.BoundEmitter = entry.Emitter;
-                SetText(row.EmitterText, entry.Emitter);
+                SetText(row.EmitterText, FormatEmitter(entry.Emitter));
             }
             if (!ReferenceEquals(row.EmitterText.Foreground, textBrush))
                 row.EmitterText.Foreground = textBrush;
@@ -1101,7 +1102,7 @@ namespace DynamicEwMod.UI
             {
                 row.BoundState = entry.State;
                 row.BoundStateTone = stateTone;
-                EwUiPrimitives.SetPill(row.StatePill, row.StatePillText, entry.State, stateTone);
+                EwUiPrimitives.SetPill(row.StatePill, row.StatePillText, Translate(entry.State), stateTone);
             }
 
             int bars = EwElintSummary.StrengthBars(entry.Strength);
@@ -1109,7 +1110,7 @@ namespace DynamicEwMod.UI
             {
                 row.BoundStrength = entry.Strength;
                 row.BoundBars = bars;
-                SetText(row.SignalText, entry.Strength ?? "—");
+                SetText(row.SignalText, Translate(entry.Strength) ?? "—");
                 Brush activeBrush = bars <= 1
                     ? EwTheme.RedFg
                     : (bars == 2 ? EwTheme.SandActive : EwTheme.GreenFg);
@@ -1124,7 +1125,7 @@ namespace DynamicEwMod.UI
             row.BoundMapTargetGeo = entry.MapTargetGeo;
 
             string nextFixLabel = string.IsNullOrEmpty(entry.FixLabel)
-                ? (entry.SharedFix ? "Shared fix" : "Bearing only")
+                ? (entry.SharedFix ? Translate("Shared fix") : Translate("Bearing only"))
                 : entry.FixLabel;
 
             if (firstBind || row.BoundSharedFix != entry.SharedFix || !string.Equals(row.BoundFixLabel, nextFixLabel, StringComparison.Ordinal) || silentChanged)
@@ -1228,13 +1229,13 @@ namespace DynamicEwMod.UI
                 _detailsPanel.Visibility = Visibility.Visible;
 
             ElintObservation c = record.Snapshot;
-            string source = c.Source == SourceKind.SharedFix ? "Shared fix" : "Local";
-            SetText(_firstText, $"First heard {FormatClock(record.FirstHeard)}  ·  {(_journal.IsLive(record) ? "Live" : "Silent")}");
-            SetText(_lastHeardText, $"Last heard {FormatClock(record.LastHeard)}  ·  {FormatClock(missionNow - record.LastHeard)} ago");
-            SetText(_reporterText, $"Reporter  {c.ReporterName}  ·  {source}");
-            SetText(_platformText, "Platform  " + (c.PlatformLabel ?? "Unknown"));
+            string source = c.Source == SourceKind.SharedFix ? Translate("Shared fix") : Translate("Local");
+            SetText(_firstText, string.Format(Translate("First heard {0}  ·  {1}"), FormatClock(record.FirstHeard), _journal.IsLive(record) ? Translate("Live") : Translate("Silent")));
+            SetText(_lastHeardText, string.Format(Translate("Last heard {0}  ·  {1} ago"), FormatClock(record.LastHeard), FormatClock(missionNow - record.LastHeard)));
+            SetText(_reporterText, string.Format(Translate("Reporter  {0}  ·  {1}"), c.ReporterName, source));
+            SetText(_platformText, Translate("Platform  ") + (c.PlatformLabel ?? Translate("Unknown")));
 
-            SetText(_pinBtnLabel, record.Pinned ? "UNPIN" : "PIN");
+            SetText(_pinBtnLabel, record.Pinned ? Translate("UNPIN") : Translate("PIN"));
             EwUiPrimitives.SetButtonState(
                 _pinBtn,
                 record.Pinned ? EwButtonTone.SandActive : EwButtonTone.Inactive,
@@ -1277,11 +1278,11 @@ namespace DynamicEwMod.UI
                     var e = record.EventAt(eventCount - 1 - i);
                     string label = e.Kind switch
                     {
-                        JournalEvent.StateChanged => e.State,
-                        JournalEvent.SharedFix => "Shared fix",
-                        JournalEvent.Detected => "Detected · " + e.State,
-                        JournalEvent.Reacquired => "Reacquired · " + e.State,
-                        _ => "Classified"
+                        JournalEvent.StateChanged => Translate(e.State),
+                        JournalEvent.SharedFix => Translate("Shared fix"),
+                        JournalEvent.Detected => Translate("Detected · ") + Translate(e.State),
+                        JournalEvent.Reacquired => Translate("Reacquired · ") + Translate(e.State),
+                        _ => Translate("Classified")
                     };
                     SetText(tb, $"{FormatClock(e.Time)}  {label}");
                     if (tb.Visibility != Visibility.Visible)
@@ -1438,7 +1439,7 @@ namespace DynamicEwMod.UI
             };
             AddTableColumns(grid);
 
-            string[] headers = { "Emitter", "ID", "Brg", "Bnd", "St", "Sig", "Fix" };
+            string[] headers = { Translate("Emitter"), Translate("ID"), Translate("Brg"), Translate("Bnd"), Translate("St"), Translate("Sig"), Translate("Fix") };
             for (int i = 0; i < headers.Length; i++)
             {
                 var tb = new TextBlock
@@ -1490,7 +1491,7 @@ namespace DynamicEwMod.UI
             titleStack.Children.Add(clockIcon);
             titleStack.Children.Add(new TextBlock
             {
-                Text = "Timeline & Notes",
+                Text = Translate("Timeline & Notes"),
                 Foreground = EwTheme.TextLight,
                 FontSize = 10.5f,
                 FontWeight = FontWeights.Bold,
@@ -1500,16 +1501,16 @@ namespace DynamicEwMod.UI
             headerGrid.Children.Add(titleStack);
 
             pinBtn = EwUiPrimitives.MakeButton(
-                "PIN", EwIconKind.Pin, OnPinClick,
-                "Pin Record", "Keep this emitter record pinned at the top of the table and protected from eviction.", minWidth: 58f);
+                Translate("PIN"), EwIconKind.Pin, OnPinClick,
+                Translate("Pin Record"), Translate("Keep this emitter record pinned at the top of the table and protected from eviction."), minWidth: 58f);
             ExtractButtonParts(pinBtn, out pinBtnLabel, out pinBtnIcon);
             pinBtn.Margin = new Thickness(0f, 0f, 4f, 0f);
             Grid.SetColumn(pinBtn, 1);
             headerGrid.Children.Add(pinBtn);
 
             Button closeBtn = EwUiPrimitives.MakeButton(
-                "CLOSE", null, () => SelectRow(0),
-                "Close Details", "Collapse the Timeline & Notes panel.", minWidth: 52f);
+                Translate("CLOSE"), null, () => SelectRow(0),
+                Translate("Close Details"), Translate("Collapse the Timeline & Notes panel."), minWidth: 52f);
             Grid.SetColumn(closeBtn, 2);
             headerGrid.Children.Add(closeBtn);
 
@@ -1549,7 +1550,7 @@ namespace DynamicEwMod.UI
 
             var lblLabel = new TextBlock
             {
-                Text = "Personal label",
+                Text = Translate("Personal label"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1568,7 +1569,7 @@ namespace DynamicEwMod.UI
 
             var noteLabel = new TextBlock
             {
-                Text = "My note",
+                Text = Translate("My note"),
                 Foreground = EwTheme.TextMuted,
                 FontSize = 9.5f,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1724,7 +1725,7 @@ namespace DynamicEwMod.UI
             out bool hasMapTarget,
             out GeoPosition mapGeo)
         {
-            fixLabel = hasSharedFix ? "Shared fix" : "Bearing only";
+            fixLabel = hasSharedFix ? Translate("Shared fix") : Translate("Bearing only");
             trackId = 0;
             hasMapTarget = false;
             mapGeo = default;
@@ -1740,7 +1741,7 @@ namespace DynamicEwMod.UI
                 trackId = veh.Id;
                 mapGeo = veh.PositionEstimate.Value.Item1;
                 hasMapTarget = true;
-                fixLabel = hasSharedFix ? "Shared fix" : "Tracked";
+                fixLabel = hasSharedFix ? Translate("Shared fix") : Translate("Tracked");
                 return;
             }
 
@@ -1748,7 +1749,7 @@ namespace DynamicEwMod.UI
             {
                 mapGeo = triFix.FixGeo;
                 hasMapTarget = true;
-                fixLabel = "Shared fix";
+                fixLabel = Translate("Shared fix");
             }
         }
 

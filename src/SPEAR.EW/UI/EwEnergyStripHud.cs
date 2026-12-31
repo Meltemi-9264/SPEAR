@@ -89,7 +89,7 @@ namespace DynamicEwMod.UI
             float h = 22f;
 
             // Cell 1: FLEET macro radar mode
-            string macroLabel = $"FLEET: [{ShortMode(EwUnitStateManager.MacroRadarMode)}]";
+            string macroLabel = string.Format(EwText.Translate("FLEET: [{0}]"), ShortMode(EwUnitStateManager.MacroRadarMode));
             GUIStyle macroStyle = EwUnitStateManager.MacroRadarMode == RadarEnergyMode.Balanced
                 ? EwGuiStyles.BtnNormal
                 : EwGuiStyles.BtnActiveAmber;
@@ -104,14 +104,14 @@ namespace DynamicEwMod.UI
             GUIStyle unitStyle = EwGuiStyles.BtnNormal;
             if (selected == null)
             {
-                unitCellText = "UNIT: [NONE]";
+                unitCellText = EwText.Translate("UNIT: [NONE]");
                 unitStyle = EwGuiStyles.BtnMuted;
             }
             else
             {
-                string unitName = Truncate(selected.DisplayNameShort ?? "UNIT", 10);
+                string unitName = Truncate(selected.DisplayNameShort ?? EwText.Translate("UNIT"), 10);
                 RadarEnergyMode domMode = GetDominantSteerableMode(selected, out bool anySteerable);
-                string modeStr = anySteerable ? LongMode(domMode) : "FIXED";
+                string modeStr = anySteerable ? LongMode(domMode) : EwText.Translate("FIXED");
                 string arrow = _flyoutOpen ? "▼" : "▲";
                 unitCellText = $"{unitName}: [{modeStr} {arrow}]";
                 if (anySteerable && domMode != RadarEnergyMode.Balanced)
@@ -127,7 +127,7 @@ namespace DynamicEwMod.UI
             JammerEnergyMode jamMode = selected != null
                 ? EwUnitStateManager.GetEffectiveJammerMode(selected)
                 : EwUnitStateManager.MacroJammerMode;
-            string jamLabel = $"JAM: [{(jamMode == JammerEnergyMode.Wide ? "WIDE" : "SPOT")}]";
+            string jamLabel = string.Format(EwText.Translate("JAM: [{0}]"), jamMode == JammerEnergyMode.Wide ? EwText.Translate("WIDE") : EwText.Translate("SPOT"));
             GUIStyle jamStyle = jamMode == JammerEnergyMode.Spot ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal;
             if (GUI.Button(new Rect(x, y, 108f, h), jamLabel, jamStyle))
             {
@@ -152,8 +152,8 @@ namespace DynamicEwMod.UI
                 selTel.HasCurrentEmi(now);
 
             string alertLabel = jamCount > 0
-                ? $"[! {jamCount} JAMMED]"
-                : (hasAnyEmi ? "[! EMI WARN]" : "[EW CLEAR]");
+                ? string.Format(EwText.Translate("[! {0} JAMMED]"), jamCount)
+                : (hasAnyEmi ? EwText.Translate("[! EMI WARN]") : EwText.Translate("[EW CLEAR]"));
             GUIStyle alertStyle = (jamCount > 0 || hasAnyEmi) ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnMuted;
             if (GUI.Button(new Rect(x, y, 112f, h), alertLabel, alertStyle))
             {
@@ -198,7 +198,7 @@ namespace DynamicEwMod.UI
             GUI.DrawTexture(hdrRect, EwGuiStyles.TexHeaderBg);
 
             SPEAR.Game.SpearBrandIcon.DrawImGuiIcon(new Rect(flyX + 6f, flyY + 5f, 14f, 14f), color: true);
-            string hdrTitle = selected != null ? Truncate(selected.DisplayNameShort ?? "UNIT", 16) : "NO PLAYER UNIT";
+            string hdrTitle = selected != null ? Truncate(selected.DisplayNameShort ?? EwText.Translate("UNIT"), 16) : EwText.Translate("NO PLAYER UNIT");
             GUI.Label(new Rect(flyX + 24f, flyY + 2f, 154f, 22f), hdrTitle, EwGuiStyles.LabelHeader);
 
             // [< N! >] jammed-unit quick-picker
@@ -217,7 +217,7 @@ namespace DynamicEwMod.UI
             float curY = flyY + 29f;
             if (selected == null || selected._obp == null)
             {
-                GUI.Label(new Rect(flyX + 8f, curY, flyW - 16f, 20f), "Select a friendly ship or aircraft.", EwGuiStyles.LabelMuted);
+                GUI.Label(new Rect(flyX + 8f, curY, flyW - 16f, 20f), EwText.Translate("Select a friendly ship or aircraft."), EwGuiStyles.LabelMuted);
                 return;
             }
 
@@ -243,18 +243,18 @@ namespace DynamicEwMod.UI
             {
                 JammerEnergyMode jMode = EwUnitStateManager.GetEffectiveJammerMode(selected);
                 EwMultiPodAndSurgeManager.GetThermalState(selected, out float heat, out bool isSurging, out bool isOverheated);
-                GUI.Label(new Rect(flyX + 8f, curY, 64f, 20f), "JAMMER:", EwGuiStyles.LabelText);
-                if (GUI.Button(new Rect(flyX + 74f, curY, 54f, 20f), "WIDE", jMode == JammerEnergyMode.Wide ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
+                GUI.Label(new Rect(flyX + 8f, curY, 64f, 20f), EwText.Translate("JAMMER:"), EwGuiStyles.LabelText);
+                if (GUI.Button(new Rect(flyX + 74f, curY, 54f, 20f), EwText.Translate("WIDE"), jMode == JammerEnergyMode.Wide ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
                 {
                     EwAutoCrewManager.OnPlayerManualControl(selected, AutoEwKnob.JammerFocusAndMode);
                     EwUnitStateManager.SetPerUnitJammerOverride(selected, JammerEnergyMode.Wide);
                 }
-                if (GUI.Button(new Rect(flyX + 131f, curY, 54f, 20f), "SPOT", jMode == JammerEnergyMode.Spot ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
+                if (GUI.Button(new Rect(flyX + 131f, curY, 54f, 20f), EwText.Translate("SPOT"), jMode == JammerEnergyMode.Spot ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
                 {
                     EwAutoCrewManager.OnPlayerManualControl(selected, AutoEwKnob.JammerFocusAndMode);
                     EwUnitStateManager.SetPerUnitJammerOverride(selected, JammerEnergyMode.Spot);
                 }
-                string surgeTxt = isOverheated ? $"COOL {(int)(heat * 100f)}%" : (isSurging ? $"SRG {(int)(heat * 100f)}%" : "SURGE");
+                string surgeTxt = isOverheated ? string.Format(EwText.Translate("COOL {0}%"), (int)(heat * 100f)) : (isSurging ? string.Format(EwText.Translate("SRG {0}%"), (int)(heat * 100f)) : EwText.Translate("SURGE"));
                 GUIStyle surgeStyle = isSurging ? EwGuiStyles.BtnActiveAmber : (isOverheated ? EwGuiStyles.BtnMuted : EwGuiStyles.BtnNormal);
                 if (GUI.Button(new Rect(flyX + 188f, curY, 90f, 20f), surgeTxt, surgeStyle) && !isOverheated)
                 {
@@ -268,7 +268,7 @@ namespace DynamicEwMod.UI
             {
                 GUI.Label(
                     new Rect(flyX + 8f, curY, flyW - 16f, 18f),
-                    $"EMI: {Truncate(selTel.EmiSourceName, 12)} -> {Truncate(selTel.EmiVictimRadarName, 10)} (-{selTel.WorstEmiLossPct:0}%)",
+                    string.Format(EwText.Translate("EMI: {0} -> {1} (-{2:0}%)"), Truncate(selTel.EmiSourceName, 12), Truncate(selTel.EmiVictimRadarName, 10), selTel.WorstEmiLossPct),
                     EwGuiStyles.LabelAmber);
                 curY += 20f;
             }
@@ -276,12 +276,12 @@ namespace DynamicEwMod.UI
             // Trade-off readout footer
             RadarEnergyMode domMode = GetDominantSteerableMode(selected, out bool anySteer);
             string readout = !anySteer
-                ? "FIXED MECHANICAL DISH (NO STEER)"
+                ? EwText.Translate("FIXED MECHANICAL DISH (NO STEER)")
                 : domMode switch
                 {
-                    RadarEnergyMode.BurnThrough => "+34% BURN | -30% FLANK | +50% ESM",
-                    RadarEnergyMode.Lpi => "-22% RANGE | -45% ESM",
-                    _ => "BALANCED: NOMINAL 100%"
+                    RadarEnergyMode.BurnThrough => EwText.Translate("+34% BURN | -30% FLANK | +50% ESM"),
+                    RadarEnergyMode.Lpi => EwText.Translate("-22% RANGE | -45% ESM"),
+                    _ => EwText.Translate("BALANCED: NOMINAL 100%")
                 };
             GUI.Label(new Rect(flyX + 8f, curY, flyW - 16f, 20f), readout, EwGuiStyles.LabelAmber);
         }
@@ -298,12 +298,12 @@ namespace DynamicEwMod.UI
                 ? meta.Profile
                 : RadarEwProfile.FromTier(RadarEccmTier.Monopulse, SPEAR.Core.EwDbCompat.JamResistanceDbToLegacy(radar._radar._rp._jamResistanceDb));
 
-            string rName = Truncate(radar.DisplayName.Value ?? radar._systemName ?? "RADAR", 13);
+            string rName = Truncate(radar.DisplayName.Value ?? radar._systemName ?? EwText.Translate("RADAR"), 13);
             GUI.Label(new Rect(flyX + 8f, curY, 100f, 20f), rName, EwGuiStyles.LabelText);
 
             if (!profile.CanElectronicSteer)
             {
-                GUI.Label(new Rect(flyX + 110f, curY, 166f, 20f), $"[FIXED {profile.Tier}]", EwGuiStyles.LabelMuted);
+                GUI.Label(new Rect(flyX + 110f, curY, 166f, 20f), string.Format(EwText.Translate("[FIXED {0}]"), EwText.Translate(profile.Tier.ToString())), EwGuiStyles.LabelMuted);
             }
             else
             {
@@ -314,13 +314,13 @@ namespace DynamicEwMod.UI
                     EwUnitStateManager.SetPerRadarOverride(unit, radar, RadarEnergyMode.Lpi);
                 }
 
-                if (GUI.Button(new Rect(flyX + 165f, curY, 52f, 20f), "BAL", mode == RadarEnergyMode.Balanced ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
+                if (GUI.Button(new Rect(flyX + 165f, curY, 52f, 20f), EwText.Translate("BAL"), mode == RadarEnergyMode.Balanced ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
                 {
                     EwAutoCrewManager.OnPlayerManualControl(unit, AutoEwKnob.RadarPosture);
                     EwUnitStateManager.SetPerRadarOverride(unit, radar, RadarEnergyMode.Balanced);
                 }
 
-                if (GUI.Button(new Rect(flyX + 220f, curY, 56f, 20f), "BURN", mode == RadarEnergyMode.BurnThrough ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
+                if (GUI.Button(new Rect(flyX + 220f, curY, 56f, 20f), EwText.Translate("BURN"), mode == RadarEnergyMode.BurnThrough ? EwGuiStyles.BtnActiveAmber : EwGuiStyles.BtnNormal))
                 {
                     EwAutoCrewManager.OnPlayerManualControl(unit, AutoEwKnob.RadarPosture);
                     EwUnitStateManager.SetPerRadarOverride(unit, radar, RadarEnergyMode.BurnThrough);
@@ -390,15 +390,15 @@ namespace DynamicEwMod.UI
         private static string ShortMode(RadarEnergyMode m) => m switch
         {
             RadarEnergyMode.Lpi => "LPI",
-            RadarEnergyMode.BurnThrough => "BURN",
-            _ => "BAL"
+            RadarEnergyMode.BurnThrough => EwText.Translate("BURN"),
+            _ => EwText.Translate("BAL")
         };
 
         private static string LongMode(RadarEnergyMode m) => m switch
         {
             RadarEnergyMode.Lpi => "LPI",
-            RadarEnergyMode.BurnThrough => "BURN-THRU",
-            _ => "BALANCED"
+            RadarEnergyMode.BurnThrough => EwText.Translate("BURN-THRU"),
+            _ => EwText.Translate("BALANCED")
         };
 
         private static string Truncate(string s, int maxLen)
