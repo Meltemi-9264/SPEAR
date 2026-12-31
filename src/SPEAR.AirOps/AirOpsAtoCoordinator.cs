@@ -95,6 +95,8 @@ namespace SPEAR.AirOps
         private static readonly List<ObjectBase> _scratchCandidates = new List<ObjectBase>(32);
         private static readonly List<ObjectBase> _scratchCluster = new List<ObjectBase>(16);
         private static readonly List<int> _scratchClusterUids = new List<int>(16);
+        private static readonly List<float> _scratchClusterSamNm = new List<float>(16);
+        private static readonly List<Vector3> _scratchClusterPos = new List<Vector3>(16);
         private static readonly List<int> _bestClusterUids = new List<int>(16);
         private static readonly List<ObjectBase> _scratchBases = new List<ObjectBase>(16);
         private static readonly List<BaseEval> _scratchBaseEvals = new List<BaseEval>(16);
@@ -291,6 +293,8 @@ namespace SPEAR.AirOps
             _scratchCandidates.Clear();
             _scratchCluster.Clear();
             _scratchClusterUids.Clear();
+            _scratchClusterSamNm.Clear();
+            _scratchClusterPos.Clear();
             _scratchBases.Clear();
             _scratchBaseEvals.Clear();
 
@@ -606,6 +610,8 @@ namespace SPEAR.AirOps
                     tag.IsMultiAxisPackage = isMultiAxis;
                     tag.AssignedTankerUid = assignedForwardTankerUid;
                     tag.PlannedWeaponFlightSec = ev.ChosenWeaponFlightSec;
+                    tag.PlannedStandoffNm = ev.ChosenStandoffNm;
+                    tag.PlannedCruiseSpeedKt = ev.ChosenCruiseKt;
                     tag.PreferredLoadoutName = ev.ChosenLoadoutName ?? string.Empty;
                     tag.PlannedMainWingCount = totalWings;
                 }
@@ -741,41 +747,71 @@ namespace SPEAR.AirOps
             maxSamRangeNm = 0f;
             clusterKey = seed.UniqueID;
 
+            // Option A CVBG screen + HVU clustering: transitively merge hostile units of the same
+            // taskforce whenever they sit within 25 nmi OR either ship's static known SAM umbrella
+            // covers the other's plotted position (e.g., Bunker Hill 90 nmi <-> Forrestal 88 nmi).
             _scratchCluster.Clear();
             _scratchClusterUids.Clear();
+            _scratchClusterSamNm.Clear();
+            _scratchClusterPos.Clear();
+
+            AirOpsSamThreatTier seedTier = AirOpsSamThreatTier.None;
+            float seedSamNm = 0f;
+            EvaluateContactSamThreat(seed, seedTrack, ref seedTier, ref seedSamNm);
+
             _scratchCluster.Add(seed);
             _scratchClusterUids.Add(seed.UniqueID);
-            EvaluateContactSamThreat(seed, seedTrack, ref maxTier, ref maxSamRangeNm);
+            _scratchClusterSamNm.Add(seedSamNm);
+            _scratchClusterPos.Add(seedPos);
+            maxTier = seedTier;
+            maxSamRangeNm = seedSamNm;
 
-            for (int j = 0; j < _scratchCandidates.Count; j++)
+            for (int q = 0; q < _scratchCluster.Count; q++)
             {
-                if (j == seedIdx)
-                    continue;
-                ObjectBase other = _scratchCandidates[j];
-                if (other._taskforce != seed._taskforce)
-                    continue;
-                if (!plottingTable.LocalVehicles.TryGetValue(other, out Vehicle otherTrack) ||
-                    otherTrack == null || !otherTrack.KnownUnityPosition.HasValue)
+                Vector3 anchorPos = _scratchClusterPos[q];
+                float anchorSamNm = _scratchClusterSamNm[q];
+
+                for (int j = 0; j < _scratchCandidates.Count; j++)
                 {
-                    continue;
+                    ObjectBase other = _scratchCandidates[j];
+                    if (other._taskforce != seed._taskforce || _scratchCluster.Contains(other))
+                        continue;
+                    if (!plottingTable.LocalVehicles.TryGetValue(other, out Vehicle otherTrack) ||
+                        otherTrack == null || !otherTrack.KnownUnityPosition.HasValue)
+                    {
+                        continue;
+                    }
+
+                    Vector3 otherPos = otherTrack.KnownUnityPosition.Value;
+                    float sepNm = Vector3.Distance(anchorPos, otherPos) * AirOpsReachMath.NmiPerUnity;
+
+                    AirOpsSamThreatTier otherTier = AirOpsSamThreatTier.None;
+                    float otherSamNm = 0f;
+                    EvaluateContactSamThreat(other, otherTrack, ref otherTier, ref otherSamNm);
+
+                    if (!AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(sepNm, anchorSamNm, otherSamNm))
+                        continue;
+
+                    _scratchCluster.Add(other);
+                    _scratchClusterUids.Add(other.UniqueID);
+                    _scratchClusterSamNm.Add(otherSamNm);
+                    _scratchClusterPos.Add(otherPos);
+                    if (other.UniqueID < clusterKey)
+                        clusterKey = other.UniqueID;
+                    clusterSize++;
+
+                    float distFromSeedNm = Vector3.Distance(seedPos, otherPos) * AirOpsReachMath.NmiPerUnity;
+                    if (distFromSeedNm > maxSpreadNm)
+                        maxSpreadNm = distFromSeedNm;
+
+                    if (otherTier > maxTier)
+                        maxTier = otherTier;
+                    if (otherSamNm > maxSamRangeNm)
+                        maxSamRangeNm = otherSamNm;
                 }
-
-                float sepNm = Vector3.Distance(seedPos, otherTrack.KnownUnityPosition.Value) * AirOpsReachMath.NmiPerUnity;
-                if (sepNm > AirOpsStrikePlanMath.MaxClusterRadiusNm)
-                    continue;
-
-                _scratchCluster.Add(other);
-                _scratchClusterUids.Add(other.UniqueID);
-                if (other.UniqueID < clusterKey)
-                    clusterKey = other.UniqueID;
-                clusterSize++;
-                if (sepNm > maxSpreadNm)
-                    maxSpreadNm = sepNm;
-
-                EvaluateContactSamThreat(other, otherTrack, ref maxTier, ref maxSamRangeNm);
             }
 
-            clusterRadiusNm = AirOpsStrikePlanMath.ComputeClusterRadiusNm(maxSpreadNm, clusterSize);
+            clusterRadiusNm = AirOpsThreatRoutingMath.ComputeUmbrellaClusterRadiusNm(maxSpreadNm, clusterSize);
         }
 
         private static void EvaluateAllBasesForCluster(
@@ -997,6 +1033,26 @@ namespace SPEAR.AirOps
                 maxTier, maxSamRangeNm, AiPlugin.IsActive, pooledArm, pooledMaxArmNm, pooledSeadCount);
             bool hasSeadAndJam = pooledArm && pooledJamCount >= 1;
 
+            // Check whether a true long-range standoff missile exists in the pooled package so
+            // short-range penetrating AShM wings (e.g., AS-13 at 21.6 nmi) are held/scrubbed against HeavyAreaSam.
+            bool packageHasLongRangeStandoff = false;
+            float effHeavySamNm = maxSamRangeNm > AirOpsStrikePlanMath.MediumAreaSamMaxRangeNm
+                ? maxSamRangeNm
+                : AirOpsStrikePlanMath.HeavySamFallbackRangeNm;
+            for (int i = 0; i < evals.Count; i++)
+            {
+                BaseEval ev = evals[i];
+                if (!ev.HasMissile)
+                    continue;
+                float mSec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec, EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker);
+                if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, mSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec) &&
+                    ev.MaxMissileStandoffNm >= effHeavySamNm)
+                {
+                    packageHasLongRangeStandoff = true;
+                    break;
+                }
+            }
+
             for (int i = 0; i < evals.Count; i++)
             {
                 BaseEval ev = evals[i];
@@ -1012,7 +1068,12 @@ namespace SPEAR.AirOps
                     ? ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxArmRangeNm, ev.SeadCruiseKt, ev.SeadSpotSec, EstimateWeaponFlightSec(ev.MaxArmRangeNm, ev.ArmSpeedKt), ev.SeadReach.RequiresTanker)
                     : float.MaxValue;
 
+                bool heldPenetratingAshm = ev.HasMissile &&
+                                           AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+                                               maxTier, maxSamRangeNm, ev.MaxMissileStandoffNm, packageHasLongRangeStandoff);
+
                 bool missileOk = ev.HasMissile &&
+                                 !heldPenetratingAshm &&
                                  AirOpsStrikePlanMath.IsMissileViableAgainstTier(maxTier, maxSamRangeNm, true, ev.MaxMissileStandoffNm) &&
                                  AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, missileSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec);
                 bool bombOk = ev.HasBomb &&
@@ -1022,7 +1083,7 @@ namespace SPEAR.AirOps
 
                 bool bombAllowedAgainstTier = maxTier <= AirOpsSamThreatTier.PointDefense ||
                                               (maxTier == AirOpsSamThreatTier.MediumAreaSam && hasSeadAndJam) ||
-                                              (maxTier == AirOpsSamThreatTier.HeavyAreaSam && seadViable && hasSeadAndJam);
+                                              (maxTier == AirOpsSamThreatTier.HeavyAreaSam && seadViable && hasSeadAndJam && !packageHasLongRangeStandoff);
 
                 if (selectedKind == AirOpsStrikeKind.Missile)
                 {
@@ -1291,6 +1352,8 @@ namespace SPEAR.AirOps
             float orbitNm = Mathf.Clamp(distNm * 0.40f, 25f, safeMaxFromBase);
 
             GeoPosition orbitPos = leadBase._geoPosition.GeoOffsetByDistanceOnHeading(orbitNm, heading);
+            orbitPos = Patches.AirOpsFlightProfilePatch.ProjectPointOutsideKnownSamBubbles(
+                leadBase._taskforce, orbitPos, leadBase._geoPosition, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
             orbitPos._height = TankerOrbitAltFt * FeetToUnityY;
             return orbitPos;
         }
@@ -1588,7 +1651,9 @@ namespace SPEAR.AirOps
                             {
                                 eval.HasMissile = true;
                                 eval.MaxMissileStandoffNm = prof.MaxStandoffWeaponNm;
-                                eval.MissileSpeedKt = DefaultMissileSpeedKt;
+                                eval.MissileSpeedKt = prof.MaxStandoffWeaponSpeedKt > 50f
+                                    ? prof.MaxStandoffWeaponSpeedKt
+                                    : DefaultMissileSpeedKt;
                                 eval.MissileWeaponCount = missileCount;
                                 eval.MissileLoadoutName = ld.Name ?? string.Empty;
                                 eval.MissileReach = r;
@@ -1617,6 +1682,7 @@ namespace SPEAR.AirOps
                             {
                                 eval.HasArm = true;
                                 eval.MaxArmRangeNm = prof.MaxArmRangeNm;
+                                eval.ArmSpeedKt = prof.MaxArmSpeedKt > 50f ? prof.MaxArmSpeedKt : 1200f;
                                 eval.SeadReach = r;
                                 eval.SeadCruiseKt = cruiseKt;
                                 eval.SeadSpotSec = spotSec;

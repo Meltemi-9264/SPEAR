@@ -128,6 +128,22 @@ namespace SPEAR.Ai.Patches
             Vector3 offset = new Vector3(0f, 0f, aewRangeUnity);
             offset = Quaternion.AngleAxis(aewBearingDeg, Vector3.up) * offset;
 
+            if (__instance._baseObject._taskforce != null &&
+                __instance._baseObject._taskforce != Globals._playerTaskforce)
+            {
+                GeoPosition rawAew = __instance._baseObject._geoPosition.GeoOffsetByDistanceOnHeading(
+                    aewRangeUnity / UnityPerNmi, aewBearingDeg);
+                GeoPosition safeAew = SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.ProjectPointOutsideKnownSamBubbles(
+                    __instance._baseObject._taskforce, rawAew, __instance._baseObject._geoPosition,
+                    AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                float safeDistNm = (float)__instance._baseObject._geoPosition.GetDistance(safeAew) / UnityPerNmi;
+                float safeBrg = __instance._baseObject._geoPosition.HeadingToPosition(safeAew);
+                if (safeDistNm > 0.1f && float.IsFinite(safeDistNm) && float.IsFinite(safeBrg))
+                {
+                    offset = Quaternion.AngleAxis(safeBrg, Vector3.up) * new Vector3(0f, 0f, safeDistNm * UnityPerNmi);
+                }
+            }
+
             if (unit is Aircraft aircraft && aircraft.Ap != null)
             {
                 float cruiseFt = aircraft.Ap._cruiseAltitudeFeet;
@@ -600,6 +616,11 @@ namespace SPEAR.Ai.Patches
             GeoPosition orbitPos = airbase != null
                 ? airbase._geoPosition.GeoOffsetByDistanceOnHeading(orbitRangeNm, orbitBearingDeg)
                 : GeoPosition.zero;
+            if (airbase?._taskforce != null && airbase._taskforce != Globals._playerTaskforce)
+            {
+                orbitPos = SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.ProjectPointOutsideKnownSamBubbles(
+                    airbase._taskforce, orbitPos, airbase._geoPosition, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+            }
             orbitPos._height = TankerOrbitAltFt * FeetToUnityY;
             return orbitPos;
         }
@@ -631,8 +652,14 @@ namespace SPEAR.Ai.Patches
                 return true;
             }
 
-            tanker.RemoveWaypoints();
-            tanker.setWaypointTask(orbitPos, "WP_Tanker_Orbit");
+            if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                tanker, tanker._taskforce, orbitPos,
+                "WP_Tanker_Detour", "WP_Tanker_Orbit", (float)orbitPos._height,
+                allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+            {
+                tanker.RemoveWaypoints();
+                tanker.setWaypointTask(orbitPos, "WP_Tanker_Orbit");
+            }
             AiEfficiencyTelemetry.RecordOrderIssued(
                 tanker._taskforce, tanker.UniqueID, GameTime.missionElapsedTime, isReplacementOrCancel: false);
             return true;

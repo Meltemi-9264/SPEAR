@@ -452,6 +452,8 @@ namespace SPEAR.AirOps.Patches
                     {
                         continue;
                     }
+                    if (vtob._unitRoles == null || !vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter))
+                        continue;
 
                     Loadout chosen = SelectBestEscortLoadout(vtob, isDark);
                     if (chosen == null || chosen.Available.Value < 1 || vtob.Squadrons == null)
@@ -523,10 +525,16 @@ namespace SPEAR.AirOps.Patches
             float bestRange = -1f;
             bool bestPureAa = false;
 
+            bool hasFighterRole = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter);
+            if (!hasFighterRole)
+                return null;
+
             for (int i = 0; i < vtob.Loadouts.Count; i++)
             {
                 Loadout l = vtob.Loadouts[i];
-                if (l == null || l.Available.Value < 1 || !l._loadoutCapabilities.HasAAM)
+                if (l == null || l.Available.Value < 1 ||
+                    !AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, l.Name) ||
+                    !l._loadoutCapabilities.HasAAM)
                     continue;
 
                 if (isDark)

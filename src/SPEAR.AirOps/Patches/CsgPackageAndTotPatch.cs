@@ -1132,21 +1132,72 @@ namespace SPEAR.AirOps.Patches
             if (!float.IsFinite(distNm) || distNm < 0f || distNm > 3000f)
                 distNm = 200f;
             float standoffNm = elementKind == AirOpsPackageElementKind.Jam ? 40f : 35f;
+            float seadCruiseKt = DefaultCruiseSpeedKt;
+            float seadArmSpeedKt = DefaultArmSpeedKt;
+            float seadSpotSecOverride = 0f;
+            if (elementKind == AirOpsPackageElementKind.Sead)
+            {
+                EstimateBestSupportProfile(
+                    packageBases, refBase, strikeType: "SEAD", timingsMult,
+                    out float foundStandoffNm, out float foundArmSpeedKt, out float foundCruiseKt, out float foundSpotSec);
+                if (foundStandoffNm > 0f)
+                    standoffNm = foundStandoffNm;
+                if (foundArmSpeedKt > 50f)
+                    seadArmSpeedKt = foundArmSpeedKt;
+                if (foundCruiseKt > 50f)
+                    seadCruiseKt = foundCruiseKt;
+                if (foundSpotSec > 0f)
+                    seadSpotSecOverride = foundSpotSec;
+            }
+            else if (elementKind == AirOpsPackageElementKind.Jam)
+            {
+                EstimateBestSupportProfile(
+                    packageBases, refBase, strikeType: "EW", timingsMult,
+                    out _, out _, out float foundJamCruiseKt, out float foundJamSpotSec);
+                if (foundJamCruiseKt > 50f)
+                    seadCruiseKt = foundJamCruiseKt;
+                if (foundJamSpotSec > 0f)
+                    seadSpotSecOverride = foundJamSpotSec;
+            }
             float wepFlightSec = elementKind == AirOpsPackageElementKind.Sead
-                ? (standoffNm / DefaultArmSpeedKt) * 3600f
+                ? (standoffNm / seadArmSpeedKt) * 3600f
                 : 0f;
             bool requiresTanker = (pkg != null && pkg.ForwardTankerUid > 0) || leadTag.RequiresTanker;
             float outRefuelSec = requiresTanker ? 240f : 0f;
-            float spotSec = Mathf.Clamp(420f / AirOpsStrikePlanMath.SanitizeTimingsMultiplier(timingsMult), 120f, 1800f);
+            float spotSec = seadSpotSecOverride > 0f
+                ? seadSpotSecOverride
+                : Mathf.Clamp(420f / AirOpsStrikePlanMath.SanitizeTimingsMultiplier(timingsMult), 120f, 1800f);
 
             AirOpsElementSchedule sched = AirOpsTotAndMarshalMath.ComputeElementSchedule(
                 lockedTotSec > 0.0 ? lockedTotSec : (now + 900.0),
                 elementKind,
                 Math.Max(0f, distNm - standoffNm),
-                DefaultCruiseSpeedKt,
+                seadCruiseKt,
                 wepFlightSec,
                 outRefuelSec,
                 spotSec);
+            // If WaitForSupportStrike ran late and scheduled deck release is already in the past, push
+            // the element to release immediately (and let the package hold slightly if needed) so SEAD
+            // never trails behind MainStrike.
+            double minPossibleRelease = now;
+            if (sched.DeckReleaseTimeSec < minPossibleRelease)
+            {
+                double slipSec = minPossibleRelease - sched.DeckReleaseTimeSec;
+                sched = new AirOpsElementSchedule(
+                    sched.PushTimeSec + slipSec,
+                    minPossibleRelease,
+                    sched.ArrivalTimeSec + slipSec);
+                if (elementKind == AirOpsPackageElementKind.Sead && pkg != null)
+                {
+                    double neededTot = sched.ArrivalTimeSec + AirOpsTotAndMarshalMath.SeadLeadBeforeTotSec;
+                    if (neededTot > pkg.LockedTotSec && neededTot - pkg.LockedTotSec <= 600.0)
+                    {
+                        pkg.LockedTotSec = neededTot;
+                        lockedTotSec = neededTot;
+                        PropagateUpdatedPackageTot(pkg, neededTot);
+                    }
+                }
+            }
             double maxHoldDeadlineSec = Math.Max(
                 now + 600.0,
                 sched.DeckReleaseTimeSec + AirOpsTotAndMarshalMath.MaxSupportWaitTimeoutSec);
@@ -1200,6 +1251,8 @@ namespace SPEAR.AirOps.Patches
                 supTag.AssignedTankerUid = pkg != null && pkg.ForwardTankerUid > 0 ? pkg.ForwardTankerUid : leadTag.AssignedTankerUid;
                 supTag.NeedsOutboundRefuelLeg = requiresTanker;
                 supTag.PlannedWeaponFlightSec = wepFlightSec;
+                supTag.PlannedStandoffNm = standoffNm;
+                supTag.PlannedCruiseSpeedKt = seadCruiseKt;
             }
 
             leadStrike._supportingAirstrikes.Add(sup);
@@ -2069,6 +2122,109 @@ namespace SPEAR.AirOps.Patches
                 }
             }
             return null;
+        }
+
+        private static void EstimateBestSupportProfile(
+            List<ObjectBase> packageBases,
+            ObjectBase refBase,
+            string strikeType,
+            float timingsMult,
+            out float bestStandoffNm,
+            out float bestWeaponSpeedKt,
+            out float bestCruiseKt,
+            out float bestSpotSec)
+        {
+            bestStandoffNm = 0f;
+            bestWeaponSpeedKt = 0f;
+            bestCruiseKt = DefaultCruiseSpeedKt;
+            bestSpotSec = 0f;
+            if (packageBases == null)
+                return;
+
+            bool isSead = string.Equals(strikeType, "SEAD", StringComparison.OrdinalIgnoreCase);
+            float mult = AirOpsStrikePlanMath.SanitizeTimingsMultiplier(timingsMult);
+            for (int b = 0; b < packageBases.Count; b++)
+            {
+                ObjectBase ab = packageBases[b];
+                FlightDeck deck = ab?._obp?._flightDeck;
+                if (ab == null || ab.IsDestroyed || deck?._vehiclesOnBoard == null)
+                    continue;
+
+                for (int v = 0; v < deck._vehiclesOnBoard.Count; v++)
+                {
+                    VehicleTypeOnBoard vtob = deck._vehiclesOnBoard[v];
+                    if (vtob == null || vtob._objectType != ObjectBase.ObjectType.Aircraft ||
+                        vtob._type == VehicleType.Helicopter || vtob.Numbers < 1 || vtob.Loadouts == null)
+                    {
+                        continue;
+                    }
+                    for (int l = 0; l < vtob.Loadouts.Count; l++)
+                    {
+                        Loadout ld = vtob.Loadouts[l];
+                        if (ld == null || ld.Available.Value < 1)
+                            continue;
+                        bool match = isSead
+                            ? ld._loadoutCapabilities._hasARM
+                            : (ld._loadoutCapabilities._hasJammer ||
+                               string.Equals(ld.Name, "EW", StringComparison.OrdinalIgnoreCase));
+                        if (!match)
+                            continue;
+                        if (!AirOpsFuelAndReachHelper.TryEvaluateLoadoutProfile(ab, vtob, ld, out LoadoutReachProfile prof))
+                            continue;
+
+                        float candStandoff = isSead ? prof.MaxArmRangeNm : 40f;
+                        if (candStandoff > bestStandoffNm || (bestSpotSec <= 0f && candStandoff >= bestStandoffNm))
+                        {
+                            bestStandoffNm = candStandoff;
+                            bestWeaponSpeedKt = isSead ? prof.MaxArmSpeedKt : 0f;
+                            float ready = ld._readyUpDuration > 0f ? ld._readyUpDuration : 420f;
+                            bestSpotSec = Mathf.Clamp((ready + 120f) / mult, 120f, 1800f);
+                            IniHandler ini = ld.OwnerIni ?? Utils.GetSOP("aircraft", vtob._fileName)?._ini;
+                            if (ini != null)
+                            {
+                                float mach = ini.readValue("Performance", "CruiseMach", 0.72f);
+                                float altFt = ini.readValue("Performance", "CruiseAltitude", 25000f);
+                                float kt = mach * Atmosphere.SpeedOfSound(Math.Max(0f, altFt * 0.3048f)) * 1.943844f;
+                                if (kt > 150f && float.IsFinite(kt))
+                                    bestCruiseKt = Mathf.Clamp(kt, 150f, 900f);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void PropagateUpdatedPackageTot(AtoPackageState pkg, double newLockedTotSec)
+        {
+            if (pkg == null)
+                return;
+            for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
+            {
+                if (AirOpsRuntimeState.TryGetStrikeById(pkg.MainWingStrikeIds[i], out AirStrike main) && main != null)
+                {
+                    AirOpsStrikeTag t = AirOpsRuntimeState.GetOrCreateStrikeTag(main);
+                    if (t != null)
+                    {
+                        double delta = newLockedTotSec - t.LockedTotSec;
+                        t.LockedTotSec = newLockedTotSec;
+                        if (delta > 0.0 && !t.DeckReleased)
+                        {
+                            t.ScheduledDeckReleaseSec += delta;
+                            t.ScheduledPushTimeSec += delta;
+                            t.MaxHoldDeadlineSec += delta;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < pkg.SupportStrikeIds.Count; i++)
+            {
+                if (AirOpsRuntimeState.TryGetStrikeById(pkg.SupportStrikeIds[i], out AirStrike sup) && sup != null)
+                {
+                    AirOpsStrikeTag t = AirOpsRuntimeState.GetOrCreateStrikeTag(sup);
+                    if (t != null && t.LockedTotSec < newLockedTotSec)
+                        t.LockedTotSec = newLockedTotSec;
+                }
+            }
         }
 
         private static bool ListContainsInt(List<int> list, int value)

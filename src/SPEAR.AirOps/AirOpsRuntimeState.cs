@@ -35,6 +35,8 @@ namespace SPEAR.AirOps
         public int AssignedTankerUid;
         public bool OutboundRefuelCompleted;
         public float PlannedWeaponFlightSec;
+        public float PlannedStandoffNm;
+        public float PlannedCruiseSpeedKt;
         public string PreferredLoadoutName = string.Empty;
         public int PlannedMainWingCount = 1;
     }

@@ -13,7 +13,9 @@ namespace SPEAR.AirOps
         public float OneWayOrganicReachNm;
         public float CruiseFuelKgPerNm;
         public float MaxStandoffWeaponNm;
+        public float MaxStandoffWeaponSpeedKt;
         public float MaxArmRangeNm;
+        public float MaxArmSpeedKt;
         public bool CanReceiveRefuel;
         public AerialRefuelingEquipment ReceiverEquipment;
     }
@@ -172,7 +174,9 @@ namespace SPEAR.AirOps
             }
 
             float maxStandoffNm = 0f;
+            float maxStandoffSpeedKt = 0f;
             float maxArmNm = 0f;
+            float maxArmSpeedKt = 0f;
             if (loadout.AmmunitionAmounts != null)
             {
                 foreach (KeyValuePair<string, int> kv in loadout.AmmunitionAmounts)
@@ -188,18 +192,27 @@ namespace SPEAR.AirOps
                     if (rangeNm <= 0f)
                         continue;
 
+                    float avgSpeedKt = AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(
+                        ap._maxVelocityInKnots, ap._terminalVelocityInKnots, fallbackSpeedKt: 550f);
+
                     bool isArm = ap._guidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
                                  ap._landAttackGuidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming ||
                                  ap._vesselAttackGuidanceType == AmmunitionParameters.GuidanceType.AntiRadiationHoming;
                     if (isArm && rangeNm > maxArmNm)
+                    {
                         maxArmNm = rangeNm;
+                        maxArmSpeedKt = avgSpeedKt;
+                    }
 
                     bool isAsuwOrLand = ap._targetType == Ammunition.Target.ASuW ||
                                         ap._secondaryTargetType == Ammunition.Target.ASuW ||
                                         (ap._landAttack != null && ap._landAttack.Count > 0 &&
                                          !(ap._landAttack.Count == 1 && ap._landAttack[0] == Ammunition.LandAttack.None));
                     if (isAsuwOrLand && rangeNm > maxStandoffNm)
+                    {
                         maxStandoffNm = rangeNm;
+                        maxStandoffSpeedKt = avgSpeedKt;
+                    }
                 }
             }
 
@@ -216,7 +229,9 @@ namespace SPEAR.AirOps
                 OneWayOrganicReachNm = oneWayNm,
                 CruiseFuelKgPerNm = cruiseKgPerNm,
                 MaxStandoffWeaponNm = maxStandoffNm,
+                MaxStandoffWeaponSpeedKt = maxStandoffSpeedKt,
                 MaxArmRangeNm = maxArmNm,
+                MaxArmSpeedKt = maxArmSpeedKt,
                 CanReceiveRefuel = receiverEq != null && receiverEq.CanReceive,
                 ReceiverEquipment = receiverEq
             };

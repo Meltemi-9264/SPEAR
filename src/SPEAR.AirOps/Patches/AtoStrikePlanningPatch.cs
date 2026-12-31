@@ -151,7 +151,16 @@ namespace SPEAR.AirOps.Patches
                 if (rangeNm <= 0f)
                     continue;
 
-                float distNm = (float)candidate._geoPosition.GetDistance(__instance._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+                // Strict FoW: use plotted track position only, never live hidden candidate._geoPosition.
+                GeoPosition knownPos;
+                if (track.Position.HasValue)
+                    knownPos = track.Position.Value;
+                else if (track.KnownUnityPosition.HasValue)
+                    knownPos = Utils.worldPositionFromUnityToLongLat(track.KnownUnityPosition.Value, Globals._currentCenterTile);
+                else
+                    continue;
+
+                float distNm = (float)knownPos.GetDistance(__instance._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
                 if (distNm <= rangeNm && rangeNm > maxSamNm)
                     maxSamNm = rangeNm;
             }
@@ -392,6 +401,10 @@ namespace SPEAR.AirOps.Patches
                     ini.writeValue(sectionName, "AirOpsSamTier", tag.PlannedSamTier.ToString());
                     if (tag.PlannedWeaponFlightSec > 0f && !float.IsNaN(tag.PlannedWeaponFlightSec) && !float.IsInfinity(tag.PlannedWeaponFlightSec))
                         ini.writeValue(sectionName, "AirOpsWeaponFlightSec", tag.PlannedWeaponFlightSec);
+                    if (tag.PlannedStandoffNm > 0f && !float.IsNaN(tag.PlannedStandoffNm) && !float.IsInfinity(tag.PlannedStandoffNm))
+                        ini.writeValue(sectionName, "AirOpsStandoffNm", tag.PlannedStandoffNm);
+                    if (tag.PlannedCruiseSpeedKt > 0f && !float.IsNaN(tag.PlannedCruiseSpeedKt) && !float.IsInfinity(tag.PlannedCruiseSpeedKt))
+                        ini.writeValue(sectionName, "AirOpsCruiseSpeedKt", tag.PlannedCruiseSpeedKt);
                     if (tag.IsMultiAxisPackage)
                         ini.writeValue(sectionName, "AirOpsIsMultiAxisPackage", true);
                     if (tag.RequestedJamAircraft > 0)
@@ -472,6 +485,8 @@ namespace SPEAR.AirOps.Patches
             bool deckReleased = ini.readValue(sectionName, "AirOpsDeckReleased", false);
             bool needsOutboundRefuel = ini.readValue(sectionName, "AirOpsNeedsOutboundRefuel", false);
             float weaponFlightSec = (float)SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsWeaponFlightSec", 0f));
+            float plannedStandoffNm = (float)SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsStandoffNm", 0f));
+            float plannedCruiseSpeedKt = (float)SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsCruiseSpeedKt", 0f));
             bool isMultiAxisPackage = ini.readValue(sectionName, "AirOpsIsMultiAxisPackage", false);
             int requestedJam = Math.Max(0, ini.readValue(sectionName, "AirOpsRequestedJam", 0));
             int requestedSead = Math.Max(0, ini.readValue(sectionName, "AirOpsRequestedSead", 0));
@@ -503,6 +518,8 @@ namespace SPEAR.AirOps.Patches
             tag.NeedsOutboundRefuelLeg = needsOutboundRefuel;
             tag.PlannedSamTier = samTier;
             tag.PlannedWeaponFlightSec = weaponFlightSec;
+            tag.PlannedStandoffNm = plannedStandoffNm;
+            tag.PlannedCruiseSpeedKt = plannedCruiseSpeedKt;
             tag.IsMultiAxisPackage = isMultiAxisPackage;
             tag.RequestedJamAircraft = requestedJam;
             tag.RequestedSeadAircraft = requestedSead;

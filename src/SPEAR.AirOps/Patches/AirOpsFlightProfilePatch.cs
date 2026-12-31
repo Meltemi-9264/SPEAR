@@ -13,15 +13,13 @@ using UnityEngine;
 namespace SPEAR.AirOps.Patches
 {
     /// <summary>
-    /// Threat-based Hi-Lo-Lo-Hi ingress/egress altitude profile for AI AirStrikes and RTB aircraft.
-    /// Replaces vanilla Transition.AltitudeForRange()'s blind 210-to-20 nmi step-down with:
-    /// - High fuel-optimal cruise outside the known (PlottingTable) enemy SAM envelope.
-    /// - Low penetration just outside that SAM edge to break shipboard fire-control horizon
-    ///   (does not hide from enemy AEW such as E-2C).
-    /// - Weapon-aware release: standoff missiles (e.g., Kh-22) and SEAD stay high near cruise /
-    ///   typical firing altitude and turn away without diving.
-    /// - Egress stays low until outside the known SAM envelope, then climbs back to cruise RTB.
-    /// Strict Fog-of-War: uses PlottingTable.LocalVehicles + static catalog SAM range only.
+    /// Threat-based Hi-Lo-Lo-Hi ingress/egress altitude profile, lateral known-SAM threat-bubble
+    /// avoidance (+15 nmi margin), threat-aware standoff release & turn-away corridors,
+    /// airborne IP hold / TOT speed pacing, synchronized salvo release gate, penetrating-striker
+    /// radar EMCON gating, and escort altitude synchronization.
+    /// Strict Fog-of-War: uses PlottingTable.LocalVehicles + static catalog SAM range only —
+    /// never hidden live enemy positions or remaining ammo counts.
+    /// Note: low penetration (~200 ft) breaks shipboard illuminator horizon, not enemy AEW (e.g. E-2C).
     /// </summary>
     [HarmonyPatch]
     internal static class AirOpsFlightProfilePatch
@@ -29,9 +27,12 @@ namespace SPEAR.AirOps.Patches
         private const float FeetToUnityY = 0.00453571f;
         private const float UnityYToFeet = 1f / FeetToUnityY;
         private const double RtbAltCheckIntervalSec = 5.0;
+        private const double TargetRefreshIntervalSec = 10.0;
         private const float MinCruiseAltFt = 5000f;
         private const float MaxCruiseAltFt = 45000f;
         private const float RtbCruiseThresholdMarginFt = 1500f;
+        private const int MaxSamBubbles = 32;
+        private const int MaxDetourPts = 4;
 
         private static readonly AccessTools.FieldRef<Transition, AirStrike> RefTransitionAirStrike =
             CreateFieldRef<Transition, AirStrike>("_airStrike");
@@ -39,6 +40,10 @@ namespace SPEAR.AirOps.Patches
             CreateFieldRef<MissileAttack, AirStrike>("_airStrike");
         private static readonly AccessTools.FieldRef<MissileAttack, bool> RefMissileAttackHasStarted =
             CreateFieldRef<MissileAttack, bool>("_attackHasStarted");
+        private static readonly AccessTools.FieldRef<MissileAttack, double> RefMissileUpdateTime =
+            CreateFieldRef<MissileAttack, double>("_updateTime");
+        private static readonly AccessTools.FieldRef<MissileAttack, List<ObjectBase>> RefMissilePossibleTargets =
+            CreateFieldRef<MissileAttack, List<ObjectBase>>("_possibleTargets");
         private static readonly AccessTools.FieldRef<BombingRun, AirStrike> RefBombAirStrike =
             CreateFieldRef<BombingRun, AirStrike>("_airStrike");
         private static readonly AccessTools.FieldRef<SeaPower.ReturnToBase, FlightDeck> RefRtbFlightDeck =
@@ -49,8 +54,17 @@ namespace SPEAR.AirOps.Patches
             CreateFieldRef<SeaPower.ReturnToBase, bool>("_returnAltitudeSet");
         private static readonly AccessTools.FieldRef<SeaPower.ReturnToBase, float> RefRtbHoldEnterDist =
             CreateFieldRef<SeaPower.ReturnToBase, float>("_holdEnterDistance");
+        private static readonly Action<MissileAttack> InvokeBeginAttack = CreateBeginAttackDelegate();
 
         private static readonly Dictionary<int, double> _lastRtbAltCheckByUnitId = new Dictionary<int, double>(64);
+        private static readonly Dictionary<int, double> _lastTargetRefreshByStrikeId = new Dictionary<int, double>(32);
+        private static readonly HashSet<int> _rtbDetouredUnitIds = new HashSet<int>();
+        private static readonly HashSet<int> _ipHoldActiveStrikeIds = new HashSet<int>();
+
+        // Zero-GC static scratch buffers for threat-bubble geometry.
+        private static readonly ThreatBubble2D[] _bubbleScratch = new ThreatBubble2D[MaxSamBubbles];
+        private static readonly float[] _detourXScratch = new float[MaxDetourPts];
+        private static readonly float[] _detourZScratch = new float[MaxDetourPts];
         private static double _lastClockSec = -1.0;
 
         private static AccessTools.FieldRef<T, TField> CreateFieldRef<T, TField>(string name)
@@ -59,9 +73,20 @@ namespace SPEAR.AirOps.Patches
             return fi != null ? AccessTools.FieldRefAccess<T, TField>(fi) : null;
         }
 
+        private static Action<MissileAttack> CreateBeginAttackDelegate()
+        {
+            MethodInfo mi = AccessTools.Method(typeof(MissileAttack), "BeginAttack");
+            if (mi == null)
+                return null;
+            return (Action<MissileAttack>)Delegate.CreateDelegate(typeof(Action<MissileAttack>), mi);
+        }
+
         internal static void Reset()
         {
             _lastRtbAltCheckByUnitId.Clear();
+            _lastTargetRefreshByStrikeId.Clear();
+            _rtbDetouredUnitIds.Clear();
+            _ipHoldActiveStrikeIds.Clear();
             _lastClockSec = -1.0;
         }
 
@@ -73,8 +98,265 @@ namespace SPEAR.AirOps.Patches
         }
 
         // -----------------------------------------------------------------
-        // 1. Transition.AltitudeForRange — threat-based Hi-Lo-Lo-Hi profile
-        //    (Harmony still runs WeatherStrikePatch's postfix afterward for overcast clamp)
+        // Public internal helpers shared with SPEAR.AI (SEAD/EW/Tanker/AEW)
+        // -----------------------------------------------------------------
+        internal static float GetEscortAltitudeFt(AirStrike strike, ObjectBase leader)
+        {
+            if (!AirOpsPlugin.IsActive || strike == null || leader == null || leader.IsDestroyed)
+                return 22000f;
+
+            if (strike._ownTaskforce == null || strike._ownTaskforce == Globals._playerTaskforce)
+                return 22000f;
+
+            IState st = strike.StateMachine?.CurrentState;
+            if (st is Transition || st is MissileAttack || st is BombingRun)
+            {
+                float desiredFt = leader.DesiredAltitude.Value * UnityYToFeet;
+                if (float.IsFinite(desiredFt) && desiredFt >= 100f)
+                    return Mathf.Clamp(desiredFt, AirOpsFlightProfileMath.DefaultLowPenetrationAltitudeFt, MaxCruiseAltFt);
+            }
+
+            return 22000f;
+        }
+
+        internal static GeoPosition ProjectPointOutsideKnownSamBubbles(
+            Taskforce ownTf,
+            GeoPosition candidate,
+            GeoPosition fallbackOrigin,
+            float marginNm = AirOpsThreatRoutingMath.DefaultThreatMarginNm)
+        {
+            if (!AirOpsPlugin.IsActive || ownTf == null || ownTf == Globals._playerTaskforce)
+                return candidate;
+
+            int bubbleCount = CollectKnownSamBubbles(ownTf, fallbackOrigin, _bubbleScratch, MaxSamBubbles);
+            if (bubbleCount <= 0)
+                return candidate;
+
+            GeoToLocalNm(fallbackOrigin, candidate, out float ptX, out float ptZ);
+            if (!AirOpsThreatRoutingMath.PushPointOutsideBubbles(
+                ref ptX, ref ptZ, ptX, ptZ, _bubbleScratch, bubbleCount, marginNm))
+            {
+                return candidate;
+            }
+
+            GeoPosition result = LocalNmToGeo(fallbackOrigin, ptX, ptZ);
+            result._height = candidate._height;
+            return result;
+        }
+
+        internal static bool TryApplyThreatDetourWaypoints(
+            ObjectBase unit,
+            Taskforce ownTf,
+            GeoPosition goalGeo,
+            string detourWpPrefix,
+            string goalWpName,
+            float goalAltUnity,
+            bool allowGoalInsideBubble,
+            float marginNm = AirOpsThreatRoutingMath.DefaultThreatMarginNm)
+        {
+            if (!AirOpsPlugin.IsActive || unit == null || unit.IsDestroyed || ownTf == null || ownTf == Globals._playerTaskforce)
+                return false;
+
+            GeoPosition startGeo = unit._geoPosition;
+            int bubbleCount = CollectKnownSamBubbles(ownTf, startGeo, _bubbleScratch, MaxSamBubbles);
+            if (bubbleCount <= 0)
+                return false;
+
+            GeoToLocalNm(startGeo, goalGeo, out float gx, out float gz);
+            int detCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+                0f, 0f, gx, gz, _bubbleScratch, bubbleCount, marginNm, allowGoalInsideBubble,
+                _detourXScratch, _detourZScratch, MaxDetourPts);
+            if (detCount <= 0)
+                return false;
+
+            float cruiseAltUnity = unit is Aircraft ac
+                ? ResolveCruiseAltitudeFt(ac) * FeetToUnityY
+                : goalAltUnity;
+            unit.RemoveWaypoints();
+            for (int i = 0; i < detCount; i++)
+            {
+                GeoPosition wp = LocalNmToGeo(startGeo, _detourXScratch[i], _detourZScratch[i]);
+                wp._height = cruiseAltUnity;
+                unit.setWaypointTask(wp, detourWpPrefix, WaypointData.WaypointHeightState.Current);
+            }
+            GeoPosition endWp = goalGeo;
+            endWp._height = goalAltUnity;
+            unit.setWaypointTask(endWp, goalWpName, WaypointData.WaypointHeightState.Current);
+            return true;
+        }
+
+        internal static bool TryRefreshTargetGeoFromPlottingTable(AirStrike strike, out GeoPosition latestGeo, out float errorNm)
+        {
+            latestGeo = strike != null ? strike._targetGeoPos : default;
+            errorNm = float.PositiveInfinity;
+            if (strike?._ownTaskforce?.PlottingTable?.LocalVehicles == null)
+                return false;
+
+            PlottingTable table = strike._ownTaskforce.PlottingTable;
+            // Prefer primary initial target if still alive and plotted.
+            if (strike._initialTargets != null)
+            {
+                for (int i = 0; i < strike._initialTargets.Count; i++)
+                {
+                    ObjectBase t = strike._initialTargets[i];
+                    if (t == null || t.IsDestroyed)
+                        continue;
+                    if (!table.LocalVehicles.TryGetValue(t, out Vehicle track) || track == null || track.IsDormant.Value)
+                        continue;
+                    if (TryExtractPlottedGeo(track, out GeoPosition geo, out float errNm))
+                    {
+                        latestGeo = geo;
+                        errorNm = errNm;
+                        return true;
+                    }
+                }
+            }
+
+            // Fallback: any hostile track inside the strike radius.
+            float searchNm = Math.Max(25f, strike._airstrikeRadius * AirOpsReachMath.NmiPerUnity);
+            float bestErr = float.MaxValue;
+            bool found = false;
+            foreach (KeyValuePair<ObjectBase, Vehicle> kv in table.LocalVehicles)
+            {
+                ObjectBase c = kv.Key;
+                Vehicle tr = kv.Value;
+                if (c == null || c.IsDestroyed || tr == null || tr.IsDormant.Value || !tr.IsClassified)
+                    continue;
+                if (c._taskforce == null || c._taskforce == strike._ownTaskforce ||
+                    strike._ownTaskforce.RelationshipTo(c._taskforce) != RelationsState.Hostile)
+                    continue;
+                if (!TryExtractPlottedGeo(tr, out GeoPosition geo, out float errNm))
+                    continue;
+                float distNm = (float)geo.GetDistance(strike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+                if (distNm <= searchNm && errNm < bestErr)
+                {
+                    bestErr = errNm;
+                    latestGeo = geo;
+                    errorNm = errNm;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        // -----------------------------------------------------------------
+        // 1. AirStrike.BuildTransitionRoute — replace blind 25 nm / 1000 ft
+        //    and route laterally around intervening known SAM bubbles (+15 nm)
+        // -----------------------------------------------------------------
+        [HarmonyPatch(typeof(AirStrike), nameof(AirStrike.BuildTransitionRoute))]
+        [HarmonyPostfix]
+        private static void BuildTransitionRoutePostfix(
+            AirStrike __instance,
+            GeoPosition startGeopos,
+            float endDistanceFromTargetNM,
+            ref List<WaypointData> __result)
+        {
+            if (!AirOpsPlugin.IsActive || __instance == null || __result == null)
+                return;
+            if (__instance._ownTaskforce == null || __instance._ownTaskforce == Globals._playerTaskforce)
+                return;
+
+            // Refresh target coordinate strictly from PlottingTable so moving targets aren't stale.
+            if (TryRefreshTargetGeoFromPlottingTable(__instance, out GeoPosition liveTargetGeo, out _))
+                __instance._targetGeoPos = liveTargetGeo;
+
+            GeoPosition targetGeo = __instance._targetGeoPos;
+            float baseHeading = startGeopos.HeadingToPosition(targetGeo);
+            float approachHeading = baseHeading + __instance._airstrikeBearingOffset;
+
+            InspectStrikeWeaponEnvelope(
+                __instance, out float maxWepRangeNm, out float minLaunchAltFt, out float maxLaunchAltFt, out float typicalFiringAltFt);
+            if (maxWepRangeNm <= 0f && __instance._maxRelevantWeaponRangeNM > 0f)
+                maxWepRangeNm = __instance._maxRelevantWeaponRangeNM;
+
+            EvaluateKnownSamClearanceNm(
+                __instance._ownTaskforce, startGeopos, targetGeo,
+                out _, out _, out float targetAreaSamNm);
+
+            AirOpsFlightProfileMode mode = AirOpsFlightProfileMath.ClassifyProfileMode(
+                ToFlightStrikeKind(__instance._type), maxWepRangeNm, targetAreaSamNm, minLaunchAltFt);
+            bool isStandoffHigh = mode == AirOpsFlightProfileMode.StandoffHigh || __instance._type == AirStrike.Type.Jam;
+
+            float endDistNm = endDistanceFromTargetNM;
+            if (__instance._type == AirStrike.Type.Jam)
+            {
+                endDistNm = Math.Max(50f, targetAreaSamNm + AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+            }
+            else if (__instance._type == AirStrike.Type.Missile || __instance._type == AirStrike.Type.SEAD)
+            {
+                endDistNm = AirOpsThreatRoutingMath.ComputeStandoffReleaseDistanceNm(
+                    maxWepRangeNm, targetAreaSamNm, isStandoffHigh, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                __instance._transitionEndFromTargetNM = endDistNm;
+            }
+
+            Aircraft leaderAc = __instance._attackFormation?.LeaderStation?.UnitObject as Aircraft;
+            float cruiseAltFt = leaderAc != null ? ResolveCruiseAltitudeFt(leaderAc) : AirOpsFlightProfileMath.DefaultCruiseAltitudeFt;
+            float endAltFt = isStandoffHigh
+                ? AirOpsFlightProfileMath.ComputeWeaponSafeLaunchAltFt(
+                    cruiseAltFt, minLaunchAltFt, maxLaunchAltFt, typicalFiringAltFt, preferHigh: true)
+                : AirOpsFlightProfileMath.DefaultLowPenetrationAltitudeFt;
+            float endAltUnity = endAltFt * FeetToUnityY;
+            float cruiseAltUnity = cruiseAltFt * FeetToUnityY;
+
+            GeoPosition endGeo;
+            if (__instance._type == AirStrike.Type.Jam)
+            {
+                endGeo = targetGeo.GeoOffsetByDistanceOnHeading(endDistNm, baseHeading + 180f);
+                endGeo = ProjectPointOutsideKnownSamBubbles(
+                    __instance._ownTaskforce, endGeo, startGeopos, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+            }
+            else
+            {
+                endGeo = targetGeo.GeoOffsetByDistanceOnHeading(endDistNm, approachHeading);
+                // If endGeo still lands inside a DIFFERENT ship's SAM bubble (e.g. screen ship between
+                // carrier and HVU), nudge it out along the safe side — but never past weapon max launch range.
+                if (isStandoffHigh)
+                {
+                    GeoPosition nudged = ProjectPointOutsideKnownSamBubbles(
+                        __instance._ownTaskforce, endGeo, startGeopos, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                    float nudgedDistNm = (float)nudged.GetDistance(targetGeo) * AirOpsReachMath.NmiPerUnity;
+                    if (maxWepRangeNm <= 0f || nudgedDistNm <= maxWepRangeNm * 0.94f)
+                        endGeo = nudged;
+                }
+            }
+            endGeo._height = endAltUnity;
+
+            // Compute lateral detour waypoints around intervening known SAM bubbles (+15 nmi margin).
+            int bubbleCount = CollectKnownSamBubbles(__instance._ownTaskforce, startGeopos, _bubbleScratch, MaxSamBubbles);
+            GeoToLocalNm(startGeopos, endGeo, out float goalX, out float goalZ);
+            int detCount = bubbleCount > 0
+                ? AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+                    0f, 0f, goalX, goalZ, _bubbleScratch, bubbleCount,
+                    AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+                    allowGoalInsideBubble: !isStandoffHigh,
+                    _detourXScratch, _detourZScratch, MaxDetourPts)
+                : 0;
+
+            var rebuilt = new List<WaypointData>(detCount + 2);
+            for (int i = 0; i < detCount; i++)
+            {
+                GeoPosition wpGeo = LocalNmToGeo(startGeopos, _detourXScratch[i], _detourZScratch[i]);
+                wpGeo._height = cruiseAltUnity;
+                rebuilt.Add(new WaypointData
+                {
+                    _geoposition = wpGeo,
+                    _heightState = WaypointData.WaypointHeightState.Current,
+                    wpName = $"WP_Transition_Detour_{i + 1}"
+                });
+            }
+
+            rebuilt.Add(new WaypointData
+            {
+                _geoposition = endGeo,
+                _heightState = WaypointData.WaypointHeightState.Current,
+                wpName = __instance._type == AirStrike.Type.Jam ? "WP_Transition_JammerWP" : "WP_Transition_End"
+            });
+
+            __result = rebuilt;
+        }
+
+        // -----------------------------------------------------------------
+        // 2. Transition.AltitudeForRange — threat-based Hi-Lo-Lo-Hi profile
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(Transition), nameof(Transition.AltitudeForRange))]
         [HarmonyPrefix]
@@ -99,7 +381,8 @@ namespace SPEAR.AirOps.Patches
         }
 
         // -----------------------------------------------------------------
-        // 2. Transition.onEnter — climb/set altitude immediately on departure
+        // 3. Transition.onEnter & onUpdate — climb immediately, sync escorts,
+        //    refresh plotted target, pace speed & hold airborne IP for TOT
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(Transition), nameof(Transition.onEnter))]
         [HarmonyPostfix]
@@ -119,69 +402,308 @@ namespace SPEAR.AirOps.Patches
                 return;
 
             float distUnity = (float)leader._geoPosition.GetDistance(strike._targetGeoPos);
-            leader.DesiredAltitude.Value = __instance.AltitudeForRange(distUnity);
+            float altUnity = __instance.AltitudeForRange(distUnity);
+            leader.DesiredAltitude.Value = altUnity;
+            SyncEscortAltitudes(strike, altUnity);
+        }
+
+        [HarmonyPatch(typeof(Transition), nameof(Transition.onUpdate))]
+        [HarmonyPostfix]
+        private static void TransitionOnUpdatePacingPostfix(Transition __instance)
+        {
+            if (!AirOpsPlugin.IsActive || __instance == null || RefTransitionAirStrike == null)
+                return;
+
+            AirStrike strike = RefTransitionAirStrike(__instance);
+            if (strike == null || strike._ownTaskforce == null || strike._ownTaskforce == Globals._playerTaskforce)
+                return;
+
+            ObjectBase leader = strike._attackFormation?.LeaderStation?.UnitObject;
+            if (leader == null || leader.IsDestroyed || leader._playerCommandOverride)
+                return;
+
+            double now = GameTime.missionElapsedTime;
+            CheckClockReset(now);
+
+            // Sync escort altitude immediately whenever leader updates Hi-Lo-Lo-Hi profile.
+            if (strike._type != AirStrike.Type.Jam)
+                SyncEscortAltitudes(strike, leader.DesiredAltitude.Value);
+
+            // Refresh stale moving target coordinate from PlottingTable periodically.
+            if (!_lastTargetRefreshByStrikeId.TryGetValue(strike._id, out double lastRef) ||
+                (now - lastRef) >= TargetRefreshIntervalSec)
+            {
+                _lastTargetRefreshByStrikeId[strike._id] = now;
+                if (TryRefreshTargetGeoFromPlottingTable(strike, out GeoPosition liveTargetGeo, out _))
+                    strike._targetGeoPos = liveTargetGeo;
+            }
+
+            if (!AirOpsRuntimeState.IsAtoPlannedStrike(strike) || !(leader is Aircraft ac) || ac.Ap?._speedValuesInMach == null || ac.Ap._speedValuesInMach.Length < 3)
+                return;
+
+            AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(strike);
+            if (tag == null || tag.LockedTotSec <= 0.0 || (tag.NeedsOutboundRefuelLeg && !tag.OutboundRefuelCompleted))
+                return;
+
+            double arrivalLeadSec = tag.ElementKind switch
+            {
+                AirOpsPackageElementKind.Jam => AirOpsTotAndMarshalMath.JamLeadBeforeTotSec,
+                AirOpsPackageElementKind.Sead => AirOpsTotAndMarshalMath.SeadLeadBeforeTotSec,
+                _ => 0.0
+            };
+            double targetReleaseTimeSec = tag.LockedTotSec - arrivalLeadSec - Math.Max(0f, tag.PlannedWeaponFlightSec);
+            float distToTargetNm = (float)leader._geoPosition.GetDistance(strike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+            float releaseNm = tag.PlannedStandoffNm > 0f ? tag.PlannedStandoffNm : Math.Max(0f, strike._transitionEndFromTargetNM);
+            float remainingDistNm = Math.Max(0f, distToTargetNm - releaseNm);
+
+            EvaluateKnownSamClearanceNm(
+                strike._ownTaskforce, leader._geoPosition, strike._targetGeoPos,
+                out bool hasKnownSam, out float minClearanceNm, out _);
+
+            float cruiseKt = tag.PlannedCruiseSpeedKt > 50f ? tag.PlannedCruiseSpeedKt : 420f;
+            TotPacingCommand pace = AirOpsThreatRoutingMath.EvaluateTotPacing(
+                remainingDistNm, now, targetReleaseTimeSec, cruiseKt, minClearanceNm, hasKnownSam,
+                AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+
+            float[] machs = ac.Ap._speedValuesInMach;
+            int last = machs.Length - 1;
+            int machIdx = pace switch
+            {
+                TotPacingCommand.HoldIp => Math.Min(1, last),
+                TotPacingCommand.Loiter => Math.Min(1, last),
+                TotPacingCommand.Cruise => Math.Min(2, last),
+                TotPacingCommand.Fast => Math.Min(3, last),
+                _ => last
+            };
+
+            ConstantMach speedCmd = new ConstantMach(machs[machIdx], ac);
+            ac.SetSpeedCommand(in speedCmd);
+
+            if (pace == TotPacingCommand.HoldIp &&
+                strike._type != AirStrike.Type.Jam &&
+                !strike._isSupportingAirstrike &&
+                !IsWingCriticalFuel(ac))
+            {
+                // Keep Transition open and orbit outside +15 nmi SAM edge until push window opens.
+                __instance.IsFinished = false;
+                if (!_ipHoldActiveStrikeIds.Contains(strike._id))
+                {
+                    _ipHoldActiveStrikeIds.Add(strike._id);
+                    float awayBrg = strike._targetGeoPos.HeadingToPosition(leader._geoPosition);
+                    float safeIpDistNm = Math.Max(releaseNm + 10f, minClearanceNm > 0f ? distToTargetNm : distToTargetNm + 15f);
+                    GeoPosition ipGeo = strike._targetGeoPos.GeoOffsetByDistanceOnHeading(safeIpDistNm, awayBrg);
+                    ipGeo = ProjectPointOutsideKnownSamBubbles(
+                        strike._ownTaskforce, ipGeo, leader._geoPosition, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                    float ipAltUnity = ResolveCruiseAltitudeFt(ac) * FeetToUnityY;
+                    ipGeo._height = ipAltUnity;
+                    leader.DesiredAltitude.Value = ipAltUnity;
+                    SyncEscortAltitudes(strike, ipAltUnity);
+                    leader.RemoveWaypoints();
+                    leader.setWaypointTask(ipGeo, "WP_IP_Hold");
+                    AirOpsPlugin.Log?.LogInfo(
+                        $"[AirOps] AirStrike {strike._id}: holding airborne IP outside SAM edge until TOT window (rel={targetReleaseTimeSec:0}s, now={now:0}s).");
+                }
+            }
+            else if (_ipHoldActiveStrikeIds.Remove(strike._id))
+            {
+                // Push window reopened: rebuild threat-aware transition route to live target.
+                leader.RemoveWaypoints();
+                List<WaypointData> route = strike.BuildTransitionRoute(leader._geoPosition, strike._transitionEndFromTargetNM);
+                if (route != null)
+                {
+                    for (int i = 0; i < route.Count; i++)
+                        leader.SetWaypointTask(route[i]);
+                }
+            }
         }
 
         // -----------------------------------------------------------------
-        // 3. MissileAttack — preserve high standoff altitude or weapon floor
+        // 4. MissileAttack.onEnter — replace blind over-target 1000 ft WP
+        //    with threat-aware standoff release point using live plotted track
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(MissileAttack), nameof(MissileAttack.onEnter))]
-        [HarmonyPostfix]
-        private static void MissileAttackOnEnterPostfix(MissileAttack __instance)
+        [HarmonyPrefix]
+        private static bool MissileAttackOnEnterPrefix(MissileAttack __instance)
         {
             if (!AirOpsPlugin.IsActive || __instance == null || RefMissileAirStrike == null)
-                return;
+                return true;
 
             AirStrike strike = RefMissileAirStrike(__instance);
             if (strike == null || strike._ownTaskforce == null || strike._ownTaskforce == Globals._playerTaskforce)
-                return;
+                return true;
+
+            if (strike._loadedFromSave)
+            {
+                strike._loadedFromSave = false;
+                return false;
+            }
 
             ObjectBase leader = strike._attackFormation?.LeaderStation?.UnitObject;
             if (leader == null || leader.IsDestroyed || leader._playerCommandOverride)
-                return;
+                return true;
 
-            float distNm = (float)leader._geoPosition.GetDistance(strike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
-            float altFt = ComputeStrikeIngressAltFt(strike, leader._geoPosition, distNm, out _);
-            float altUnity = altFt * FeetToUnityY;
-            leader.DesiredAltitude.Value = altUnity;
+            if (TryRefreshTargetGeoFromPlottingTable(strike, out GeoPosition liveTargetGeo, out _))
+                strike._targetGeoPos = liveTargetGeo;
 
-            GeoPosition wpPos = strike._targetGeoPos;
-            wpPos._height = altUnity;
-            leader.RemoveWaypoints();
-            leader.setWaypointTask(wpPos, "WP_Attack WP");
-        }
+            InspectStrikeWeaponEnvelope(
+                strike, out float maxWepRangeNm, out float minLaunchAltFt, out _, out _);
+            if (maxWepRangeNm <= 0f && strike._maxRelevantWeaponRangeNM > 0f)
+                maxWepRangeNm = strike._maxRelevantWeaponRangeNM;
 
-        [HarmonyPatch(typeof(MissileAttack), nameof(MissileAttack.onUpdate))]
-        [HarmonyPostfix]
-        private static void MissileAttackOnUpdatePostfix(MissileAttack __instance)
-        {
-            if (!AirOpsPlugin.IsActive || __instance == null || RefMissileAirStrike == null)
-                return;
-
-            if (RefMissileAttackHasStarted != null && RefMissileAttackHasStarted(__instance))
-                return;
-
-            AirStrike strike = RefMissileAirStrike(__instance);
-            if (strike == null || strike._ownTaskforce == null || strike._ownTaskforce == Globals._playerTaskforce)
-                return;
-
-            ObjectBase leader = strike._attackFormation?.LeaderStation?.UnitObject;
-            if (leader == null || leader.IsDestroyed || leader._playerCommandOverride)
-                return;
+            float effStartRangeNm = Math.Max(5f, maxWepRangeNm);
+            __instance._attackStartRange = effStartRangeNm * AirOpsReachMath.UnityPerNmi;
 
             float distNm = (float)leader._geoPosition.GetDistance(strike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
             float altFt = ComputeStrikeIngressAltFt(strike, leader._geoPosition, distNm, out AirOpsFlightProfileMode mode);
+            float altUnity = altFt * FeetToUnityY;
+            leader.DesiredAltitude.Value = altUnity;
+            SyncEscortAltitudes(strike, altUnity);
 
-            // Preserve vanilla's 1000 ft surface-search pop-up if penetrating strike is actively searching.
-            if (mode == AirOpsFlightProfileMode.PenetratingHiLoLoHi &&
-                leader.GetDistToCurrentActiveWaypoint() <= __instance._attackStartRange)
+            EvaluateKnownSamClearanceNm(
+                strike._ownTaskforce, leader._geoPosition, strike._targetGeoPos,
+                out _, out _, out float targetAreaSamNm);
+
+            float releaseDistNm = AirOpsThreatRoutingMath.ComputeStandoffReleaseDistanceNm(
+                maxWepRangeNm, targetAreaSamNm, mode == AirOpsFlightProfileMode.StandoffHigh,
+                AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+            float targetToUnitBrg = strike._targetGeoPos.HeadingToPosition(leader._geoPosition);
+            GeoPosition releaseGeo = strike._targetGeoPos.GeoOffsetByDistanceOnHeading(releaseDistNm, targetToUnitBrg);
+            if (mode == AirOpsFlightProfileMode.StandoffHigh)
             {
-                return;
+                GeoPosition nudged = ProjectPointOutsideKnownSamBubbles(
+                    strike._ownTaskforce, releaseGeo, leader._geoPosition, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                float nudgedDistNm = (float)nudged.GetDistance(strike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+                if (maxWepRangeNm <= 0f || nudgedDistNm <= maxWepRangeNm * 0.94f)
+                    releaseGeo = nudged;
             }
+            releaseGeo._height = altUnity;
 
-            leader.DesiredAltitude.Value = altFt * FeetToUnityY;
+            if (!TryApplyThreatDetourWaypoints(
+                leader, strike._ownTaskforce, releaseGeo,
+                "WP_Attack_Detour", "WP_Attack_Release", altUnity,
+                allowGoalInsideBubble: mode != AirOpsFlightProfileMode.StandoffHigh,
+                AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+            {
+                leader.RemoveWaypoints();
+                leader.setWaypointTask(releaseGeo, "WP_Attack_Release");
+            }
+            return false;
         }
 
+        // -----------------------------------------------------------------
+        // 5. MissileAttack.onUpdate — radar EMCON gate & synchronized TOT
+        //    salvo release gate (with safety timeout so wings never hang)
+        // -----------------------------------------------------------------
+        [HarmonyPatch(typeof(MissileAttack), nameof(MissileAttack.onUpdate))]
+        [HarmonyPrefix]
+        private static bool MissileAttackOnUpdatePrefix(MissileAttack __instance)
+        {
+            if (!AirOpsPlugin.IsActive || __instance == null || RefMissileAirStrike == null)
+                return true;
+
+            if (RefMissileAttackHasStarted != null && RefMissileAttackHasStarted(__instance))
+                return true;
+
+            AirStrike strike = RefMissileAirStrike(__instance);
+            if (strike == null || strike._ownTaskforce == null || strike._ownTaskforce == Globals._playerTaskforce)
+                return true;
+
+            double now = GameTime.missionElapsedTime;
+            CheckClockReset(now);
+            if (RefMissileUpdateTime != null)
+            {
+                if (now < RefMissileUpdateTime(__instance))
+                    return false;
+                RefMissileUpdateTime(__instance) = now + 10.0;
+            }
+
+            ObjectBase leader = strike._attackFormation?.LeaderStation?.UnitObject;
+            if (leader == null || leader.IsDestroyed)
+                return false;
+
+            bool hasLiveTrack = TryRefreshTargetGeoFromPlottingTable(strike, out GeoPosition liveTargetGeo, out float trackErrorNm);
+            if (hasLiveTrack)
+                strike._targetGeoPos = liveTargetGeo;
+
+            float distToTargetNm = (float)leader._geoPosition.GetDistance(strike._targetGeoPos) * AirOpsReachMath.NmiPerUnity;
+            InspectStrikeWeaponEnvelope(strike, out float maxWepRangeNm, out _, out _, out _);
+            if (maxWepRangeNm <= 0f && strike._maxRelevantWeaponRangeNM > 0f)
+                maxWepRangeNm = strike._maxRelevantWeaponRangeNM;
+
+            EvaluateKnownSamClearanceNm(
+                strike._ownTaskforce, leader._geoPosition, strike._targetGeoPos,
+                out bool hasKnownSam, out float minClearanceNm, out _);
+
+            float altFt = ComputeStrikeIngressAltFt(strike, leader._geoPosition, distToTargetNm, out AirOpsFlightProfileMode mode);
+            float altUnity = altFt * FeetToUnityY;
+            if (!leader._playerCommandOverride)
+            {
+                leader.DesiredAltitude.Value = altUnity;
+                SyncEscortAltitudes(strike, altUnity);
+            }
+
+            bool insideReleaseRange = distToTargetNm <= Math.Max(5f, maxWepRangeNm);
+            bool insideSamEnvelope = hasKnownSam && minClearanceNm <= 0f;
+            bool usableTrack = hasLiveTrack && trackErrorNm <= AirOpsThreatRoutingMath.ValidTrackMaxErrorNm;
+
+            // Synchronized salvo release gate on locked package TOT (with safety bailout for low fuel/timeout).
+            bool holdingForTot = false;
+            if (AirOpsRuntimeState.IsAtoPlannedStrike(strike) &&
+                !strike._isSupportingAirstrike &&
+                !(leader is Aircraft lac && IsWingCriticalFuel(lac)))
+            {
+                AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(strike);
+                if (tag != null && tag.LockedTotSec > 0.0)
+                {
+                    holdingForTot = AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(
+                        now, tag.LockedTotSec, tag.PlannedWeaponFlightSec,
+                        releaseLeadWindowSec: 15f, maxWaitPastTotSec: 300f);
+                }
+            }
+
+            if (insideReleaseRange && usableTrack && !holdingForTot && InvokeBeginAttack != null)
+            {
+                // Populate vanilla _possibleTargets so BeginAttack() distributes missiles identically to vanilla.
+                List<ObjectBase> possible = RefMissilePossibleTargets != null ? RefMissilePossibleTargets(__instance) : null;
+                if (possible != null)
+                {
+                    PopulatePossibleTargetsFoW(strike, possible);
+                }
+                InvokeBeginAttack(__instance);
+                return false;
+            }
+
+            // Strict radar EMCON gate: do NOT turn on striker radar while outside weapon range,
+            // holding for TOT, or already holding a valid Link/ESM/plotted track inside a SAM envelope.
+            bool keepSilent = holdingForTot || AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(
+                distToTargetNm, maxWepRangeNm, hasLiveTrack, trackErrorNm, insideSamEnvelope);
+
+            if (!keepSilent && insideReleaseRange && strike._attackAircraft != null)
+            {
+                if (mode == AirOpsFlightProfileMode.PenetratingHiLoLoHi && !leader._playerCommandOverride)
+                {
+                    float popUpUnity = 1000f * FeetToUnityY;
+                    leader.DesiredAltitude.Value = popUpUnity;
+                    SyncEscortAltitudes(strike, popUpUnity);
+                }
+                for (int i = 0; i < strike._attackAircraft.Count; i++)
+                {
+                    ObjectBase ac = strike._attackAircraft[i];
+                    if (ac != null && !ac.IsDestroyed)
+                        ac.EnableRadarsForSurfaceSearch();
+                }
+            }
+
+            if (!holdingForTot && !insideReleaseRange && leader.GetNumberOfWaypoints() < 1)
+                __instance.IsFinished = true;
+
+            return false;
+        }
+
+        // -----------------------------------------------------------------
+        // 6. MissileAttack.BeginAttack — threat-aware turn-away corridor +
+        //    lateral egress detour around known SAM bubbles (+15 nmi margin)
+        // -----------------------------------------------------------------
         [HarmonyPatch(typeof(MissileAttack), "BeginAttack")]
         [HarmonyPostfix]
         private static void MissileAttackBeginAttackPostfix(MissileAttack __instance)
@@ -198,6 +720,7 @@ namespace SPEAR.AirOps.Patches
             InspectStrikeWeaponEnvelope(
                 strike, out float maxRangeNm, out float minLaunchAltFt, out float maxLaunchAltFt, out float typicalFiringAltFt);
 
+            float firstAttackAltUnity = -1f;
             for (int i = 0; i < strike._attackAircraft.Count; i++)
             {
                 if (!(strike._attackAircraft[i] is Aircraft ac) || ac.IsDestroyed || ac._playerCommandOverride)
@@ -225,17 +748,53 @@ namespace SPEAR.AirOps.Patches
                 float attackAltFt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in input, out AirOpsFlightProfileMode mode);
                 float attackAltUnity = attackAltFt * FeetToUnityY;
                 ac.DesiredAltitude.Value = attackAltUnity;
+                if (firstAttackAltUnity < 0f)
+                    firstAttackAltUnity = attackAltUnity;
 
                 float retreatAltUnity = (mode == AirOpsFlightProfileMode.StandoffHigh
                     ? cruiseAltFt
                     : AirOpsFlightProfileMath.DefaultLowPenetrationAltitudeFt) * FeetToUnityY;
                 float homeAltUnity = cruiseAltFt * FeetToUnityY;
-                UpdateWaypointHeights(ac, retreatAltUnity, homeAltUnity);
+
+                float inboundHdg = Utils.UnityYawToTrueHeading(ac.Heading.Value, ac._geoPosition);
+                float threatBrg = ac._geoPosition.HeadingToPosition(strike._targetGeoPos);
+                float awayHdg = AirOpsThreatRoutingMath.ComputeTurnAwayHeadingDeg(
+                    inboundHdg, threatBrg, (i & 1) == 0 ? 1f : -1f);
+                GeoPosition retreatWp = ac._geoPosition.GeoOffsetByDistanceOnHeading(
+                    AirOpsThreatRoutingMath.DefaultRetreatLegNm, awayHdg);
+                retreatWp._height = retreatAltUnity;
+
+                GeoPosition homeWp = ac._homeBase != null ? ac._homeBase._geoPosition : retreatWp;
+                homeWp._height = homeAltUnity;
+
+                ac.RemoveWaypoints();
+                ac.setWaypointTask(retreatWp, "WP_Retreat", WaypointData.WaypointHeightState.Current);
+
+                // Insert lateral detour waypoints around intervening known SAM bubbles between retreatWp and homeWp.
+                int bubbleCount = CollectKnownSamBubbles(strike._ownTaskforce, retreatWp, _bubbleScratch, MaxSamBubbles);
+                if (bubbleCount > 0 && ac._homeBase != null)
+                {
+                    GeoToLocalNm(retreatWp, homeWp, out float hx, out float hz);
+                    int detCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+                        0f, 0f, hx, hz, _bubbleScratch, bubbleCount,
+                        AirOpsThreatRoutingMath.DefaultThreatMarginNm, allowGoalInsideBubble: false,
+                        _detourXScratch, _detourZScratch, MaxDetourPts);
+                    for (int d = 0; d < detCount; d++)
+                    {
+                        GeoPosition det = LocalNmToGeo(retreatWp, _detourXScratch[d], _detourZScratch[d]);
+                        det._height = homeAltUnity;
+                        ac.setWaypointTask(det, $"WP_Egress_Detour_{d + 1}", WaypointData.WaypointHeightState.Current);
+                    }
+                }
+                ac.setWaypointTask(homeWp, "WP_Homebase", WaypointData.WaypointHeightState.Current);
             }
+
+            if (firstAttackAltUnity >= 0f)
+                SyncEscortAltitudes(strike, firstAttackAltUnity);
         }
 
         // -----------------------------------------------------------------
-        // 4. BombingRun.BeginAttack — raise WP_Homebase height to cruise alt
+        // 7. BombingRun.BeginAttack — raise WP_Homebase height & detour egress
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(BombingRun), "BeginAttack")]
         [HarmonyPostfix]
@@ -257,12 +816,45 @@ namespace SPEAR.AirOps.Patches
 
                 float cruiseAltUnity = ResolveCruiseAltitudeFt(ac) * FeetToUnityY;
                 UpdateWaypointHeights(ac, retreatAltUnity: -1f, homeAltUnity: cruiseAltUnity);
+
+                if (ac._homeBase != null && !ac._homeBase.IsDestroyed)
+                {
+                    float inboundHdg = Utils.UnityYawToTrueHeading(ac.Heading.Value, ac._geoPosition);
+                    float threatBrg = ac._geoPosition.HeadingToPosition(strike._targetGeoPos);
+                    float awayHdg = AirOpsThreatRoutingMath.ComputeTurnAwayHeadingDeg(
+                        inboundHdg, threatBrg, (i & 1) == 0 ? 1f : -1f);
+                    GeoPosition retreatWp = ac._geoPosition.GeoOffsetByDistanceOnHeading(
+                        AirOpsThreatRoutingMath.DefaultRetreatLegNm, awayHdg);
+                    retreatWp._height = AirOpsFlightProfileMath.DefaultLowPenetrationAltitudeFt * FeetToUnityY;
+                    GeoPosition homeWp = ac._homeBase._geoPosition;
+                    homeWp._height = cruiseAltUnity;
+
+                    ac.RemoveWaypoints();
+                    ac.setWaypointTask(retreatWp, "WP_Retreat", WaypointData.WaypointHeightState.Current);
+
+                    int bubbleCount = CollectKnownSamBubbles(strike._ownTaskforce, retreatWp, _bubbleScratch, MaxSamBubbles);
+                    if (bubbleCount > 0)
+                    {
+                        GeoToLocalNm(retreatWp, homeWp, out float hx, out float hz);
+                        int detCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+                            0f, 0f, hx, hz, _bubbleScratch, bubbleCount,
+                            AirOpsThreatRoutingMath.DefaultThreatMarginNm, allowGoalInsideBubble: false,
+                            _detourXScratch, _detourZScratch, MaxDetourPts);
+                        for (int d = 0; d < detCount; d++)
+                        {
+                            GeoPosition det = LocalNmToGeo(retreatWp, _detourXScratch[d], _detourZScratch[d]);
+                            det._height = cruiseAltUnity;
+                            ac.setWaypointTask(det, $"WP_Egress_Detour_{d + 1}", WaypointData.WaypointHeightState.Current);
+                        }
+                    }
+                    ac.setWaypointTask(homeWp, "WP_Homebase", WaypointData.WaypointHeightState.Current);
+                }
             }
         }
 
         // -----------------------------------------------------------------
-        // 5. SeaPower.ReturnToBase.onFixedUpdate — egress low in SAM bubble,
-        //    then climb back to cruise altitude & cruise throttle for RTB
+        // 8. SeaPower.ReturnToBase.onFixedUpdate — egress low in SAM bubble,
+        //    climb back to cruise outside, and detour RTB around SAM bubbles
         // -----------------------------------------------------------------
         [HarmonyPatch(typeof(SeaPower.ReturnToBase), nameof(SeaPower.ReturnToBase.onFixedUpdate))]
         [HarmonyPostfix]
@@ -300,14 +892,25 @@ namespace SPEAR.AirOps.Patches
             basePos.y = ac.transform.position.y;
             float holdDist = RefRtbHoldEnterDist(__instance);
             if ((ac.transform.position - basePos).magnitude < 3.5f * holdDist)
+            {
+                _rtbDetouredUnitIds.Remove(uid);
                 return;
+            }
+
+            float cruiseAltFt = ResolveCruiseAltitudeFt(ac);
+            if (_rtbDetouredUnitIds.Add(uid))
+            {
+                TryApplyThreatDetourWaypoints(
+                    ac, ac._taskforce, baseObj._geoPosition,
+                    "WP_RTB_Detour", "WP_Homebase", cruiseAltFt * FeetToUnityY,
+                    allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+            }
 
             EvaluateKnownSamClearanceNm(
                 ac._taskforce, ac._geoPosition, ac._geoPosition,
                 out bool hasKnownSam, out float minClearanceNm, out _);
 
             float currentAltFt = ac.getHeightInMeters() * 3.28084f;
-            float cruiseAltFt = ResolveCruiseAltitudeFt(ac);
             var input = new AirOpsEgressProfileInput(
                 hasKnownSam,
                 minClearanceNm,
@@ -339,6 +942,166 @@ namespace SPEAR.AirOps.Patches
         // -----------------------------------------------------------------
         // Shared FoW & weapon helpers (zero-GC)
         // -----------------------------------------------------------------
+        private static void SyncEscortAltitudes(AirStrike strike, float altUnity)
+        {
+            if (strike?._escortFighters == null || !float.IsFinite(altUnity) || altUnity <= 0f)
+                return;
+
+            for (int i = 0; i < strike._escortFighters.Count; i++)
+            {
+                ObjectBase escort = strike._escortFighters[i];
+                if (escort == null || escort.IsDestroyed || escort._playerCommandOverride)
+                    continue;
+                if (escort is Aircraft ac &&
+                    (ac.StateMachine?.CurrentState is AdvancedMissileEvasion ||
+                     ac.StateMachine?.CurrentState is BingoFuel ||
+                     ac.StateMachine?.CurrentState is AircraftStates.ReturnToBase))
+                {
+                    continue;
+                }
+                if (escort._currentEngageTasks.Count > 0 || escort._ai?._objectToDestroy != null)
+                    continue;
+
+                escort.DesiredAltitude.Value = altUnity;
+            }
+        }
+
+        private static bool IsWingCriticalFuel(Aircraft ac)
+        {
+            if (ac == null || ac.IsDestroyed || ac._unlimitedFuel || ac.Ap == null)
+                return false;
+            if (ac.StateMachine?.CurrentState is BingoFuel)
+                return true;
+            return ac.Ap._maxFuel > 0f && ac.Ap._currentFuelMass <= Math.Max(ac.ReserveFuelKg * 1.15f, ac.Ap._maxFuel * 0.25f);
+        }
+
+        private static void PopulatePossibleTargetsFoW(AirStrike strike, List<ObjectBase> possibleTargets)
+        {
+            possibleTargets.Clear();
+            if (strike._initialTargets != null)
+            {
+                for (int i = 0; i < strike._initialTargets.Count; i++)
+                {
+                    ObjectBase t = strike._initialTargets[i];
+                    if (t != null && !t.IsDestroyed)
+                        possibleTargets.Add(t);
+                }
+            }
+
+            PlottingTable table = strike._ownTaskforce?.PlottingTable;
+            if (table?.LocalVehicles == null || strike._airstrikeRadius <= 0f)
+                return;
+
+            float radiusNm = strike._airstrikeRadius * AirOpsReachMath.NmiPerUnity;
+            foreach (KeyValuePair<ObjectBase, Vehicle> kv in table.LocalVehicles)
+            {
+                ObjectBase c = kv.Key;
+                Vehicle tr = kv.Value;
+                if (c == null || c.IsDestroyed || tr == null || tr.IsDormant.Value || !tr.IsClassified)
+                    continue;
+                if (!(c is Vessel) && !(c is LandUnit))
+                    continue;
+                if (c._taskforce == null || c._taskforce == strike._ownTaskforce ||
+                    strike._ownTaskforce.RelationshipTo(c._taskforce) != RelationsState.Hostile)
+                    continue;
+                if (!TryExtractPlottedGeo(tr, out GeoPosition geo, out _))
+                    continue;
+                float distNm = (float)strike._targetGeoPos.GetDistance(geo) * AirOpsReachMath.NmiPerUnity;
+                if (distNm <= radiusNm && !possibleTargets.Contains(c))
+                    possibleTargets.Add(c);
+            }
+        }
+
+        private static int CollectKnownSamBubbles(
+            Taskforce ownTf,
+            GeoPosition originGeo,
+            ThreatBubble2D[] buffer,
+            int maxCount)
+        {
+            int count = 0;
+            PlottingTable table = ownTf?.PlottingTable;
+            if (table?.LocalVehicles == null || buffer == null || maxCount <= 0)
+                return 0;
+
+            foreach (KeyValuePair<ObjectBase, Vehicle> kv in table.LocalVehicles)
+            {
+                if (count >= maxCount)
+                    break;
+                ObjectBase candidate = kv.Key;
+                Vehicle track = kv.Value;
+                if (candidate == null || candidate.IsDestroyed || track == null ||
+                    track.IsDormant.Value || !track.IsClassified)
+                {
+                    continue;
+                }
+                if (candidate._taskforce == null || candidate._taskforce == ownTf ||
+                    ownTf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
+                {
+                    continue;
+                }
+
+                float samRangeNm = 0f;
+                if (track.Identified.Value)
+                {
+                    samRangeNm = SeadAndEscortPatch.ReadStaticSamMaxRangeNm(candidate);
+                }
+                else if (candidate is LandUnit || (candidate is Vessel v && !(v.VP != null && v.VP._isCivilian)))
+                {
+                    samRangeNm = AirOpsStrikePlanMath.MediumSamFallbackRangeNm;
+                }
+
+                if (samRangeNm <= 0f || !float.IsFinite(samRangeNm))
+                    continue;
+
+                if (!TryExtractPlottedGeo(track, out GeoPosition knownPos, out _))
+                    continue;
+
+                GeoToLocalNm(originGeo, knownPos, out float xNm, out float zNm);
+                buffer[count++] = new ThreatBubble2D(xNm, zNm, samRangeNm);
+            }
+            return count;
+        }
+
+        private static bool TryExtractPlottedGeo(Vehicle track, out GeoPosition geo, out float errorNm)
+        {
+            geo = default;
+            errorNm = float.PositiveInfinity;
+            if (track == null)
+                return false;
+
+            if (track.Position.HasValue)
+                geo = track.Position.Value;
+            else if (track.KnownUnityPosition.HasValue)
+                geo = Utils.worldPositionFromUnityToLongLat(track.KnownUnityPosition.Value, Globals._currentCenterTile);
+            else
+                return false;
+
+            if (track.PositionEstimate.HasValue && !double.IsNaN(track.PositionEstimate.Value.Item2.MajorStdDev))
+                errorNm = (float)track.PositionEstimate.Value.Item2.MajorStdDev * 0.0005399568f;
+            else
+                errorNm = 5f;
+            return true;
+        }
+
+        private static void GeoToLocalNm(GeoPosition origin, GeoPosition pt, out float xNm, out float zNm)
+        {
+            double dLat = pt._latitude - origin._latitude;
+            double dLon = pt._longitude - origin._longitude;
+            double cosLat = Math.Cos(origin._latitude * (Math.PI / 180.0));
+            if (Math.Abs(cosLat) < 0.01) cosLat = 0.01;
+            zNm = (float)(dLat * 60.0);
+            xNm = (float)(dLon * 60.0 * cosLat);
+        }
+
+        private static GeoPosition LocalNmToGeo(GeoPosition origin, float xNm, float zNm)
+        {
+            double cosLat = Math.Cos(origin._latitude * (Math.PI / 180.0));
+            if (Math.Abs(cosLat) < 0.01) cosLat = 0.01;
+            double lat = origin._latitude + zNm / 60.0;
+            double lon = origin._longitude + xNm / (60.0 * cosLat);
+            return new GeoPosition(lat, lon, origin._height);
+        }
+
         private static float ComputeStrikeIngressAltFt(
             AirStrike strike,
             GeoPosition unitPos,
@@ -407,7 +1170,6 @@ namespace SPEAR.AirOps.Patches
                 float samRangeNm = 0f;
                 if (track.Identified.Value)
                 {
-                    // Static catalog missile launch range only — never peek hidden live ammo.
                     samRangeNm = SeadAndEscortPatch.ReadStaticSamMaxRangeNm(candidate);
                 }
                 else if (candidate is LandUnit || (candidate is Vessel v && !(v.VP != null && v.VP._isCivilian)))
@@ -415,16 +1177,10 @@ namespace SPEAR.AirOps.Patches
                     samRangeNm = AirOpsStrikePlanMath.MediumSamFallbackRangeNm;
                 }
 
-                if (samRangeNm <= 0f || float.IsNaN(samRangeNm) || float.IsInfinity(samRangeNm))
+                if (samRangeNm <= 0f || !float.IsFinite(samRangeNm))
                     continue;
 
-                // Strict FoW: use plotted track position only, never live hidden candidate._geoPosition.
-                GeoPosition knownPos;
-                if (track.Position.HasValue)
-                    knownPos = track.Position.Value;
-                else if (track.KnownUnityPosition.HasValue)
-                    knownPos = Utils.worldPositionFromUnityToLongLat(track.KnownUnityPosition.Value, Globals._currentCenterTile);
-                else
+                if (!TryExtractPlottedGeo(track, out GeoPosition knownPos, out _))
                     continue;
 
                 hasKnownSam = true;

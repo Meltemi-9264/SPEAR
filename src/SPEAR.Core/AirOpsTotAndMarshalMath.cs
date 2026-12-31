@@ -60,7 +60,7 @@ namespace SPEAR.Core
 
         public const float JamLeadBeforeTotSec = 210f;
         public const float SeadLeadBeforeTotSec = 150f;
-        public const double DeckReleaseAdvanceWindowSec = 300.0;
+        public const double DeckReleaseAdvanceWindowSec = 90.0;
 
         public const float MinFlankBearingOffsetDeg = 35f;
         public const float MaxFlankBearingOffsetDeg = 60f;
@@ -213,8 +213,9 @@ namespace SPEAR.Core
 
         /// <summary>
         /// Evaluates a held spotted deck barrier. Aborts take top priority; ready elements release
-        /// within 300 s of their scheduled deck release; tight parking slots or urgent recoveries
-        /// flush the earliest ready element even when incomplete to prevent small-deck deadlocks.
+        /// within 90 s of their scheduled deck release; critically tight parking slots or urgent
+        /// recoveries flush the earliest ready element even when incomplete to prevent deadlocks
+        /// without launching wings piecemeal on normal trimmed decks.
         /// </summary>
         public static AirOpsDeckBarrierAction EvaluateDeckBarrier(
             bool deckClosed,
@@ -242,7 +243,7 @@ namespace SPEAR.Core
                 return AirOpsDeckBarrierAction.ReleaseElement;
 
             int safeAlert5 = Math.Clamp(alert5Quota, 0, MaxAlert5QuotaClamp);
-            int minReserve = Math.Max(1, safeAlert5 + 2);
+            int minReserve = safeAlert5 > 0 ? 2 : 1;
             int freeSlots = Math.Max(0, freeDeckParkSlots);
             if (freeSlots <= minReserve || (urgentRecoveryPending && freeSlots <= minReserve + 1))
                 return AirOpsDeckBarrierAction.FlushEarliestReady;

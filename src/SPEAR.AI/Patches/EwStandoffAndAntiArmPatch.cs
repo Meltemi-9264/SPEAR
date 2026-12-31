@@ -207,9 +207,15 @@ namespace SPEAR.Ai.Patches
                     _lastStandoffShiftTime[ac.UniqueID] = now;
 
                     EwRacetrackManager.OnExitRacetrack(ac, isPermanentExit: false);
-                    // Replace stale shift waypoints instead of appending unboundedly.
-                    ac.RemoveWaypoints();
-                    ac.setWaypointTask(anchorGeo, "EwAiStandoffShift", WaypointData.WaypointHeightState.Number);
+                    if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                        ac, owner._taskforce, anchorGeo,
+                        "EwAiStandoffDetour", "EwAiStandoffShift", desiredAnchor.y,
+                        allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+                    {
+                        // Replace stale shift waypoints instead of appending unboundedly.
+                        ac.RemoveWaypoints();
+                        ac.setWaypointTask(anchorGeo, "EwAiStandoffShift", WaypointData.WaypointHeightState.Number);
+                    }
                 }
             }
 

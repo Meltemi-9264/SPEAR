@@ -152,8 +152,14 @@ namespace SPEAR.Ai.Patches
                     else
                         wp._height = 25000f * FeetToUnityY;
 
-                    unit.RemoveWaypoints();
-                    unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                        unit, strike._ownTaskforce, wp,
+                        "WP_SEAD_Detour", "WP_SEAD_Standoff", (float)wp._height,
+                        allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+                    {
+                        unit.RemoveWaypoints();
+                        unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    }
                 }
             }
         }
@@ -381,8 +387,14 @@ namespace SPEAR.Ai.Patches
                     else
                         wp._height = 25000f * FeetToUnityY;
 
-                    unit.RemoveWaypoints();
-                    unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    if (!SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.TryApplyThreatDetourWaypoints(
+                        unit, strike._ownTaskforce, wp,
+                        "WP_SEAD_Detour", "WP_SEAD_Standoff", (float)wp._height,
+                        allowGoalInsideBubble: false, AirOpsThreatRoutingMath.DefaultThreatMarginNm))
+                    {
+                        unit.RemoveWaypoints();
+                        unit.setWaypointTask(wp, "WP_SEAD_Standoff");
+                    }
                 }
             }
 
@@ -582,6 +594,8 @@ namespace SPEAR.Ai.Patches
                     {
                         continue;
                     }
+                    if (vtob._unitRoles == null || !vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter))
+                        continue;
 
                     Loadout chosen = SelectBestEscortLoadout(vtob, isDark);
                     if (chosen == null)
@@ -700,20 +714,26 @@ namespace SPEAR.Ai.Patches
                     }
                 }
 
-                // Otherwise maintain forward/flank screen relative to the strike leader (outside the bomber Vic).
+                // Otherwise maintain forward/flank screen relative to the strike leader (outside the bomber Vic)
+                // and match the strike's active Hi-Lo-Lo-Hi altitude profile (note: low alt breaks shipboard
+                // illuminator horizon, not enemy AEW such as E-2C).
                 if (escort._currentEngageTasks.Count == 0 && escort._ai?._objectToDestroy == null)
                 {
+                    float escortAltFt = SPEAR.AirOps.Patches.AirOpsFlightProfilePatch.GetEscortAltitudeFt(__instance, leader);
+                    float escortAltUnity = escortAltFt * FeetToUnityY;
+                    escort.DesiredAltitude.Value = escortAltUnity;
+
                     AiSupportAndStrikeMath.ComputeEscortScreenOffsetNm(i, out float fwdNm, out float latNm);
                     float fwdRad = strikeHeadingDeg * Mathf.Deg2Rad;
                     float rightRad = (strikeHeadingDeg + 90f) * Mathf.Deg2Rad;
                     Vector3 relOffset = new Vector3(
                         (Mathf.Sin(fwdRad) * fwdNm + Mathf.Sin(rightRad) * latNm) * UnityPerNmi,
-                        (EscortDefaultAltFt * FeetToUnityY) - leader.transform.position.y,
+                        escortAltUnity - leader.transform.position.y,
                         (Mathf.Cos(fwdRad) * fwdNm + Mathf.Cos(rightRad) * latNm) * UnityPerNmi);
 
                     GeoPosition screenGeo = Utils.worldPositionFromUnityToLongLat(
                         leader.transform.position + relOffset, Globals._currentCenterTile);
-                    screenGeo._height = EscortDefaultAltFt * FeetToUnityY;
+                    screenGeo._height = escortAltUnity;
 
                     bool needsWpUpdate = escort.GetNumberOfWaypoints() == 0 || !escort.CommandPosition.HasValue ||
                                          (escort.CommandPosition.Value.GetDistance(screenGeo) / UnityPerNmi) > 1.5;
@@ -1022,10 +1042,16 @@ namespace SPEAR.Ai.Patches
             float bestRange = -1f;
             bool bestPureAa = false;
 
+            bool hasFighterRole = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter);
+            if (!hasFighterRole)
+                return null;
+
             for (int i = 0; i < vtob.Loadouts.Count; i++)
             {
                 Loadout l = vtob.Loadouts[i];
-                if (l == null || l.Available.Value < 1 || !l._loadoutCapabilities.HasAAM)
+                if (l == null || l.Available.Value < 1 ||
+                    !AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, l.Name) ||
+                    !l._loadoutCapabilities.HasAAM)
                     continue;
 
                 if (isDark)

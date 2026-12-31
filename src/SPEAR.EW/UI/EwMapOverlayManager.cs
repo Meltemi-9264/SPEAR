@@ -238,6 +238,8 @@ namespace DynamicEwMod.UI
         private const int MaxTriangulationBrackets = 32;
         private const int CepRingSegments = 32;
         private const int MaxFollowTethers = 16;
+        private const int MaxIncomingJamWedges = 6;
+        private const int MaxNotchSectors = MaxIncomingJamWedges + 1;
         private const int CircleSegments = 72;
         private const double UnityToDegrees = 0.0006047522103382444;
         private const float NmiToUnity = 27.559496f;
@@ -251,6 +253,11 @@ namespace DynamicEwMod.UI
             internal bool ShowBurnThroughPie;
             internal bool ShowEsmRing;
             internal bool ShowHostileJamPie;
+            internal int IncomingJamPieCount;
+            internal int BurnThroughPieCount;
+            internal int NotchCount;
+            internal readonly float[] NotchBearings = new float[MaxNotchSectors];
+            internal readonly float[] NotchCorridorRanges = new float[MaxNotchSectors];
             internal bool ShowOwnSojPie;
             internal bool ShowSecondarySojPie;
             internal bool ShowVirtualBeam2Pie;
@@ -270,7 +277,9 @@ namespace DynamicEwMod.UI
             internal readonly List<GeoPosition> EscortBubbleRing = new List<GeoPosition>(CircleSegments);
 
             internal PieGeometry BurnThroughPie;
+            internal readonly PieGeometry[] BurnThroughPies = new PieGeometry[MaxIncomingJamWedges];
             internal PieGeometry HostileJamPie;
+            internal readonly PieGeometry[] IncomingJamPies = new PieGeometry[MaxIncomingJamWedges];
             internal PieGeometry OwnSojPie;
             internal PieGeometry SecondarySojPie;
             internal PieGeometry VirtualBeam2Pie;
@@ -1071,6 +1080,9 @@ namespace DynamicEwMod.UI
             }
         }
 
+        private static readonly EwUnitStateManager.IncomingJammerWedge[] _jamWedgeScratch =
+            new EwUnitStateManager.IncomingJammerWedge[MaxIncomingJamWedges];
+
         private static bool BuildSlot(UnitVisualSlot slot, ObjectBase unit, double now)
         {
             slot.ShowRadarEnvelope = false;
@@ -1078,6 +1090,9 @@ namespace DynamicEwMod.UI
             slot.ShowBurnThroughPie = false;
             slot.ShowEsmRing = false;
             slot.ShowHostileJamPie = false;
+            slot.IncomingJamPieCount = 0;
+            slot.BurnThroughPieCount = 0;
+            slot.NotchCount = 0;
             slot.ShowOwnSojPie = false;
             slot.ShowSecondarySojPie = false;
             slot.ShowVirtualBeam2Pie = false;
@@ -1096,15 +1111,14 @@ namespace DynamicEwMod.UI
             SensorSystemRadar activeSearch = FindLongestActiveSearchRadar(unit, out RadarEwProfile radarProfile);
             bool hasActiveRadar = activeSearch != null && activeSearch._radar?._rp != null && activeSearch._radar._rp._maxRange > 0f;
 
-            bool isJammed = EwUnitStateManager.EvaluateLiveIncomingJammers(
+            int wedgeCount = EwUnitStateManager.EvaluateLiveIncomingJammerWedges(
                 unit,
                 activeSearch,
                 in radarProfile,
-                out _,
-                out _,
-                out float jamBearingDeg,
-                out _,
-                out float corrLossPct);
+                _jamWedgeScratch,
+                MaxIncomingJamWedges);
+            bool isJammed = wedgeCount > 0;
+            float jamBearingDeg = isJammed ? _jamWedgeScratch[0].BearingDeg : 0f;
 
             float emiBrgDeg = 0f;
             float emiLossPct = 0f;
@@ -1116,10 +1130,6 @@ namespace DynamicEwMod.UI
                 out _,
                 out emiLossPct,
                 onlyRadar: activeSearch);
-
-            bool hasNotch = isJammed || hasEmi;
-            float notchBrg = isJammed && (!hasEmi || corrLossPct >= emiLossPct) ? jamBearingDeg : emiBrgDeg;
-            float notchLossPct = isJammed && (!hasEmi || corrLossPct >= emiLossPct) ? corrLossPct : emiLossPct;
 
             if (hasActiveRadar)
             {
@@ -1133,13 +1143,22 @@ namespace DynamicEwMod.UI
                 if (EwConfig.MapShowRadarEnvelope)
                 {
                     slot.ShowRadarEnvelope = true;
-                    float corridorRange = flankRange;
-                    if (hasNotch)
+                    int notchCount = 0;
+                    for (int w = 0; w < wedgeCount && notchCount < MaxNotchSectors; w++)
                     {
-                        corridorRange = baseRange * Mathf.Clamp(1f - notchLossPct / 100f, 0.03f, 1.0f);
+                        slot.NotchBearings[notchCount] = _jamWedgeScratch[w].BearingDeg;
+                        slot.NotchCorridorRanges[notchCount] = baseRange * Mathf.Clamp(1f - _jamWedgeScratch[w].LossPct / 100f, 0.03f, 1.0f);
+                        notchCount++;
                     }
+                    if (hasEmi && notchCount < MaxNotchSectors)
+                    {
+                        slot.NotchBearings[notchCount] = emiBrgDeg;
+                        slot.NotchCorridorRanges[notchCount] = baseRange * Mathf.Clamp(1f - emiLossPct / 100f, 0.03f, 1.0f);
+                        notchCount++;
+                    }
+                    slot.NotchCount = notchCount;
 
-                    BuildNotchedEnvelope(pos, flankRange, corridorRange, hasNotch, notchBrg, slot.RadarEnvelope);
+                    BuildMultiNotchedEnvelope(pos, flankRange, slot.NotchBearings, slot.NotchCorridorRanges, notchCount, slot.RadarEnvelope);
 
                     if (rMode != RadarEnergyMode.Balanced)
                     {
@@ -1150,17 +1169,37 @@ namespace DynamicEwMod.UI
                     if (rMode == RadarEnergyMode.BurnThrough)
                     {
                         slot.ShowBurnThroughPie = true;
-                        float wedgeHeading = isJammed
-                            ? Utils.UnityYawToTrueHeading(jamBearingDeg, pos)
-                            : Utils.UnityYawToTrueHeading(unit.transform.eulerAngles.y, pos);
-                        slot.BurnThroughPie = new PieGeometry
+                        if (isJammed)
                         {
-                            CenterLat = pos._latitude,
-                            CenterLon = pos._longitude,
-                            Heading = wedgeHeading,
-                            AngularWidth = 32f,
-                            RangeDegrees = (float)(corridorRange * UnityToDegrees)
-                        };
+                            int btCount = Math.Min(wedgeCount, MaxIncomingJamWedges);
+                            for (int w = 0; w < btCount; w++)
+                            {
+                                float btRange = baseRange * Mathf.Clamp(1f - _jamWedgeScratch[w].LossPct / 100f, 0.03f, 1.0f);
+                                slot.BurnThroughPies[w] = new PieGeometry
+                                {
+                                    CenterLat = pos._latitude,
+                                    CenterLon = pos._longitude,
+                                    Heading = Utils.UnityYawToTrueHeading(_jamWedgeScratch[w].BearingDeg, pos),
+                                    AngularWidth = 32f,
+                                    RangeDegrees = (float)(btRange * UnityToDegrees)
+                                };
+                            }
+                            slot.BurnThroughPieCount = btCount;
+                            slot.BurnThroughPie = slot.BurnThroughPies[0];
+                        }
+                        else
+                        {
+                            slot.BurnThroughPies[0] = new PieGeometry
+                            {
+                                CenterLat = pos._latitude,
+                                CenterLon = pos._longitude,
+                                Heading = Utils.UnityYawToTrueHeading(unit.transform.eulerAngles.y, pos),
+                                AngularWidth = 32f,
+                                RangeDegrees = (float)(flankRange * UnityToDegrees)
+                            };
+                            slot.BurnThroughPieCount = 1;
+                            slot.BurnThroughPie = slot.BurnThroughPies[0];
+                        }
                     }
                 }
 
@@ -1174,14 +1213,20 @@ namespace DynamicEwMod.UI
                 if (EwConfig.MapShowJammerBeams && isJammed)
                 {
                     slot.ShowHostileJamPie = true;
-                    slot.HostileJamPie = new PieGeometry
+                    int jamPieCount = Math.Min(wedgeCount, MaxIncomingJamWedges);
+                    for (int w = 0; w < jamPieCount; w++)
                     {
-                        CenterLat = pos._latitude,
-                        CenterLon = pos._longitude,
-                        Heading = Utils.UnityYawToTrueHeading(jamBearingDeg, pos),
-                        AngularWidth = 30f,
-                        RangeDegrees = (float)(baseRange * 1.05f * UnityToDegrees)
-                    };
+                        slot.IncomingJamPies[w] = new PieGeometry
+                        {
+                            CenterLat = pos._latitude,
+                            CenterLon = pos._longitude,
+                            Heading = Utils.UnityYawToTrueHeading(_jamWedgeScratch[w].BearingDeg, pos),
+                            AngularWidth = 30f,
+                            RangeDegrees = (float)(baseRange * 1.05f * UnityToDegrees)
+                        };
+                    }
+                    slot.IncomingJamPieCount = jamPieCount;
+                    slot.HostileJamPie = slot.IncomingJamPies[0];
                 }
             }
 
@@ -1349,12 +1394,12 @@ namespace DynamicEwMod.UI
             return slot.Active;
         }
 
-        private static void BuildNotchedEnvelope(
+        internal static void BuildMultiNotchedEnvelope(
             GeoPosition center,
             float flankRangeUnity,
-            float corridorRangeUnity,
-            bool hasNotch,
-            float notchBearingDeg,
+            float[] notchBearingsDeg,
+            float[] notchCorridorRangesUnity,
+            int notchCount,
             List<GeoPosition> into)
         {
             into.Clear();
@@ -1363,13 +1408,15 @@ namespace DynamicEwMod.UI
             {
                 float bearingDeg = 360f * i / CircleSegments;
                 float r = flankRangeUnity;
-                if (hasNotch)
+                for (int n = 0; n < notchCount; n++)
                 {
-                    float delta = Mathf.Abs(Mathf.DeltaAngle(bearingDeg, notchBearingDeg));
+                    float delta = Mathf.Abs(Mathf.DeltaAngle(bearingDeg, notchBearingsDeg[n]));
                     if (delta < 20f)
                     {
                         float t = Mathf.Clamp01((delta - 12f) / 8f);
-                        r = Mathf.Lerp(corridorRangeUnity, flankRangeUnity, t);
+                        float nr = Mathf.Lerp(notchCorridorRangesUnity[n], flankRangeUnity, t);
+                        if (nr < r)
+                            r = nr;
                     }
                 }
 
@@ -1418,8 +1465,11 @@ namespace DynamicEwMod.UI
 
                 if (s.ShowHostileJamPie)
                 {
-                    ctx.Pie(126).GizmoLayer(_alwaysVisibleLayer).Pickable(false)
-                        .Stroke(in StrokeHostileJam).Fill(in FillHostileJam).Geometry(in s.HostileJamPie);
+                    for (int w = 0; w < s.IncomingJamPieCount; w++)
+                    {
+                        ctx.Pie(126).GizmoLayer(_alwaysVisibleLayer).Pickable(false)
+                            .Stroke(in StrokeHostileJam).Fill(in FillHostileJam).Geometry(in s.IncomingJamPies[w]);
+                    }
                 }
 
                 bool c2 = !s.IsSurging && s.EaMode == AirborneEaMode.C2Attack;
@@ -1492,8 +1542,11 @@ namespace DynamicEwMod.UI
 
                 if (s.ShowBurnThroughPie)
                 {
-                    ctx.Pie(128).GizmoLayer(_alwaysVisibleLayer).Pickable(false)
-                        .Stroke(in StrokeBurnThrough).Fill(in FillBurnThrough).Geometry(in s.BurnThroughPie);
+                    for (int w = 0; w < s.BurnThroughPieCount; w++)
+                    {
+                        ctx.Pie(128).GizmoLayer(_alwaysVisibleLayer).Pickable(false)
+                            .Stroke(in StrokeBurnThrough).Fill(in FillBurnThrough).Geometry(in s.BurnThroughPies[w]);
+                    }
                 }
 
                 if (s.ShowEsmRing && s.EsmRing.Count > 0)

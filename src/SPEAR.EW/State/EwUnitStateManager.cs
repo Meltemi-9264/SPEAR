@@ -1345,6 +1345,213 @@ namespace DynamicEwMod.State
             return trueDeg;
         }
 
+        internal struct IncomingJammerWedge
+        {
+            public float BearingDeg;
+            public float RangeNm;
+            public float LossPct;
+            public double Noise;
+        }
+
+        private static readonly List<SensorSystemECM> _multiJamScratch = new List<SensorSystemECM>(16);
+
+        /// <summary>
+        /// Zero-GC multi-sector incoming jammer evaluation: fills <paramref name="outWedges"/> with up to
+        /// <paramref name="maxWedges"/> distinct angular wedges (merging emitters within ~12 deg while
+        /// keeping the dominant loss per sector), sorted descending by noise.
+        /// </summary>
+        internal static int EvaluateLiveIncomingJammerWedges(
+            ObjectBase unit,
+            SensorSystemRadar radar,
+            in RadarEwProfile profile,
+            IncomingJammerWedge[] outWedges,
+            int maxWedges,
+            float mergeSectorDeg = 12f)
+        {
+            if (unit == null || unit.IsDestroyed || outWedges == null || maxWedges <= 0)
+                return 0;
+
+            int limit = Math.Min(maxWedges, outWedges.Length);
+            _multiJamScratch.Clear();
+
+            List<SensorSystemECM> list = unit._ECMSystemsTryingToJamMe;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    SensorSystemECM j = list[i];
+                    if (IsValidIncomingJammer(j, unit))
+                        _multiJamScratch.Add(j);
+                }
+            }
+
+            List<SensorSystemECM> reg = EwJammerRegistry.ActiveJammers;
+            Vector3 unitPos = unit.transform.position;
+            for (int i = 0; i < reg.Count; i++)
+            {
+                SensorSystemECM j = reg[i];
+                if (!IsValidIncomingJammer(j, unit) || _multiJamScratch.Contains(j))
+                    continue;
+                if (!EwMultiPodAndSurgeManager.TryResolveEffectiveArrayFace(j, j._baseObject, unitPos,
+                    out var face, out var ep, out _, out _)) continue;
+                if (ep._type == ECMParameters.ECMType.Defensive || !j.Jams.Value)
+                    continue;
+                Vector3 toUnit = unitPos - face.SensorPosition;
+                float distSq = toUnit.sqrMagnitude;
+                if (distSq > ep._maxRange * ep._maxRange)
+                    continue;
+                if (distSq > 1e-4f)
+                {
+                    float halfCone = (ep._jamConeFov > 1f ? ep._jamConeFov : 30f) * 0.5f;
+                    if (!EwMultiPodAndSurgeManager.TryMatchAnyBeamForVictim(j, j._baseObject, unitPos, halfCone + 10f, out _, out _))
+                        continue;
+                }
+                _multiJamScratch.Add(j);
+            }
+
+            if (_multiJamScratch.Count == 0)
+                return 0;
+
+            RadarParameters rp = radar?._radar?._rp;
+            float effJr = rp != null ? Math.Max(SPEAR.Core.EwDbCompat.JamResistanceDbToLegacy(rp._jamResistanceDb), profile.BaseJamResistance) : profile.BaseJamResistance;
+            RadarEnergyMode effMode = GetEffectiveRadarMode(unit, radar, in profile);
+            float sigMult = 1f;
+            float rngMult = 1f;
+            double maxRangeM = 0.0;
+            if (rp != null)
+            {
+                const double refRcs = 50.0;
+                double fourPiCubed = Math.Pow(Math.PI * 4.0, 3.0);
+                double baseDetM = Math.Pow(
+                    (rp._peakPower * 1000.0 * (rp._gainFactor * rp._gainFactor) * (rp._waveLength * rp._waveLength) * refRcs) /
+                    (Globals.RcsValues._minDetectableReturnPowerRadar * 1000.0 * fourPiCubed), 0.25);
+                maxRangeM = Math.Min(baseDetM, rp._maxRange * EwPhysicsMath.UnityToMeters);
+                EwPhysicsMath.ComputeRadarModeFactors(effMode, in profile, targetInJamCorridor: true, out sigMult, out rngMult, out _);
+            }
+
+            int wedgeCount = 0;
+            for (int i = 0; i < _multiJamScratch.Count; i++)
+            {
+                SensorSystemECM j = _multiJamScratch[i];
+                if (!EwMultiPodAndSurgeManager.TryResolveEffectiveArrayFace(j, j._baseObject, unitPos,
+                    out var face, out var ep, out _, out _)) continue;
+                if (rp != null && !ep._frequencies.Contains(rp._frequency))
+                    continue;
+
+                CachedEcmMeta ecmMeta = GetOrCreateEcmMeta(ep);
+                EcmArchitecture arch = ecmMeta != null ? ecmMeta.Profile.Architecture : EcmArchitecture.Barrage;
+                EcmEwProfile ecmProfile = ecmMeta != null ? ecmMeta.Profile : EcmEwProfile.FromArchitecture(arch, 1);
+                float effRes = EwPhysicsMath.ComputeEffectiveEccmResidual(SPEAR.Core.EwDbCompat.JamEffectivenessDbToLegacy(ep._jamEffectivenessDb), effJr, arch);
+                if (effRes <= 0f)
+                    continue;
+
+                Vector3 delta = face.SensorPosition - unitPos;
+                float distSq = delta.sqrMagnitude;
+                float bandFactor = (EwConfig.EnableFiniteBandPower && ecmMeta != null)
+                    ? EwMultiPodAndSurgeManager.GetBandPowerFactorForJammer(face, j._baseObject, rp != null ? rp._frequency : Globals.Frequency.X_Band, in ecmMeta.Profile)
+                    : 1.0f;
+
+                float combinedMult = EwMultiPodAndSurgeManager.GetUnitCombinedPowerMult(
+                    face, j._baseObject, in ecmProfile, unitPos, includeBankAnd3D: true, out float clampedPeakKw);
+                combinedMult *= C2AttackMath.GetRadarEaPowerMultiplier(GetEffectiveEaMode(j._baseObject));
+                double noise = EwPhysicsMath.ComputeStandoffNoiseFactor(
+                    clampedPeakKw * combinedMult, ep._gainFactor, effRes, bandFactor, 1.0, distSq);
+                if (noise <= 0.0)
+                    continue;
+
+                float brg = Mathf.Atan2(delta.x, delta.z) * 57.29578f;
+                if (brg < 0f) brg += 360f;
+                float rangeNm = (Mathf.Sqrt(distSq) * (float)EwPhysicsMath.UnityToMeters) / 1852f;
+
+                // Merge into an existing wedge within mergeSectorDeg (accumulating noise if combined jammers enabled).
+                int mergedIdx = -1;
+                for (int w = 0; w < wedgeCount; w++)
+                {
+                    if (Mathf.Abs(Mathf.DeltaAngle(brg, outWedges[w].BearingDeg)) <= mergeSectorDeg)
+                    {
+                        mergedIdx = w;
+                        break;
+                    }
+                }
+
+                if (mergedIdx >= 0)
+                {
+                    double prevNoise = outWedges[mergedIdx].Noise;
+                    outWedges[mergedIdx].Noise = Globals._useCombinedJammers ? prevNoise + noise : Math.Max(prevNoise, noise);
+                    if (noise > prevNoise)
+                    {
+                        outWedges[mergedIdx].BearingDeg = brg;
+                        outWedges[mergedIdx].RangeNm = rangeNm;
+                    }
+                }
+                else if (wedgeCount < limit)
+                {
+                    outWedges[wedgeCount++] = new IncomingJammerWedge
+                    {
+                        BearingDeg = brg,
+                        RangeNm = rangeNm,
+                        Noise = noise
+                    };
+                }
+                else
+                {
+                    // Replace weakest wedge if this sector is stronger.
+                    int weakest = 0;
+                    for (int w = 1; w < wedgeCount; w++)
+                    {
+                        if (outWedges[w].Noise < outWedges[weakest].Noise)
+                            weakest = w;
+                    }
+                    if (noise > outWedges[weakest].Noise)
+                    {
+                        outWedges[weakest] = new IncomingJammerWedge
+                        {
+                            BearingDeg = brg,
+                            RangeNm = rangeNm,
+                            Noise = noise
+                        };
+                    }
+                }
+            }
+
+            // Compute per-wedge corridor loss percentage and insertion-sort descending by Noise.
+            for (int w = 0; w < wedgeCount; w++)
+            {
+                float lossPct = 0f;
+                if (rp != null && maxRangeM > 1.0 && outWedges[w].Noise > 0.0)
+                {
+                    const double refRcs = 50.0;
+                    double btM = EwPhysicsMath.ComputeCombinedBurnThroughMeters(
+                        outWedges[w].Noise,
+                        0.0,
+                        refRcs,
+                        rp._peakPower * sigMult,
+                        rp._gainFactor,
+                        Globals.RcsValues._jamToSignalBurnThroughRatio,
+                        1.0,
+                        maxRangeM * rngMult);
+                    if (btM < maxRangeM)
+                        lossPct = Mathf.Clamp((float)((1.0 - btM / maxRangeM) * 100.0), 0f, 97f);
+                }
+                outWedges[w].LossPct = lossPct;
+            }
+
+            for (int i = 1; i < wedgeCount; i++)
+            {
+                IncomingJammerWedge cur = outWedges[i];
+                int j = i - 1;
+                while (j >= 0 && outWedges[j].Noise < cur.Noise)
+                {
+                    outWedges[j + 1] = outWedges[j];
+                    j--;
+                }
+                outWedges[j + 1] = cur;
+            }
+
+            _multiJamScratch.Clear();
+            return wedgeCount;
+        }
+
         internal static bool EvaluateLiveIncomingJammers(
             ObjectBase unit,
             SensorSystemRadar radar,

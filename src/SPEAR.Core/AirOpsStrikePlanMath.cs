@@ -201,6 +201,26 @@ namespace SPEAR.Core
             }
         }
 
+        /// <summary>
+        /// Holds/scrubs short-range penetrating AShM wings (e.g. AS-13 at 21.6 nmi) against a
+        /// Heavy Area-SAM cluster when a viable long-range standoff missile (e.g. Kh-22) is
+        /// already available in the pooled package for that target.
+        /// </summary>
+        public static bool ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier tier,
+            float targetMaxSamRangeNm,
+            float candidateMissileStandoffNm,
+            bool packageHasViableStandoffMissile)
+        {
+            if (!packageHasViableStandoffMissile || tier != AirOpsSamThreatTier.HeavyAreaSam)
+                return false;
+
+            float samNm = AirOpsReachMath.SanitizePositive(targetMaxSamRangeNm);
+            float effSam = samNm > MediumAreaSamMaxRangeNm ? samNm : HeavySamFallbackRangeNm;
+            float wepNm = AirOpsReachMath.SanitizePositive(candidateMissileStandoffNm);
+            return wepNm < effSam;
+        }
+
         public static bool IsSeadViable(
             AirOpsSamThreatTier tier,
             float targetMaxSamRangeNm,

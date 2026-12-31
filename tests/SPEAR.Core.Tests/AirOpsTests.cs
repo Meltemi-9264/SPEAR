@@ -11,6 +11,7 @@ internal static class AirOpsTests
         CheckCapAndAlertMath();
         CheckTotAndMarshalMath();
         CheckWave1BStrikeFixesAndFlightProfile();
+        CheckThreatRoutingAndCoordinationMath();
         CheckZeroGcAllocations();
     }
 
@@ -461,12 +462,17 @@ internal static class AirOpsTests
             deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
             nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
             freeDeckParkSlots: 2, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.FlushEarliestReady,
-            "Small deck with freeDeckParkSlots=2 <= minReserve=4 and elementAllReady=false must flush to break deadlock.");
+            "Critically full deck with freeDeckParkSlots=2 <= minReserve=2 must flush to break deadlock.");
         Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
             deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
             nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
-            freeDeckParkSlots: 5, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.FlushEarliestReady,
-            "Urgent recovery with freeDeckParkSlots=5 <= minReserve+1=5 must trigger FlushEarliestReady.");
+            freeDeckParkSlots: 4, alert5Quota: 4, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.Hold,
+            "Trimmed deck with freeDeckParkSlots=4 > minReserve=2 must NOT flush piecemeal even with alert5Quota=4.");
+        Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
+            deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
+            nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            freeDeckParkSlots: 3, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.FlushEarliestReady,
+            "Urgent recovery with freeDeckParkSlots=3 <= minReserve+1=3 must trigger FlushEarliestReady.");
         Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
             deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
             nowSec: 1500.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
@@ -474,19 +480,19 @@ internal static class AirOpsTests
             "Ready element at elementDeckReleaseSec must release.");
         Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
             deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
-            nowSec: 1200.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            nowSec: 1410.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
             freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.ReleaseElement,
-            "Ready element within 300s short alignment window must release.");
+            "Ready element within tightened 90s alignment window must release.");
         Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
             deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: true,
-            nowSec: 1199.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
+            nowSec: 1409.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
             freeDeckParkSlots: 8, alert5Quota: 2, urgentRecoveryPending: false) == AirOpsDeckBarrierAction.Hold,
-            "Ready element earlier than elementDeckReleaseSec - 300s must hold on deck.");
+            "Ready element earlier than elementDeckReleaseSec - 90s must hold on deck.");
         Expect(AirOpsTotAndMarshalMath.EvaluateDeckBarrier(
             deckClosed: false, targetInvalidOrOutOfRange: false, elementAllReady: false,
             nowSec: 1000.0, elementDeckReleaseSec: 1500.0, maxHoldDeadlineSec: 2000.0,
-            freeDeckParkSlots: 6, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.Hold,
-            "Incomplete element with ample free deck slots (6 > minReserve+1=5) must keep holding.");
+            freeDeckParkSlots: 4, alert5Quota: 2, urgentRecoveryPending: true) == AirOpsDeckBarrierAction.Hold,
+            "Incomplete element with adequate free deck slots (4 > minReserve+1=3) must keep holding.");
 
         // Marshal fuel bailout & support-failure rules
         Expect(AirOpsTotAndMarshalMath.EvaluateMarshalState(
@@ -760,5 +766,116 @@ internal static class AirOpsTests
         float nanAlt = AirOpsFlightProfileMath.ComputeIngressAltitudeFt(in nanInput, out _);
         Expect(float.IsFinite(nanAlt) && nanAlt >= 50f, $"NaN ingress input produced invalid altitude {nanAlt}");
         Console.WriteLine("PASS: AirOpsFlightProfileMath Hi-Lo-Lo-Hi, weapon envelopes, egress, and NaN safety");
+    }
+
+    private static void CheckThreatRoutingAndCoordinationMath()
+    {
+        // Option A umbrella clustering: Bunker Hill (90 nmi) <-> Forrestal (~88 nmi) merge into one package.
+        Expect(AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(88.0f, 90.0f, 4.5f),
+            "Bunker Hill (90 nmi) and Forrestal (88 nmi) must merge into one strike cluster.");
+        Expect(!AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(95.0f, 90.0f, 4.5f),
+            "Ships 95 nmi apart outside 90 nmi SAM umbrella must not merge.");
+        Expect(AirOpsThreatRoutingMath.ShouldMergeIntoSameUmbrellaCluster(20.0f, 0f, 0f),
+            "Undefended ships within 25 nmi close cluster radius must merge.");
+        Expect(AirOpsThreatRoutingMath.ComputeUmbrellaClusterRadiusNm(88.0f, 4) == 91.0f,
+            "Umbrella cluster radius must pad max sibling distance by +3 nmi.");
+
+        // Short-range penetrating AShM scrubbed when standoff missile exists vs HeavyAreaSam.
+        Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must be held/scrubbed vs 90 nmi HeavyAreaSam when Kh-22 standoff exists.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.HeavyAreaSam, 90f, 250f, packageHasViableStandoffMissile: true),
+            "Kh-22 (250 nmi) must NOT be held/scrubbed vs 90 nmi HeavyAreaSam.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, packageHasViableStandoffMissile: false),
+            "ShouldHoldShortRangePenetratingAshm must return false when no standoff missile exists.");
+
+        // Pure fighter role + Recon loadout exclusion.
+        Expect(AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, "AirToAir"),
+            "Fighter with AirToAir must be eligible.");
+        Expect(!AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, "Recon"),
+            "Fighter with Recon loadout must be excluded from CAP/Alert-5/escorts.");
+        Expect(!AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(false, "AirToAir"),
+            "Non-fighter (e.g. wp_taifun Bomber/SEAD) must be excluded from CAP/Alert-5/escorts.");
+        Expect(!AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(false, "Recon"),
+            "wp_taifun Recon loadout must be excluded.");
+
+        // Real per-weapon speed estimate (Kh-22 max=2400/term=1550 -> 1975 kt; AGM-84 max=540 -> 459 kt).
+        float kh22Kt = AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(2400f, 1550f);
+        Expect(Math.Abs(kh22Kt - 1975f) < 1f, $"Kh-22 avg speed expected 1975 kt, got {kh22Kt}");
+        float harpoonKt = AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(540f, 0f);
+        Expect(harpoonKt >= 450f && harpoonKt <= 500f, $"AGM-84 avg speed expected ~459 kt, got {harpoonKt}");
+        Expect(AirOpsThreatRoutingMath.EstimateWeaponAverageSpeedKt(float.NaN, -1f, 550f) == 550f,
+            "NaN weapon speed must sanitize to fallback 550 kt.");
+
+        // Lateral threat-bubble avoidance (+15 nmi margin): segment (0,0) -> (0,220) blocked by (0,100) r=90.
+        var bubbles = new[] { new ThreatBubble2D(0f, 100f, 90f) };
+        var wpX = new float[4];
+        var wpZ = new float[4];
+        int detCount = AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(
+            0f, 0f, 0f, 220f, bubbles, 1, AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+            allowGoalInsideBubble: false, wpX, wpZ, 4);
+        Expect(detCount >= 1, $"Expected detour waypoint around 90 nmi bubble, got {detCount}");
+        float wpDist = (float)Math.Sqrt(wpX[0] * wpX[0] + (wpZ[0] - 100f) * (wpZ[0] - 100f));
+        Expect(wpDist >= 105f, $"Detour waypoint must clear 90+15=105 nmi margin, got {wpDist:0.0} nmi");
+
+        // Verify PushPointOutsideBubbles pushes an orbit inside bubble out beyond r+15 nmi.
+        float ox = 0f, oz = 150f;
+        bool moved = AirOpsThreatRoutingMath.PushPointOutsideBubbles(
+            ref ox, ref oz, 0f, -1f, bubbles, 1, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+        Expect(moved && (float)Math.Sqrt(ox * ox + (oz - 100f) * (oz - 100f)) >= 105f,
+            $"Orbit inside bubble must push beyond 105 nmi, got moved={moved} ({ox:0.0},{oz:0.0})");
+
+        // Radar EMCON gate.
+        Expect(AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(100f, 21.6f, false, 99f, true),
+            "Striker outside weapon release range must keep radar silent.");
+        Expect(AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true),
+            "Striker holding valid plotted track (<=20 nmi error) must keep radar silent.");
+        Expect(!AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, false, 99f, true),
+            "Striker inside release range with no plotted track may turn radar on to acquire.");
+
+        // TOT pacing & IP hold.
+        Expect(AirOpsThreatRoutingMath.EvaluateTotPacing(40f, 1000.0, 2200.0, 420f, 20f, true) == TotPacingCommand.HoldIp,
+            "Early striker approaching SAM edge must HoldIp outside threat bubble.");
+        Expect(AirOpsThreatRoutingMath.EvaluateTotPacing(80f, 1000.0, 1400.0, 420f, 80f, true) == TotPacingCommand.Max,
+            "Late striker needing >1.28x cruise must command Max.");
+
+        // Synchronized salvo release gate + safety timeout.
+        Expect(AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1000.0, 1300.0, 120f),
+            "Early wing at release window -180s must hold salvo.");
+        Expect(!AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1170.0, 1300.0, 120f),
+            "Wing within 15s of scheduled release (1180s) must fire.");
+        Expect(!AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1700.0, 1300.0, 120f),
+            "Stuck wing past TOT+300s must time out and release (never hang forever).");
+
+        // Standoff release distance (never blind 25 nmi when Kh-22 can fire outside 90 nmi SAM).
+        float kh22Rel = AirOpsThreatRoutingMath.ComputeStandoffReleaseDistanceNm(250f, 90f, isStandoffHighProfile: true);
+        Expect(kh22Rel >= 105f && kh22Rel <= 235f,
+            $"Kh-22 vs 90 nmi SAM must release outside 105 nmi without diving to 25 nmi, got {kh22Rel}");
+
+        // Zero-GC allocation check on hot math loops.
+        var gcBubbles = new[] { new ThreatBubble2D(0f, 100f, 90f), new ThreatBubble2D(40f, 120f, 50f) };
+        var gx = new float[4];
+        var gz = new float[4];
+        for (int w = 0; w < 64; w++)
+        {
+            AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(0f, 0f, 0f, 240f, gcBubbles, 2, 15f, false, gx, gz, 4);
+            AirOpsThreatRoutingMath.EvaluateTotPacing(40f, 1000.0, 1400.0, 420f, 25f, true);
+            AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true);
+        }
+        long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            AirOpsThreatRoutingMath.ComputeDetourWaypointsNm(0f, 0f, 0f, 240f, gcBubbles, 2, 15f, false, gx, gz, 4);
+            AirOpsThreatRoutingMath.EvaluateTotPacing(40f, 1000.0, 1400.0, 420f, 25f, true);
+            AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true);
+            AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1100.0, 1300.0, 120f);
+            AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, true);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
+        Expect(allocBytes == 0, $"AirOpsThreatRoutingMath hot loop allocated {allocBytes} B (expected 0 B).");
+
+        Console.WriteLine("PASS: Threat-bubble routing, umbrella clustering, standoff hold, pure-fighter filter, pacing & 0 B GC");
     }
 }

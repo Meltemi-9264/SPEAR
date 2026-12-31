@@ -960,6 +960,28 @@ namespace SPEAR.AirOps.Patches
                 leadPos.y = info.AltUnity;
                 wingStation.rotationOverride = info.RotatesWithLeader ? (true, true) : (true, false);
             }
+            else if (info.Role == StationRole.Intercept && leadStation == null)
+            {
+                // Intercept stations orbit overhead the carrier (0, y, 0) while chasing dynamic targets.
+                leadPos = new Vector3(0f, info.AltUnity, 0f);
+                wingStation.rotationOverride = (true, true);
+            }
+
+            // Ensure a CAP station never accidentally lands at (0, 0) if the leader station had not yet
+            // been positioned by SetThreatBearingStationPosition (e.g. after save/reload).
+            if (info.Role == StationRole.CAP && Math.Abs(leadPos.x) < 0.01f && Math.Abs(leadPos.z) < 0.01f)
+            {
+                float fallbackRange = info.BaseRangeUnity > 1f
+                    ? info.BaseRangeUnity
+                    : (airbase._obp?._flightDeck != null
+                        ? Globals._mpaRangeFractionOfCAP * airbase._obp._flightDeck._currentCAPRadius
+                        : 55f * AirOpsReachMath.UnityPerNmi);
+                if (fallbackRange < 10f * AirOpsReachMath.UnityPerNmi)
+                    fallbackRange = 40f * AirOpsReachMath.UnityPerNmi;
+                leadPos = Quaternion.AngleAxis(info.BaseBearingDeg, Vector3.up) * new Vector3(0f, 0f, fallbackRange);
+                leadPos.y = info.AltUnity;
+                wingStation.rotationOverride = info.RotatesWithLeader ? (true, true) : (true, false);
+            }
 
             // Place wingman at tight 0.75 nmi lateral/echelon offset at the exact same altitude.
             float lateralUnity = PairLateralOffsetNm * AirOpsReachMath.UnityPerNmi;
@@ -1093,7 +1115,9 @@ namespace SPEAR.AirOps.Patches
                 for (int l = 0; l < vtob.Loadouts.Count; l++)
                 {
                     Loadout ld = vtob.Loadouts[l];
-                    if (ld != null && ld.Available.Value >= 1 && ld._loadoutCapabilities.HasAAM && IsNightCapableFit(vtob, ld))
+                    if (ld != null && ld.Available.Value >= 1 &&
+                        AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, ld.Name) &&
+                        ld._loadoutCapabilities.HasAAM && IsNightCapableFit(vtob, ld))
                         return true;
                 }
             }
@@ -1104,10 +1128,17 @@ namespace SPEAR.AirOps.Patches
         {
             if (vtob?.Loadouts == null)
                 return false;
+            bool hasFighterRole = vtob._unitRoles != null && vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter);
+            if (!hasFighterRole)
+                return false;
             for (int l = 0; l < vtob.Loadouts.Count; l++)
             {
-                if (vtob.Loadouts[l] != null && vtob.Loadouts[l]._loadoutCapabilities.HasAAM)
+                Loadout ld = vtob.Loadouts[l];
+                if (ld != null && AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, ld.Name) &&
+                    ld._loadoutCapabilities.HasAAM)
+                {
                     return true;
+                }
             }
             return false;
         }
@@ -1121,7 +1152,11 @@ namespace SPEAR.AirOps.Patches
             {
                 return false;
             }
-            if (role != ObjectBaseParameters.UnitRoles.None && (vtob._unitRoles == null || !vtob._unitRoles.Contains(role)))
+            // Strictly require UnitRoles.Fighter so Bomber/SEAD aircraft (e.g., wp_taifun carrying Recon pods)
+            // never enter CAP, Alert-5, or fighter inventory pools.
+            if (vtob._unitRoles == null || !vtob._unitRoles.Contains(ObjectBaseParameters.UnitRoles.Fighter))
+                return false;
+            if (role != ObjectBaseParameters.UnitRoles.None && !vtob._unitRoles.Contains(role))
                 return false;
             return true;
         }
@@ -1165,7 +1200,9 @@ namespace SPEAR.AirOps.Patches
                 for (int l = 0; l < vtob.Loadouts.Count; l++)
                 {
                     Loadout ld = vtob.Loadouts[l];
-                    if (ld == null || ld.Available.Value < 1 || !ld._loadoutCapabilities.HasAAM)
+                    if (ld == null || ld.Available.Value < 1 ||
+                        !AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, ld.Name) ||
+                        !ld._loadoutCapabilities.HasAAM)
                         continue;
                     if (isDark && !IsNightCapableFit(vtob, ld))
                         continue;

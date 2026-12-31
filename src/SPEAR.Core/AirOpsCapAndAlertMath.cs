@@ -188,5 +188,21 @@ namespace SPEAR.Core
 
             return noseOffAngleDeg <= Math.Clamp(maxInboundAngleDeg, 5f, 120f);
         }
+
+        /// <summary>
+        /// Excludes non-fighter aircraft (e.g., Bomber/SEAD like wp_taifun carrying Recon pods)
+        /// and explicit Recon loadouts from CAP, Alert-5, and fighter escort pools.
+        /// </summary>
+        public static bool IsPureFighterRoleAndLoadout(bool hasFighterUnitRole, string loadoutName)
+        {
+            if (!hasFighterUnitRole)
+                return false;
+            if (!string.IsNullOrEmpty(loadoutName) &&
+                loadoutName.IndexOf("Recon", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return false;
+            }
+            return true;
+        }
     }
 }
