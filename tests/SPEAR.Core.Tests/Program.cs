@@ -48,6 +48,7 @@ CheckAiWeatherStrikeMath();
 CheckAiSupportAndStrikeMath();
 CheckAiAswMath();
 AirOpsTests.RunAll();
+AiEfficiencyTests.RunAll();
 CheckAiAswAssignmentMath();
 CheckIrTooltipLocalization();
 
