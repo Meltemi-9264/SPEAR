@@ -228,6 +228,80 @@ namespace SPEAR.AirOps.Patches
                 AirOpsAtoCoordinator.EnableTankerRelianceOnStrike(strike);
         }
 
+        [HarmonyPatch(typeof(AirStrike), nameof(AirStrike.Finish))]
+        [HarmonyPrefix]
+        private static bool AirStrikeFinishPrefix(AirStrike __instance, out bool __state)
+        {
+            __state = false;
+            if (!AirOpsPlugin.IsActive || __instance == null || __instance._ownTaskforce == null ||
+                __instance._ownTaskforce == Globals._playerTaskforce)
+            {
+                return true;
+            }
+
+            if (AirOpsRuntimeState.IsScriptedStrike(__instance))
+                return true;
+
+            if (!AirOpsRuntimeState.HasOtherActiveSiblingWing(__instance))
+                return true;
+
+            // Keep shared _taskforceAirstrikeTargets and package SEAD/Jam support alive while a sibling wing remains active.
+            __state = true;
+            __instance._retreating = true;
+            __instance._isFinished = true;
+            __instance.CancelUnlimitedFuel();
+            AirOpsRuntimeState.NotifyWingFinished(__instance);
+            return false;
+        }
+
+        [HarmonyPatch(typeof(AirStrike), nameof(AirStrike.Finish))]
+        [HarmonyPostfix]
+        private static void AirStrikeFinishPostfix(AirStrike __instance, bool __state)
+        {
+            if (__state || !AirOpsPlugin.IsActive || __instance == null)
+                return;
+
+            AirOpsRuntimeState.NotifyWingFinished(__instance);
+
+            if (__instance._ownTaskforce == null || __instance._ownTaskforce == Globals._playerTaskforce ||
+                __instance._isSupportingAirstrike || AirOpsRuntimeState.IsScriptedStrike(__instance))
+            {
+                return;
+            }
+
+            if (!AirOpsRuntimeState.TryGetPackageForStrike(__instance, out AtoPackageState pkg) || pkg == null)
+                return;
+
+            if (AirOpsRuntimeState.HasOtherActiveSiblingWing(__instance))
+                return;
+
+            // Last active main wing finished: retreat shared package support strikes and release unreferenced cluster targets.
+            for (int i = 0; i < pkg.SupportStrikeIds.Count; i++)
+            {
+                int supportId = pkg.SupportStrikeIds[i];
+                if (AirOpsRuntimeState.TryGetStrikeById(supportId, out AirStrike support) && !support._isFinished)
+                    support._retreating = true;
+            }
+
+            List<ObjectBase> tfTargets = __instance._ownTaskforce._taskforceAirstrikeTargets;
+            List<AirStrike> allStrikes = __instance._ownTaskforce._airStrikes;
+            if (tfTargets != null && tfTargets.Count > 0 && pkg.TargetClusterUids.Count > 0)
+            {
+                for (int i = tfTargets.Count - 1; i >= 0; i--)
+                {
+                    ObjectBase target = tfTargets[i];
+                    if (target == null)
+                        continue;
+
+                    if (!ListContainsInt(pkg.TargetClusterUids, target.UniqueID))
+                        continue;
+
+                    if (!IsTargetClaimedByAnotherActiveStrike(allStrikes, __instance, target))
+                        tfTargets.RemoveAt(i);
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(AirStrike), nameof(AirStrike.SaveStateToFile))]
         [HarmonyPostfix]
         private static void SaveStateToFilePostfix(AirStrike __instance, IniHandler ini, string sectionName)
@@ -241,7 +315,36 @@ namespace SPEAR.AirOps.Patches
             if (isScripted)
                 ini.writeValue(sectionName, "AirOpsIsScripted", true);
             if (isAtoPlanned)
+            {
                 ini.writeValue(sectionName, "AirOpsIsAtoPlanned", true);
+                AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(__instance);
+                if (tag != null)
+                {
+                    if (tag.PackageId > 0)
+                        ini.writeValue(sectionName, "AirOpsPackageId", tag.PackageId);
+                    ini.writeValue(sectionName, "AirOpsIsPackageLead", tag.IsPackageLead);
+                    ini.writeValue(sectionName, "AirOpsElementKind", tag.ElementKind.ToString());
+                    if (tag.HasAssignedBearingOffset)
+                        ini.writeValue(sectionName, "AirOpsBearingOffset", tag.AssignedBearingOffsetDeg);
+
+                    double lockedTot = tag.LockedTotSec;
+                    if (tag.PackageId > 0 && AirOpsRuntimeState.TryGetPackage(tag.PackageId, out AtoPackageState pkg) && pkg.LockedTotSec > 0.0)
+                        lockedTot = pkg.LockedTotSec;
+                    if (lockedTot > 0.0 && !double.IsNaN(lockedTot) && !double.IsInfinity(lockedTot))
+                        ini.writeValue(sectionName, "AirOpsLockedTot", lockedTot);
+
+                    if (tag.ScheduledDeckReleaseSec > 0.0 && !double.IsNaN(tag.ScheduledDeckReleaseSec) && !double.IsInfinity(tag.ScheduledDeckReleaseSec))
+                        ini.writeValue(sectionName, "AirOpsDeckRelease", tag.ScheduledDeckReleaseSec);
+                    if (tag.ScheduledPushTimeSec > 0.0 && !double.IsNaN(tag.ScheduledPushTimeSec) && !double.IsInfinity(tag.ScheduledPushTimeSec))
+                        ini.writeValue(sectionName, "AirOpsPushTime", tag.ScheduledPushTimeSec);
+                    if (tag.MaxHoldDeadlineSec > 0.0 && !double.IsNaN(tag.MaxHoldDeadlineSec) && !double.IsInfinity(tag.MaxHoldDeadlineSec))
+                        ini.writeValue(sectionName, "AirOpsMaxHoldDeadline", tag.MaxHoldDeadlineSec);
+                    if (tag.DeckReleased)
+                        ini.writeValue(sectionName, "AirOpsDeckReleased", true);
+                    ini.writeValue(sectionName, "AirOpsNeedsOutboundRefuel", tag.NeedsOutboundRefuelLeg);
+                    ini.writeValue(sectionName, "AirOpsSamTier", tag.PlannedSamTier.ToString());
+                }
+            }
             if (requiresTanker)
                 ini.writeValue(sectionName, "AirOpsRequiresTanker", true);
         }
@@ -257,9 +360,218 @@ namespace SPEAR.AirOps.Patches
             bool isAtoPlanned = ini.readValue(sectionName, "AirOpsIsAtoPlanned", false);
             bool requiresTanker = ini.readValue(sectionName, "AirOpsRequiresTanker", false);
             if (isScripted || AirOpsRuntimeState.IsScriptedStrike(__instance))
+            {
                 AirOpsRuntimeState.MarkScripted(__instance);
-            else if (isAtoPlanned)
-                AirOpsRuntimeState.MarkAtoPlanned(__instance, requiresTanker, reason: "loaded");
+                return;
+            }
+            if (!isAtoPlanned)
+                return;
+
+            AirOpsRuntimeState.MarkAtoPlanned(__instance, requiresTanker, reason: "loaded");
+            AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(__instance);
+            if (tag == null)
+                return;
+
+            int packageId = ini.readValue(sectionName, "AirOpsPackageId", 0);
+            bool isPackageLead = ini.readValue(sectionName, "AirOpsIsPackageLead", false);
+            string elementKindRaw = ini.readValue(sectionName, "AirOpsElementKind", string.Empty);
+            AirOpsPackageElementKind elementKind = AirOpsPackageElementKind.MainStrike;
+            if (!string.IsNullOrEmpty(elementKindRaw) &&
+                Enum.TryParse<AirOpsPackageElementKind>(elementKindRaw, ignoreCase: true, out AirOpsPackageElementKind parsedKind))
+            {
+                elementKind = parsedKind;
+            }
+
+            bool hasBearingOffset = ini.doesKeyExist(sectionName, "AirOpsBearingOffset");
+            int bearingOffset = hasBearingOffset ? ini.readValue(sectionName, "AirOpsBearingOffset", 0) : 0;
+            double lockedTot = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsLockedTot", 0.0));
+            double deckRelease = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsDeckRelease", 0.0));
+            double pushTime = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsPushTime", 0.0));
+            double maxHoldDeadline = SanitizeFiniteNonNegative(ini.readValue(sectionName, "AirOpsMaxHoldDeadline", 0.0));
+            bool deckReleased = ini.readValue(sectionName, "AirOpsDeckReleased", false);
+            bool needsOutboundRefuel = ini.readValue(sectionName, "AirOpsNeedsOutboundRefuel", false);
+
+            string samTierRaw = ini.readValue(sectionName, "AirOpsSamTier", string.Empty);
+            AirOpsSamThreatTier samTier = AirOpsSamThreatTier.None;
+            if (!string.IsNullOrEmpty(samTierRaw) &&
+                Enum.TryParse<AirOpsSamThreatTier>(samTierRaw, ignoreCase: true, out AirOpsSamThreatTier parsedTier))
+            {
+                samTier = parsedTier;
+            }
+
+            tag.PackageId = packageId > 0 ? packageId : 0;
+            tag.IsPackageLead = isPackageLead;
+            tag.ElementKind = elementKind;
+            tag.HasAssignedBearingOffset = hasBearingOffset;
+            tag.AssignedBearingOffsetDeg = bearingOffset;
+            tag.LockedTotSec = lockedTot;
+            tag.ScheduledDeckReleaseSec = deckRelease;
+            tag.ScheduledPushTimeSec = pushTime;
+            tag.MaxHoldDeadlineSec = maxHoldDeadline;
+            tag.DeckReleased = deckReleased;
+            tag.NeedsOutboundRefuelLeg = needsOutboundRefuel;
+            tag.PlannedSamTier = samTier;
+
+            if (tag.PackageId > 0)
+            {
+                int tfId = AirOpsRuntimeState.GetTaskforceId(__instance._ownTaskforce);
+                AtoPackageState pkg = AirOpsRuntimeState.GetOrCreatePackageFromReload(
+                    tag.PackageId, tfId, lockedTot, createdTimeSec: 0.0, samTier);
+                AirOpsRuntimeState.AttachStrikeToPackage(pkg, __instance, elementKind, isPackageLead);
+            }
+
+            if (__instance._isFinished)
+            {
+                tag.DeckReleased = true;
+                AirOpsRuntimeState.NotifyWingFinished(__instance);
+            }
+            else if (__instance._retreating || tag.PackageId <= 0 || tag.MaxHoldDeadlineSec <= 0.0 ||
+                     !IsPreLaunchHoldState(__instance) ||
+                     (__instance._attackAircraft != null && __instance._attackAircraft.Count > 0) ||
+                     (__instance._escortFighters != null && __instance._escortFighters.Count > 0))
+            {
+                tag.DeckReleased = true;
+            }
+        }
+
+        /// <summary>
+        /// Runs after SceneCreator finishes loading GameTime, Taskforce._airStrikes, and all FlightDecks.
+        /// Re-links valid held PendingLaunchTasks into AirOpsRuntimeState and releases any stale or expired
+        /// launchAllowed=false tasks so reloaded decks can never freeze permanently.
+        /// </summary>
+        [HarmonyPatch(typeof(SaveLoadManager), nameof(SaveLoadManager.LoadSensorAndFlightDeckData))]
+        [HarmonyPostfix]
+        private static void LoadSensorAndFlightDeckDataPostfix()
+        {
+            if (!AirOpsPlugin.IsActive)
+                return;
+
+            double now = GameTime.missionElapsedTime;
+            AirOpsRuntimeState.CheckClockReset(now);
+
+            SceneCreator sc = Singleton<SceneCreator>.Instance;
+            if (sc?.ObjectsByPvKey != null)
+            {
+                foreach (KeyValuePair<string, ObjectBase> kv in sc.ObjectsByPvKey)
+                {
+                    ObjectBase obj = kv.Value;
+                    if (obj == null || obj.IsDestroyed || obj._taskforce == null || obj._taskforce == Globals._playerTaskforce)
+                        continue;
+
+                    FlightDeck deck = obj._obp?._flightDeck;
+                    if (deck == null)
+                        continue;
+
+                    ReconcileReloadedDeckTasks(deck.FlightDeckTasks, now);
+                    ReconcileReloadedDeckTasks(deck._flightDeckTasksToAdd, now);
+                }
+            }
+
+            TaskforceManager tfm = Singleton<TaskforceManager>.Instance;
+            if (tfm?._taskForces != null)
+            {
+                for (int i = 0; i < tfm._taskForces.Count; i++)
+                {
+                    Taskforce tf = tfm._taskForces[i];
+                    if (tf == null || tf == Globals._playerTaskforce || tf._airStrikes == null)
+                        continue;
+
+                    for (int j = 0; j < tf._airStrikes.Count; j++)
+                    {
+                        AirStrike strike = tf._airStrikes[j];
+                        if (strike == null || !AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                            continue;
+
+                        AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(strike);
+                        if (tag != null && !tag.DeckReleased && !AirOpsRuntimeState.HasDeckHeldTasks(strike._id))
+                            tag.DeckReleased = true;
+                    }
+                }
+            }
+        }
+
+        private static void ReconcileReloadedDeckTasks(IList<FlightDeckTask> tasks, double now)
+        {
+            if (tasks == null)
+                return;
+
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                if (!(tasks[i] is PendingLaunchTask plt) || plt.launchAllowed)
+                    continue;
+
+                AirStrike strike = plt._ltp?._airStrike;
+                if (strike == null || !AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                    continue;
+
+                AirOpsStrikeTag tag = AirOpsRuntimeState.GetOrCreateStrikeTag(strike);
+                if (tag == null)
+                    continue;
+
+                bool alreadySpawned = (strike._attackAircraft != null && strike._attackAircraft.Count > 0) ||
+                                      (strike._escortFighters != null && strike._escortFighters.Count > 0);
+                bool pastDeadline = tag.MaxHoldDeadlineSec > 0.0 && now >= tag.MaxHoldDeadlineSec;
+                bool inReleaseWindow = tag.ScheduledDeckReleaseSec > 0.0 &&
+                                       now >= tag.ScheduledDeckReleaseSec - AirOpsTotAndMarshalMath.DeckReleaseAdvanceWindowSec;
+                bool noValidBarrier = tag.PackageId <= 0 || tag.MaxHoldDeadlineSec <= 0.0;
+
+                bool shouldRelease = tag.DeckReleased || strike._isFinished || strike._retreating ||
+                                     alreadySpawned || !IsPreLaunchHoldState(strike) ||
+                                     pastDeadline || inReleaseWindow || noValidBarrier;
+
+                if (shouldRelease)
+                {
+                    tag.DeckReleased = true;
+                    plt.launchAllowed = true;
+                    AirOpsPlugin.Log?.LogInfo(
+                        $"[AirOps] Reload safety released PendingLaunchTask {plt._uid} for AirStrike {strike._id} (pkg={tag.PackageId}, finished={strike._isFinished}, pastDeadline={pastDeadline}).");
+                }
+                else
+                {
+                    AirOpsRuntimeState.RegisterDeckHeldTask(strike._id, plt);
+                }
+            }
+        }
+
+        private static bool IsPreLaunchHoldState(AirStrike strike)
+        {
+            IState state = strike?.StateMachine?.CurrentState;
+            return state is AssigningAircraft || state is WaitForSupportStrike || state is Launch;
+        }
+
+        private static bool ListContainsInt(List<int> list, int value)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] == value)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsTargetClaimedByAnotherActiveStrike(List<AirStrike> allStrikes, AirStrike finishingStrike, ObjectBase target)
+        {
+            if (allStrikes == null || target == null)
+                return false;
+
+            for (int i = 0; i < allStrikes.Count; i++)
+            {
+                AirStrike other = allStrikes[i];
+                if (other == null || other == finishingStrike || other._isFinished)
+                    continue;
+                if (other._initialTargets != null && other._initialTargets.Contains(target))
+                    return true;
+                if (other._currentTargets != null && other._currentTargets.Contains(target))
+                    return true;
+            }
+            return false;
+        }
+
+        private static double SanitizeFiniteNonNegative(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || value < 0.0)
+                return 0.0;
+            return value;
         }
 
         private static bool HasPlausibleAreaSamThreat(AirStrike strike)
