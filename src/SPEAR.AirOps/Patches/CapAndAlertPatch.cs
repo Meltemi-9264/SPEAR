@@ -5,6 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 using SeaPower;
 using SPEAR.Core;
+using SPEAR.Game;
 using UnityEngine;
 
 namespace SPEAR.AirOps.Patches
@@ -45,6 +46,8 @@ namespace SPEAR.AirOps.Patches
         private static readonly List<ObjectBase> _scratchRtb = new List<ObjectBase>(16);
         private static readonly List<ObjectBase> _scratchAirThreats = new List<ObjectBase>(16);
         private static readonly List<ObjectBase> _scratchMissileThreats = new List<ObjectBase>(16);
+        private static readonly Dictionary<int, double> _capEscalationFirstSeen = new Dictionary<int, double>(16);
+        private static double _lastCapClock = -1.0;
 
         private static int _requestedCapLaunchCount = 1;
         private static int _requestedInterceptLaunchCount = 1;
@@ -94,6 +97,12 @@ namespace SPEAR.AirOps.Patches
 
             int hostileAir = 0;
             int inboundMissiles = 0;
+            bool hasCloseHostileAir = false;
+            float emergencyRadius = deck._defenceZoneRadius > CloseThreatRadiusUnity
+                ? deck._defenceZoneRadius
+                : CloseThreatRadiusUnity;
+            float emergencyRadiusSq = emergencyRadius * emergencyRadius;
+            Vector3 basePos = airbase.transform.position;
             PlottingTable table = airbase._taskforce.PlottingTable;
             if (table?.LocalVehicles != null)
             {
@@ -107,7 +116,14 @@ namespace SPEAR.AirOps.Patches
                     if (key._type == ObjectBase.ObjectType.Aircraft || key._type == ObjectBase.ObjectType.Helicopter)
                     {
                         if (airbase._taskforce.RelationshipTo(key._taskforce) == RelationsState.Hostile)
+                        {
                             hostileAir++;
+                            if (!isPlayer && track.KnownUnityPosition.HasValue &&
+                                (track.KnownUnityPosition.Value - basePos).sqrMagnitude <= emergencyRadiusSq)
+                            {
+                                hasCloseHostileAir = true;
+                            }
+                        }
                     }
                     else if (key is Missile m && m._taskforce != airbase._taskforce && m._ap != null &&
                              (m._ap._targetType == Ammunition.Target.ASuW || m._ap._secondaryTargetType == Ammunition.Target.ASuW))
@@ -160,17 +176,103 @@ namespace SPEAR.AirOps.Patches
                 return false;
             }
 
+            if (now < _lastCapClock)
+                _capEscalationFirstSeen.Clear();
+            _lastCapClock = now;
+
             CountFighterInventory(airbase, deck, out int totalFighters, out int deckFighters, out int airborneFighters);
             AirbaseAirOpsState state = AirOpsRuntimeState.GetOrCreateAirbaseState(airbase, now);
             AirOpsRuntimeState.TickAlert5Replenishment(state, now, totalFighters, deckFighters);
+            if (state.LastCapPostureUpdateTime < 0.0)
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
 
             int sustainableNonAlert5 = Mathf.Max(0, totalFighters - state.Alert5Quota);
             int basePeacetime = totalFighters >= 12 ? 4 : 2;
             bool deckHasNightFighter = !isDark || HasNightCapableFighterOnDeck(deck);
 
-            desiredCap = AirOpsCapAndAlertMath.ComputeDesiredCap(
+            int targetDesiredCap = AirOpsCapAndAlertMath.ComputeDesiredCap(
                 hostileAir, inboundMissiles, sustainableNonAlert5, deckHasNightFighter, basePeacetime);
-            state.DesiredCapCount = desiredCap;
+
+            int difficulty = Globals._currentDificulty;
+            float cadenceSec = AirOpsTotAndMarshalMath.ComputeOperationalCadenceSec(difficulty);
+            bool isEmergency = inboundMissiles > 0 || hasCloseHostileAir;
+            int previousDesiredCap = state.DesiredCapCount;
+            string actorName = airbase.DisplayNameShort ?? airbase.name;
+
+            if (state.LastCapPostureUpdateTime < 0.0)
+            {
+                desiredCap = targetDesiredCap;
+                state.DesiredCapCount = desiredCap;
+                state.LastCapPostureUpdateTime = now;
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                AiEfficiencyTelemetry.RecordOperationalDecision(
+                    airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                    "CAP_BASELINE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                    $"Initial CAP posture {desiredCap} (hostileAir={hostileAir}, inboundMissiles={inboundMissiles})");
+            }
+            else if (isEmergency)
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                desiredCap = targetDesiredCap;
+                if (desiredCap != previousDesiredCap)
+                {
+                    state.DesiredCapCount = desiredCap;
+                    state.LastCapPostureUpdateTime = now;
+                    AiEfficiencyTelemetry.RecordOperationalDecision(
+                        airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                        "CAP_EMERGENCY_ESCALATE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                        $"Immediate bypass {previousDesiredCap}->{desiredCap} (inboundMissiles={inboundMissiles}, closeAir={hasCloseHostileAir})");
+                }
+            }
+            else if (targetDesiredCap > previousDesiredCap)
+            {
+                if (!_capEscalationFirstSeen.TryGetValue(airbase.UniqueID, out double firstSeen))
+                {
+                    firstSeen = now;
+                    _capEscalationFirstSeen[airbase.UniqueID] = firstSeen;
+                }
+
+                double waitElapsed = now - firstSeen;
+                double sinceLastUpdate = now - state.LastCapPostureUpdateTime;
+                if (waitElapsed >= cadenceSec && sinceLastUpdate >= cadenceSec)
+                {
+                    _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                    desiredCap = targetDesiredCap;
+                    state.DesiredCapCount = desiredCap;
+                    state.LastCapPostureUpdateTime = now;
+                    AiEfficiencyTelemetry.RecordOperationalDecision(
+                        airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                        "CAP_POSTURE_INCREASE", waitElapsed, cadenceSec, difficulty,
+                        $"Scaled CAP {previousDesiredCap}->{desiredCap} (hostileAir={hostileAir})");
+                }
+                else
+                {
+                    desiredCap = previousDesiredCap;
+                }
+            }
+            else if (targetDesiredCap < previousDesiredCap)
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                if (now - state.LastCapPostureUpdateTime >= cadenceSec)
+                {
+                    desiredCap = targetDesiredCap;
+                    state.DesiredCapCount = desiredCap;
+                    state.LastCapPostureUpdateTime = now;
+                    AiEfficiencyTelemetry.RecordOperationalDecision(
+                        airbase._taskforce, actorName, AiDecisionDomain.OperationalCap,
+                        "CAP_POSTURE_REDUCE", actualLatencySec: -1.0, cadenceSec, difficulty,
+                        $"Reduced CAP {previousDesiredCap}->{desiredCap} (hostileAir={hostileAir})");
+                }
+                else
+                {
+                    desiredCap = previousDesiredCap;
+                }
+            }
+            else
+            {
+                _capEscalationFirstSeen.Remove(airbase.UniqueID);
+                desiredCap = targetDesiredCap;
+            }
 
             int needed = desiredCap - currentCap;
             if (needed > 0 && AirOpsDeckGateService.Evaluate(deck).CanLaunchFixedWing)

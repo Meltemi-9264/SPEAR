@@ -467,6 +467,8 @@ namespace SPEAR.Ai.Patches
             AirStrike strike = RefWaitSupportAirStrike(__instance);
             if (strike == null || strike._loadedFromSave || strike._isSupportingAirstrike)
                 return;
+            if (SPEAR.AirOps.AirOpsPlugin.IsActive && SPEAR.AirOps.AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                return;
 
             if (strike._type != AirStrike.Type.Bomb && strike._type != AirStrike.Type.Missile)
                 return;
@@ -501,6 +503,8 @@ namespace SPEAR.Ai.Patches
             AirStrike strike = RefAssigningAirStrike(__instance);
             if (strike == null || strike._loadedFromSave || strike._isSupportingAirstrike)
                 return;
+            if (SPEAR.AirOps.AirOpsPlugin.IsActive && SPEAR.AirOps.AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                return;
 
             bool eligible = strike._type == AirStrike.Type.Bomb ||
                             strike._type == AirStrike.Type.Missile ||
@@ -523,7 +527,14 @@ namespace SPEAR.Ai.Patches
                 return;
 
             AirStrike strike = RefLaunchAirStrike(__instance);
-            if (strike == null || !_plannedEscortCounts.TryGetValue(strike._id, out int desiredCount) || desiredCount <= 0)
+            if (strike == null)
+                return;
+            if (SPEAR.AirOps.AirOpsPlugin.IsActive && SPEAR.AirOps.AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+            {
+                _plannedEscortCounts.Remove(strike._id);
+                return;
+            }
+            if (!_plannedEscortCounts.TryGetValue(strike._id, out int desiredCount) || desiredCount <= 0)
                 return;
 
             _plannedEscortCounts.Remove(strike._id);
