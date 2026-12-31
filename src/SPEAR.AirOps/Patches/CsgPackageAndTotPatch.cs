@@ -42,12 +42,14 @@ namespace SPEAR.AirOps.Patches
         private const double TransitionCheckIntervalSec = 5.0;
         private const double OutboundRefuelWaitTankerTimeoutSec = 300.0;
         private const double OutboundRefuelMaxDurationSec = 420.0;
+        private const double OutboundRefuelMaxTransitSec = 1200.0;
         private const double DefaultMarshalTailGraceSec = 300.0;
         private const double SupportLeadComplianceMinSec = 60.0;
         private const float DefaultCruiseSpeedKt = 420f;
         private const float DefaultArmSpeedKt = 1200f;
         private const float OutboundRefuelTopOffFraction = 0.85f;
-        private const float OutboundRefuelTriggerFraction = 0.90f;
+        private const float OutboundRefuelCompleteAtTankerFraction = 0.92f;
+        private const float OutboundTankerCloseNm = 10.0f;
         private const float UrgentLowFuelReserveFactor = 0.50f;
         private const float MinUrgentLowFuelKg = 200f;
         private const float ReachAbortBufferMultiplier = 1.15f;
@@ -65,6 +67,7 @@ namespace SPEAR.AirOps.Patches
         private struct OutboundRefuelTrack
         {
             public double StartSec;
+            public double NearTankerStartSec;
             public bool StartedAnyRefuel;
             public int TankerUid;
         }
@@ -83,6 +86,7 @@ namespace SPEAR.AirOps.Patches
         private static readonly Dictionary<int, OutboundRefuelTrack> _outboundRefuelTracks = new Dictionary<int, OutboundRefuelTrack>(16);
         private static readonly Dictionary<int, double> _elementArrivalTimeByStrikeId = new Dictionary<int, double>(32);
         private static readonly HashSet<int> _totSampleRecordedStrikeIds = new HashSet<int>();
+        private static readonly HashSet<int> _abortedTailStrikeIds = new HashSet<int>();
         private static readonly Dictionary<int, double> _lastMarshalHoldLogTime = new Dictionary<int, double>(16);
 
         private static readonly List<int> _scratchStrikeIds = new List<int>(16);
@@ -106,6 +110,7 @@ namespace SPEAR.AirOps.Patches
                 _outboundRefuelTracks.Clear();
                 _elementArrivalTimeByStrikeId.Clear();
                 _totSampleRecordedStrikeIds.Clear();
+                _abortedTailStrikeIds.Clear();
                 _lastMarshalHoldLogTime.Clear();
             }
             _lastClockSec = now;
@@ -330,9 +335,20 @@ namespace SPEAR.AirOps.Patches
                     continue;
 
                 if (!AirOpsRuntimeState.TryGetStrikeById(strikeId, out AirStrike strike) ||
-                    strike == null || strike._isFinished || strike._retreating)
+                    strike == null || strike._isFinished || strike._retreating ||
+                    _abortedTailStrikeIds.Contains(strikeId))
                 {
-                    AirOpsRuntimeState.AbortDeckHeldTasks(strikeId, __instance);
+                    if (strike != null && _abortedTailStrikeIds.Contains(strikeId))
+                    {
+                        DecrementStrikeCountersForActiveHeldTasks(strike, tasks, __instance);
+                        AirOpsRuntimeState.AbortDeckHeldTasks(strikeId, __instance);
+                        if (!AirOpsRuntimeState.HasDeckHeldTasks(strikeId))
+                            _abortedTailStrikeIds.Remove(strikeId);
+                    }
+                    else
+                    {
+                        AirOpsRuntimeState.AbortDeckHeldTasks(strikeId, __instance);
+                    }
                     continue;
                 }
 
@@ -1053,8 +1069,14 @@ namespace SPEAR.AirOps.Patches
 
                 AirStrike strike = plt._ltp?._airStrike;
                 if (strike == null || !AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                    continue;
+
+                // Keep held tasks belonging to finished/retreating/tail-aborted strikes tracked so the barrier
+                // loop immediately below aborts them cleanly once drained from _flightDeckTasksToAdd.
+                if (AirOpsRuntimeState.HasValidStrikeId(strike) &&
+                    AirOpsRuntimeState.HasDeckHeldTasks(strike._id) &&
+                    (strike._isFinished || strike._retreating || _abortedTailStrikeIds.Contains(strike._id)))
                 {
-                    plt.launchAllowed = true;
                     continue;
                 }
 
@@ -1429,22 +1451,65 @@ namespace SPEAR.AirOps.Patches
             if (strike == null || !AirOpsRuntimeState.HasValidStrikeId(strike))
                 return;
 
-            if (AirOpsRuntimeState.TryGetDeckHeldTasks(strike._id, out List<PendingLaunchTask> tasks))
-            {
-                for (int i = 0; i < tasks.Count; i++)
-                {
-                    PendingLaunchTask plt = tasks[i];
-                    if (plt?._ltp == null)
-                        continue;
+            // Mark tail as aborted before calling AbortDeckHeldTasks so any tasks still retained in
+            // _flightDeckTasksToAdd are aborted once drained instead of being released by the barrier.
+            _abortedTailStrikeIds.Add(strike._id);
 
-                    if (plt._ltp._missionType == FlightDeckTask.MissionType.CAP)
-                        strike._escortFightersToLaunch = Math.Max(0, strike._escortFightersToLaunch - plt.LaunchCount);
-                    else
-                        strike._attackAircraftToLaunch = Math.Max(0, strike._attackAircraftToLaunch - plt.LaunchCount);
-                }
-            }
+            if (AirOpsRuntimeState.TryGetDeckHeldTasks(strike._id, out List<PendingLaunchTask> tasks))
+                DecrementStrikeCountersForActiveHeldTasks(strike, tasks, targetDeck: null);
 
             AirOpsRuntimeState.AbortDeckHeldTasks(strike._id, null);
+
+            if (!AirOpsRuntimeState.HasDeckHeldTasks(strike._id))
+                _abortedTailStrikeIds.Remove(strike._id);
+        }
+
+        private static void DecrementStrikeCountersForActiveHeldTasks(
+            AirStrike strike,
+            List<PendingLaunchTask> tasks,
+            FlightDeck targetDeck)
+        {
+            if (strike == null || tasks == null)
+                return;
+
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                PendingLaunchTask plt = tasks[i];
+                if (plt == null || plt.launchAllowed || plt._ltp == null)
+                    continue;
+
+                FlightDeck taskDeck = plt._flightDeck;
+                if (taskDeck == null || (taskDeck._baseObject != null && taskDeck._baseObject.IsDestroyed))
+                    continue;
+                if (targetDeck != null && !ReferenceEquals(taskDeck, targetDeck))
+                    continue;
+
+                // Only decrement counters for tasks actually present in FlightDeckTasks (and not already
+                // queued for removal), matching the exact tasks FlightDeck.abortLaunchTask cancels.
+                if (!ContainsFlightDeckTask(taskDeck.FlightDeckTasks, plt) ||
+                    ContainsFlightDeckTask(taskDeck._flightDeckTasksToRemove, plt))
+                {
+                    continue;
+                }
+
+                if (plt._ltp._missionType == FlightDeckTask.MissionType.CAP)
+                    strike._escortFightersToLaunch = Math.Max(0, strike._escortFightersToLaunch - plt.LaunchCount);
+                else
+                    strike._attackAircraftToLaunch = Math.Max(0, strike._attackAircraftToLaunch - plt.LaunchCount);
+            }
+        }
+
+        private static bool ContainsFlightDeckTask(IList<FlightDeckTask> list, PendingLaunchTask target)
+        {
+            if (list == null || target == null)
+                return false;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (ReferenceEquals(list[i], target))
+                    return true;
+            }
+            return false;
         }
 
         private static void OrderStrikeAircraftToRtb(AirStrike strike)
@@ -1478,6 +1543,7 @@ namespace SPEAR.AirOps.Patches
                 track = new OutboundRefuelTrack
                 {
                     StartSec = now,
+                    NearTankerStartSec = -1.0,
                     StartedAnyRefuel = false,
                     TankerUid = tag.AssignedTankerUid
                 };
@@ -1502,15 +1568,30 @@ namespace SPEAR.AirOps.Patches
 
             bool anyRefuelingOrNeeding = false;
             bool anyCurrentlyRefueling = false;
-            AssignOutboundRefuelToList(strike._attackAircraft, tanker, elapsed, ref anyRefuelingOrNeeding, ref anyCurrentlyRefueling);
-            AssignOutboundRefuelToList(strike._escortFighters, tanker, elapsed, ref anyRefuelingOrNeeding, ref anyCurrentlyRefueling);
+            bool anyNearTanker = false;
+            float standoffNm = strike._transitionEndFromTargetNM > 0f ? strike._transitionEndFromTargetNM : 0f;
+            ObjectBase fallbackHome = strike._participatingAirBases != null && strike._participatingAirBases.Count > 0
+                ? strike._participatingAirBases[0]
+                : null;
+
+            AssignOutboundRefuelToList(
+                strike, tag, strike._attackAircraft, tanker, standoffNm, fallbackHome,
+                track.StartedAnyRefuel, ref anyRefuelingOrNeeding, ref anyCurrentlyRefueling, ref anyNearTanker);
+            AssignOutboundRefuelToList(
+                strike, tag, strike._escortFighters, tanker, standoffNm, fallbackHome,
+                track.StartedAnyRefuel, ref anyRefuelingOrNeeding, ref anyCurrentlyRefueling, ref anyNearTanker);
 
             if (anyCurrentlyRefueling)
                 track.StartedAnyRefuel = true;
+            if ((anyNearTanker || anyCurrentlyRefueling) && track.NearTankerStartSec < 0.0)
+                track.NearTankerStartSec = now;
             _outboundRefuelTracks[strike._id] = track;
 
+            bool timedOutAtTanker = track.NearTankerStartSec >= 0.0 && (now - track.NearTankerStartSec) >= OutboundRefuelMaxDurationSec;
+            bool timedOutOverall = elapsed >= OutboundRefuelMaxTransitSec;
+
             // Keep longer-range package elements orbiting/matching speed at the tanker rendezvous anchor.
-            if (anyRefuelingOrNeeding && elapsed < OutboundRefuelMaxDurationSec)
+            if (anyRefuelingOrNeeding && !timedOutAtTanker && !timedOutOverall)
             {
                 GeoPosition anchor = tanker._geoPosition;
                 anchor._height = TankerHoldAltFt * FeetToUnityY;
@@ -1521,16 +1602,21 @@ namespace SPEAR.AirOps.Patches
 
             CompleteOutboundRefuelLeg(
                 strike, tag, now,
-                elapsed >= OutboundRefuelMaxDurationSec ? "safety timeout reached" : "wing topped off");
+                (timedOutAtTanker || timedOutOverall) ? "safety timeout reached" : "wing topped off");
             return false;
         }
 
         private static void AssignOutboundRefuelToList(
+            AirStrike strike,
+            AirOpsStrikeTag tag,
             List<ObjectBase> list,
             Aircraft tanker,
-            double elapsedSec,
+            float standoffNm,
+            ObjectBase fallbackHome,
+            bool trackStartedAnyRefuel,
             ref bool anyRefuelingOrNeeding,
-            ref bool anyCurrentlyRefueling)
+            ref bool anyCurrentlyRefueling,
+            ref bool anyNearTanker)
         {
             if (list == null)
                 return;
@@ -1543,6 +1629,11 @@ namespace SPEAR.AirOps.Patches
                 IState st = ac.StateMachine?.CurrentState;
                 if (st is AdvancedMissileEvasion || st is BingoFuel || st is AircraftStates.ReturnToBase)
                     continue;
+
+                float distToTankerNm = (float)ac._geoPosition.GetDistance(tanker._geoPosition) * AirOpsReachMath.NmiPerUnity;
+                bool nearTanker = distToTankerNm <= OutboundTankerCloseNm;
+                if (nearTanker)
+                    anyNearTanker = true;
 
                 if (ac.ActiveRefuelTask != null)
                 {
@@ -1561,7 +1652,23 @@ namespace SPEAR.AirOps.Patches
 
                 float maxFuel = ac.Ap._maxFuel;
                 float curFuel = ac.Ap._currentFuelMass;
-                bool needsFuel = maxFuel > 0f && curFuel < maxFuel * (elapsedSec > 0.0 ? OutboundRefuelTopOffFraction : OutboundRefuelTriggerFraction);
+                float fuelNeededKg = EstimateMissionFuelForReleaseAndRecoveryKg(ac, strike, standoffNm, ac._homeBase ?? fallbackHome);
+                bool shortForMission = AirOpsTotAndMarshalMath.NeedsOutboundRefuelLeg(
+                    requiresTanker: false,
+                    requiredFlyDistanceNm: 0f,
+                    usableCombatRadiusNm: 0f,
+                    unitCurrentFuelKg: curFuel,
+                    fuelNeededForReleaseAndRecoveryKg: fuelNeededKg);
+
+                // Prevent an infinite loop once an aircraft is beside the tanker at >= 92% fuel even when
+                // the full round-trip exceeds one tank (tanker-extended mission).
+                bool effectivelyToppedOffAtTanker = nearTanker && maxFuel > 0f &&
+                                                    curFuel >= maxFuel * OutboundRefuelCompleteAtTankerFraction;
+                bool needsFuel = !effectivelyToppedOffAtTanker &&
+                                 (shortForMission ||
+                                  (tag != null && tag.NeedsOutboundRefuelLeg && maxFuel > 0f &&
+                                   curFuel < maxFuel * OutboundRefuelTopOffFraction &&
+                                   (nearTanker || trackStartedAnyRefuel)));
                 if (!needsFuel)
                     continue;
 
@@ -1579,6 +1686,20 @@ namespace SPEAR.AirOps.Patches
                     anyCurrentlyRefueling = true;
                 }
             }
+        }
+
+        private static float EstimateMissionFuelForReleaseAndRecoveryKg(
+            Aircraft ac,
+            AirStrike strike,
+            float standoffNm,
+            ObjectBase home)
+        {
+            float distToTargetKm = AerialRefuelPlanning.Km(ac._geoPosition, strike._targetGeoPos);
+            float releaseOffsetKm = standoffNm * AirOpsReachMath.NmiToKm;
+            float outboundKm = Math.Max(0f, distToTargetKm - releaseOffsetKm);
+            float returnKm = home != null ? AerialRefuelPlanning.Km(strike._targetGeoPos, home._geoPosition) : outboundKm;
+            returnKm = Math.Max(0f, returnKm - releaseOffsetKm);
+            return ac.FuelForDistanceAtCruise(outboundKm + returnKm) + ac.ReserveFuelKg;
         }
 
         private static void HoldNonRefuelingAtAnchor(List<ObjectBase> list, GeoPosition anchor)

@@ -160,6 +160,8 @@ namespace SPEAR.AirOps.Patches
             AirStrike strike = RefWaitSupportAirStrike(__instance);
             if (strike == null || strike._loadedFromSave || strike._isSupportingAirstrike)
                 return;
+            if (AirOpsRuntimeState.IsAtoPlannedStrike(strike))
+                return;
             if (strike._type != AirStrike.Type.SEAD)
                 return;
             if (strike._ownTaskforce == null || strike._ownTaskforce == Globals._playerTaskforce ||
