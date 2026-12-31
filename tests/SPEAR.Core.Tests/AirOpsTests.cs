@@ -780,16 +780,84 @@ internal static class AirOpsTests
         Expect(AirOpsThreatRoutingMath.ComputeUmbrellaClusterRadiusNm(88.0f, 4) == 91.0f,
             "Umbrella cluster radius must pad max sibling distance by +3 nmi.");
 
-        // Short-range penetrating AShM scrubbed when standoff missile exists vs HeavyAreaSam.
+        // Short-range penetrating AShM scrubbed when standoff missile exists vs BOTH MediumAreaSam and HeavyAreaSam.
         Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
             AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, packageHasViableStandoffMissile: true),
             "AS-13 (21.6 nmi) must be held/scrubbed vs 90 nmi HeavyAreaSam when Kh-22 standoff exists.");
+        Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 20f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must be held/scrubbed vs 20 nmi MediumAreaSam (unidentified Bunker Hill) when Kh-22 standoff exists.");
+        Expect(AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 25f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must be held/scrubbed vs 25 nmi MediumAreaSam (Kidd) when Kh-22 standoff exists.");
         Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
             AirOpsSamThreatTier.HeavyAreaSam, 90f, 250f, packageHasViableStandoffMissile: true),
             "Kh-22 (250 nmi) must NOT be held/scrubbed vs 90 nmi HeavyAreaSam.");
         Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 20f, 250f, packageHasViableStandoffMissile: true),
+            "Kh-22 (250 nmi) must NOT be held/scrubbed vs MediumAreaSam.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.MediumAreaSam, 20f, 65f, packageHasViableStandoffMissile: true),
+            "AGM-84C (65 nmi) must NOT be held/scrubbed vs MediumAreaSam.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
+            AirOpsSamThreatTier.PointDefense, 8f, 21.6f, packageHasViableStandoffMissile: true),
+            "AS-13 (21.6 nmi) must NOT be held vs PointDefense-only targets.");
+        Expect(!AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(
             AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, packageHasViableStandoffMissile: false),
             "ShouldHoldShortRangePenetratingAshm must return false when no standoff missile exists.");
+
+        // Regression 4: Jammer corridor stays on jammer's own launch side (never flips to opposite-side airbase).
+        float jamSameSide = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 55f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamSameSide - 55f) < 0.01f,
+            $"Same-hemisphere main wing (55 deg vs 35 deg anchor) must align corridor, got {jamSameSide}.");
+        float jamOppositeRejected = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 248f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamOppositeRejected - 35f) < 0.01f,
+            $"Opposite-hemisphere parent airbase (248 deg vs 35 deg NE anchor) MUST be rejected, got {jamOppositeRejected}.");
+        float jamBoundary90 = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 125f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamBoundary90 - 125f) < 0.01f,
+            $"Exact 90 deg hemisphere boundary must align, got {jamBoundary90}.");
+        float jamBoundary91 = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 126f, hasCandidateMainWing: true);
+        Expect(Math.Abs(jamBoundary91 - 35f) < 0.01f,
+            $"91 deg outside hemisphere must hold anchor bearing, got {jamBoundary91}.");
+        float jamNoCandidate = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+            jammerAnchorBearingDeg: 35f, candidateMainWingBearingDeg: 248f, hasCandidateMainWing: false);
+        Expect(Math.Abs(jamNoCandidate - 35f) < 0.01f,
+            $"No same-side candidate must hold jammer anchor bearing (35 deg), got {jamNoCandidate}.");
+
+        // Jammer standoff hold/push logic:
+        float jamFar = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+            248f, 90f, 158f, hasKnownSam: true, out bool holdFar);
+        Expect(!holdFar && Math.Abs(jamFar - 105f) < 0.01f,
+            $"Carrier-launched jammer at 248 nmi must advance to 105 nmi (90+15), got {jamFar} hold={holdFar}.");
+        float jamAtStandoff = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+            112f, 90f, 22f, hasKnownSam: true, out bool holdAtStandoff);
+        Expect(holdAtStandoff && Math.Abs(jamAtStandoff - 112f) < 0.01f,
+            $"Jammer already in standoff band outside SAM (112 nmi, clr=22) must hold, got {jamAtStandoff} hold={holdAtStandoff}.");
+        float jamInsideSam = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+            65f, 90f, -25f, hasKnownSam: true, out bool holdInside);
+        Expect(!holdInside && Math.Abs(jamInsideSam - 105f) < 0.01f,
+            $"Jammer inside 90 nmi SAM (65 nmi) must pull back to 105 nmi, got {jamInsideSam} hold={holdInside}.");
+
+        // Regression 5: Aircraft contacts (e.g. F-14A 38 nmi AAMs) must NEVER enter SAM-bubble scans.
+        Expect(!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: false, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: true, isHostile: true),
+            "Hostile classified Aircraft must be excluded from SAM bubble / clearance checks.");
+        Expect(AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: true, isHostile: true),
+            "Hostile classified Vessel must be included in SAM bubble checks.");
+        Expect(AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: false, isLandUnit: true, isDestroyed: false, isDormant: false, isClassified: true, isHostile: true),
+            "Hostile classified LandUnit must be included in SAM bubble checks.");
+        Expect(!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: true, isClassified: true, isHostile: true),
+            "Dormant Vessel track must be excluded from SAM bubble checks.");
+        Expect(!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+            isVessel: true, isLandUnit: false, isDestroyed: false, isDormant: false, isClassified: false, isHostile: true),
+            "Unclassified Vessel track must be excluded from SAM bubble checks.");
 
         // Pure fighter role + Recon loadout exclusion.
         Expect(AirOpsCapAndAlertMath.IsPureFighterRoleAndLoadout(true, "AirToAir"),
@@ -931,6 +999,10 @@ internal static class AirOpsTests
             AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(18f, 21.6f, true, 5f, true);
             AirOpsThreatRoutingMath.ShouldHoldSalvoForTotWindow(1100.0, 1300.0, 120f);
             AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(AirOpsSamThreatTier.HeavyAreaSam, 90f, 21.6f, true);
+            AirOpsStrikePlanMath.ShouldHoldShortRangePenetratingAshm(AirOpsSamThreatTier.MediumAreaSam, 20f, 21.6f, true);
+            AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(35f, 248f, true);
+            AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(112f, 90f, 22f, true, out _);
+            AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(false, false, false, false, true, true);
         }
         long allocBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
         Expect(allocBytes == 0, $"AirOpsThreatRoutingMath hot loop allocated {allocBytes} B (expected 0 B).");

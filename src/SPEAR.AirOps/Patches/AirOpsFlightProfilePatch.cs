@@ -222,6 +222,8 @@ namespace SPEAR.AirOps.Patches
                 Vehicle tr = kv.Value;
                 if (c == null || c.IsDestroyed || tr == null || tr.IsDormant.Value || !tr.IsClassified)
                     continue;
+                if (!(c is Vessel) && !(c is LandUnit))
+                    continue;
                 if (c._taskforce == null || c._taskforce == strike._ownTaskforce ||
                     strike._ownTaskforce.RelationshipTo(c._taskforce) != RelationsState.Hostile)
                     continue;
@@ -275,16 +277,25 @@ namespace SPEAR.AirOps.Patches
 
             EvaluateKnownSamClearanceNm(
                 __instance._ownTaskforce, startGeopos, targetGeo,
-                out _, out _, out float targetAreaSamNm);
+                out bool hasKnownSam, out float minClearanceNm, out float targetAreaSamNm);
 
             AirOpsFlightProfileMode mode = AirOpsFlightProfileMath.ClassifyProfileMode(
                 ToFlightStrikeKind(__instance._type), maxWepRangeNm, targetAreaSamNm, minLaunchAltFt);
             bool isStandoffHigh = mode == AirOpsFlightProfileMode.StandoffHigh || __instance._type == AirStrike.Type.Jam;
 
             float endDistNm = endDistanceFromTargetNM;
+            bool holdJammerCurrentPos = false;
             if (__instance._type == AirStrike.Type.Jam)
             {
-                endDistNm = Math.Max(50f, targetAreaSamNm + AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                float currentDistNm = (float)startGeopos.GetDistance(targetGeo) * AirOpsReachMath.NmiPerUnity;
+                endDistNm = AirOpsThreatRoutingMath.ComputeJammerStandoffDistanceNm(
+                    currentDistNm,
+                    targetAreaSamNm,
+                    minClearanceNm,
+                    hasKnownSam,
+                    out holdJammerCurrentPos,
+                    AirOpsThreatRoutingMath.DefaultThreatMarginNm,
+                    minStandoffNm: 50f);
             }
             else if (__instance._type == AirStrike.Type.Missile || __instance._type == AirStrike.Type.SEAD)
             {
@@ -305,12 +316,20 @@ namespace SPEAR.AirOps.Patches
             GeoPosition endGeo;
             if (__instance._type == AirStrike.Type.Jam)
             {
-                // Orient jammer station along the supported striker's near-side approach corridor
-                // (between the target's radars and incoming strikers), never opposite them.
-                float jamCorridorBearing = ResolveJammerCorridorBearing(__instance, targetGeo, targetToBaseHeading);
-                endGeo = targetGeo.GeoOffsetByDistanceOnHeading(endDistNm, jamCorridorBearing);
-                endGeo = ProjectPointOutsideKnownSamBubbles(
-                    __instance._ownTaskforce, endGeo, startGeopos, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                if (holdJammerCurrentPos)
+                {
+                    endGeo = startGeopos;
+                }
+                else
+                {
+                    // Anchor strictly on the jammer's own launch/current side (never opposite-side
+                    // parent._participatingAirBases[0]), aligning with a sibling main wing only if
+                    // it lies in the same hemisphere (|DeltaAngle| <= 90 deg).
+                    float jamCorridorBearing = ResolveJammerCorridorBearing(__instance, targetGeo, targetToBaseHeading);
+                    endGeo = targetGeo.GeoOffsetByDistanceOnHeading(endDistNm, jamCorridorBearing);
+                    endGeo = ProjectPointOutsideKnownSamBubbles(
+                        __instance._ownTaskforce, endGeo, startGeopos, AirOpsThreatRoutingMath.DefaultThreatMarginNm);
+                }
             }
             else
             {
@@ -637,11 +656,25 @@ namespace SPEAR.AirOps.Patches
             if (maxWepRangeNm <= 0f && strike._maxRelevantWeaponRangeNM > 0f)
                 maxWepRangeNm = strike._maxRelevantWeaponRangeNM;
 
+            // Check any valid live-tracked hostile Vessel/LandUnit inside the strike cluster so
+            // short-range attacks engage the nearest threat ship (e.g. escort Kidd) instead of
+            // flying straight past it toward the HVU (e.g. Bunker Hill).
+            bool hasNearestClusterTarget = TryFindNearestValidClusterTarget(
+                strike, leader._geoPosition, out float nearestClusterDistNm, out float nearestClusterErrNm);
+            float effectiveDistNm = hasNearestClusterTarget && nearestClusterDistNm < distToTargetNm
+                ? nearestClusterDistNm
+                : distToTargetNm;
+            bool usableTrack = (hasLiveTrack && trackErrorNm <= AirOpsThreatRoutingMath.ValidTrackMaxErrorNm) ||
+                               hasNearestClusterTarget;
+            float effectiveTrackErrorNm = hasNearestClusterTarget && nearestClusterDistNm < distToTargetNm
+                ? nearestClusterErrNm
+                : trackErrorNm;
+
             EvaluateKnownSamClearanceNm(
                 strike._ownTaskforce, leader._geoPosition, strike._targetGeoPos,
                 out bool hasKnownSam, out float minClearanceNm, out _);
 
-            float altFt = ComputeStrikeIngressAltFt(strike, leader._geoPosition, distToTargetNm, out AirOpsFlightProfileMode mode);
+            float altFt = ComputeStrikeIngressAltFt(strike, leader._geoPosition, effectiveDistNm, out AirOpsFlightProfileMode mode);
             float altUnity = altFt * FeetToUnityY;
             if (!leader._playerCommandOverride)
             {
@@ -649,9 +682,8 @@ namespace SPEAR.AirOps.Patches
                 SyncEscortAltitudes(strike, altUnity);
             }
 
-            bool insideReleaseRange = distToTargetNm <= Math.Max(5f, maxWepRangeNm);
+            bool insideReleaseRange = effectiveDistNm <= Math.Max(5f, maxWepRangeNm);
             bool insideSamEnvelope = hasKnownSam && minClearanceNm <= 0f;
-            bool usableTrack = hasLiveTrack && trackErrorNm <= AirOpsThreatRoutingMath.ValidTrackMaxErrorNm;
 
             // Synchronized salvo release gate on locked package TOT (with safety bailout for low fuel/timeout).
             bool holdingForTot = false;
@@ -683,7 +715,7 @@ namespace SPEAR.AirOps.Patches
             // Strict radar EMCON gate: do NOT turn on striker radar while outside weapon range,
             // holding for TOT, or already holding a valid Link/ESM/plotted track inside a SAM envelope.
             bool keepSilent = holdingForTot || AirOpsThreatRoutingMath.ShouldKeepStrikerRadarSilent(
-                distToTargetNm, maxWepRangeNm, hasLiveTrack, trackErrorNm, insideSamEnvelope);
+                effectiveDistNm, maxWepRangeNm, usableTrack, effectiveTrackErrorNm, insideSamEnvelope);
 
             if (!keepSilent && insideReleaseRange && strike._attackAircraft != null)
             {
@@ -981,45 +1013,92 @@ namespace SPEAR.AirOps.Patches
             if (jamStrike == null)
                 return fallbackTargetToBaseBearing;
 
-            // Prefer the parent strike's base bearing if valid so Jam screens its exact approach corridor.
-            AirStrike parent = jamStrike._parentAirStrike;
-            if (parent?._participatingAirBases != null && parent._participatingAirBases.Count > 0 &&
-                parent._participatingAirBases[0] != null && !parent._participatingAirBases[0].IsDestroyed)
-            {
-                // If this jammer itself belongs to a package with closer main-wing bases matching the
-                // jammer's own launch side, align with the nearest same-side main wing.
-                if (AirOpsRuntimeState.TryGetPackageForStrike(jamStrike, out AtoPackageState pkg) && pkg != null)
-                {
-                    float bestDiff = float.MaxValue;
-                    float bestBrg = fallbackTargetToBaseBearing;
-                    bool found = false;
-                    for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
-                    {
-                        if (!AirOpsRuntimeState.TryGetStrikeById(pkg.MainWingStrikeIds[i], out AirStrike main) ||
-                            main?._participatingAirBases == null || main._participatingAirBases.Count == 0)
-                        {
-                            continue;
-                        }
-                        ObjectBase mb = main._participatingAirBases[0];
-                        if (mb == null || mb.IsDestroyed)
-                            continue;
-                        float brg = targetGeo.HeadingToPosition(mb._geoPosition);
-                        float diff = Math.Abs(Mathf.DeltaAngle(brg, fallbackTargetToBaseBearing));
-                        if (diff < bestDiff)
-                        {
-                            bestDiff = diff;
-                            bestBrg = brg;
-                            found = true;
-                        }
-                    }
-                    if (found)
-                        return bestBrg;
-                }
+            // Anchor strictly on the jammer's own launch/current side (fallbackTargetToBaseBearing
+            // comes from targetGeo -> startGeopos, the jammer's current position near launch).
+            // Never fall back to parent._participatingAirBases[0], which may be a distant opposite-side airbase.
+            float anchorBrg = fallbackTargetToBaseBearing;
+            float bestDiff = float.MaxValue;
+            float bestBrg = anchorBrg;
+            bool foundSameHemisphere = false;
 
-                return targetGeo.HeadingToPosition(parent._participatingAirBases[0]._geoPosition);
+            if (AirOpsRuntimeState.TryGetPackageForStrike(jamStrike, out AtoPackageState pkg) && pkg != null)
+            {
+                for (int i = 0; i < pkg.MainWingStrikeIds.Count; i++)
+                {
+                    if (!AirOpsRuntimeState.TryGetStrikeById(pkg.MainWingStrikeIds[i], out AirStrike main) ||
+                        main?._participatingAirBases == null || main._participatingAirBases.Count == 0)
+                    {
+                        continue;
+                    }
+                    ObjectBase mb = main._participatingAirBases[0];
+                    if (mb == null || mb.IsDestroyed)
+                        continue;
+                    float brg = targetGeo.HeadingToPosition(mb._geoPosition);
+                    float diff = Math.Abs(Mathf.DeltaAngle(brg, anchorBrg));
+                    if (diff <= 90f && diff < bestDiff)
+                    {
+                        bestDiff = diff;
+                        bestBrg = brg;
+                        foundSameHemisphere = true;
+                    }
+                }
             }
 
-            return fallbackTargetToBaseBearing;
+            return AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+                anchorBrg, bestBrg, foundSameHemisphere, maxHemisphereOffsetDeg: 90f);
+        }
+
+        private static bool TryFindNearestValidClusterTarget(
+            AirStrike strike,
+            GeoPosition leaderGeo,
+            out float nearestDistNm,
+            out float nearestErrorNm)
+        {
+            nearestDistNm = float.MaxValue;
+            nearestErrorNm = float.PositiveInfinity;
+            PlottingTable table = strike?._ownTaskforce?.PlottingTable;
+            if (table?.LocalVehicles == null)
+                return false;
+
+            float radiusNm = Math.Max(25f, strike._airstrikeRadius * AirOpsReachMath.NmiPerUnity);
+            bool found = false;
+
+            foreach (KeyValuePair<ObjectBase, Vehicle> kv in table.LocalVehicles)
+            {
+                ObjectBase c = kv.Key;
+                Vehicle tr = kv.Value;
+                if (c == null || tr == null)
+                    continue;
+
+                bool isHostile = c._taskforce != null && c._taskforce != strike._ownTaskforce &&
+                                 strike._ownTaskforce.RelationshipTo(c._taskforce) == RelationsState.Hostile;
+                if (!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+                    c is Vessel, c is LandUnit, c.IsDestroyed, tr.IsDormant.Value, tr.IsClassified, isHostile))
+                {
+                    continue;
+                }
+
+                if (!TryExtractPlottedGeo(tr, out GeoPosition geo, out float errNm) ||
+                    errNm > AirOpsThreatRoutingMath.ValidTrackMaxErrorNm)
+                {
+                    continue;
+                }
+
+                bool inCluster = (strike._initialTargets != null && strike._initialTargets.Contains(c)) ||
+                                 ((float)strike._targetGeoPos.GetDistance(geo) * AirOpsReachMath.NmiPerUnity <= radiusNm);
+                if (!inCluster)
+                    continue;
+
+                float distNm = (float)leaderGeo.GetDistance(geo) * AirOpsReachMath.NmiPerUnity;
+                if (distNm < nearestDistNm)
+                {
+                    nearestDistNm = distNm;
+                    nearestErrorNm = errNm;
+                    found = true;
+                }
+            }
+
+            return found;
         }
 
         private static bool IsWingCriticalFuel(Aircraft ac)
@@ -1045,10 +1124,10 @@ namespace SPEAR.AirOps.Patches
             }
 
             PlottingTable table = strike._ownTaskforce?.PlottingTable;
-            if (table?.LocalVehicles == null || strike._airstrikeRadius <= 0f)
+            if (table?.LocalVehicles == null)
                 return;
 
-            float radiusNm = strike._airstrikeRadius * AirOpsReachMath.NmiPerUnity;
+            float radiusNm = Math.Max(25f, strike._airstrikeRadius * AirOpsReachMath.NmiPerUnity);
             foreach (KeyValuePair<ObjectBase, Vehicle> kv in table.LocalVehicles)
             {
                 ObjectBase c = kv.Key;
@@ -1085,15 +1164,12 @@ namespace SPEAR.AirOps.Patches
                     break;
                 ObjectBase candidate = kv.Key;
                 Vehicle track = kv.Value;
-                if (candidate == null || candidate.IsDestroyed || track == null ||
-                    track.IsDormant.Value || !track.IsClassified)
-                {
+                if (candidate == null || track == null)
                     continue;
-                }
-                if (!(candidate is Vessel) && !(candidate is LandUnit))
-                    continue;
-                if (candidate._taskforce == null || candidate._taskforce == ownTf ||
-                    ownTf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
+                bool isHostile = candidate._taskforce != null && candidate._taskforce != ownTf &&
+                                 ownTf.RelationshipTo(candidate._taskforce) == RelationsState.Hostile;
+                if (!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+                    candidate is Vessel, candidate is LandUnit, candidate.IsDestroyed, track.IsDormant.Value, track.IsClassified, isHostile))
                 {
                     continue;
                 }
@@ -1214,15 +1290,12 @@ namespace SPEAR.AirOps.Patches
             {
                 ObjectBase candidate = kv.Key;
                 Vehicle track = kv.Value;
-                if (candidate == null || candidate.IsDestroyed || track == null ||
-                    track.IsDormant.Value || !track.IsClassified)
-                {
+                if (candidate == null || track == null)
                     continue;
-                }
-                if (!(candidate is Vessel) && !(candidate is LandUnit))
-                    continue;
-                if (candidate._taskforce == null || candidate._taskforce == ownTf ||
-                    ownTf.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
+                bool isHostile = candidate._taskforce != null && candidate._taskforce != ownTf &&
+                                 ownTf.RelationshipTo(candidate._taskforce) == RelationsState.Hostile;
+                if (!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+                    candidate is Vessel, candidate is LandUnit, candidate.IsDestroyed, track.IsDormant.Value, track.IsClassified, isHostile))
                 {
                     continue;
                 }

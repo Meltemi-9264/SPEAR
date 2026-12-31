@@ -1034,11 +1034,17 @@ namespace SPEAR.AirOps
             bool hasSeadAndJam = pooledArm && pooledJamCount >= 1;
 
             // Check whether a true long-range standoff missile exists in the pooled package so
-            // short-range penetrating AShM wings (e.g., AS-13 at 21.6 nmi) are held/scrubbed against HeavyAreaSam.
+            // short-range penetrating AShM wings (e.g., AS-13 at 21.6 nmi) are held/scrubbed against
+            // both MediumAreaSam and HeavyAreaSam clusters.
             bool packageHasLongRangeStandoff = false;
-            float effHeavySamNm = maxSamRangeNm > AirOpsStrikePlanMath.MediumAreaSamMaxRangeNm
-                ? maxSamRangeNm
-                : AirOpsStrikePlanMath.HeavySamFallbackRangeNm;
+            float effSamNm = maxTier == AirOpsSamThreatTier.HeavyAreaSam
+                ? (maxSamRangeNm > AirOpsStrikePlanMath.MediumAreaSamMaxRangeNm
+                    ? maxSamRangeNm
+                    : AirOpsStrikePlanMath.HeavySamFallbackRangeNm)
+                : (maxSamRangeNm > AirOpsStrikePlanMath.PointDefenseMaxRangeNm
+                    ? maxSamRangeNm
+                    : AirOpsStrikePlanMath.MediumSamFallbackRangeNm);
+            float standoffThresholdNm = Math.Max(AirOpsStrikePlanMath.MinStandoffHoldThresholdNm, effSamNm);
             for (int i = 0; i < evals.Count; i++)
             {
                 BaseEval ev = evals[i];
@@ -1046,7 +1052,7 @@ namespace SPEAR.AirOps
                     continue;
                 float mSec = ComputeReadyPlusTransitSec(ev.DistNm, ev.MaxMissileStandoffNm, ev.MissileCruiseKt, ev.MissileSpotSec, EstimateWeaponFlightSec(ev.MaxMissileStandoffNm, ev.MissileSpeedKt), ev.MissileReach.RequiresTanker);
                 if (AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, mSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec) &&
-                    ev.MaxMissileStandoffNm >= effHeavySamNm)
+                    ev.MaxMissileStandoffNm >= standoffThresholdNm)
                 {
                     packageHasLongRangeStandoff = true;
                     break;
@@ -1082,7 +1088,7 @@ namespace SPEAR.AirOps
                               AirOpsTotAndMarshalMath.IsWithinCsgPackageDelta(anchorReadySec, seadSec, AirOpsTotAndMarshalMath.DefaultCsgPackageDeltaSec);
 
                 bool bombAllowedAgainstTier = maxTier <= AirOpsSamThreatTier.PointDefense ||
-                                              (maxTier == AirOpsSamThreatTier.MediumAreaSam && hasSeadAndJam) ||
+                                              (maxTier == AirOpsSamThreatTier.MediumAreaSam && hasSeadAndJam && !packageHasLongRangeStandoff) ||
                                               (maxTier == AirOpsSamThreatTier.HeavyAreaSam && seadViable && hasSeadAndJam && !packageHasLongRangeStandoff);
 
                 if (selectedKind == AirOpsStrikeKind.Missile)

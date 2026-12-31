@@ -157,10 +157,10 @@ namespace SPEAR.Ai.Patches
                 RefJammerEndTime(__instance) = now + strike._jamAttackDuration;
 
             float heading = 0f;
-            if (strike._participatingAirBases != null && strike._participatingAirBases.Count > 0 && strike._participatingAirBases[0] != null)
-                heading = strike._participatingAirBases[0]._geoPosition.HeadingToPosition(strike._targetGeoPos);
-            else if (jammers.Count > 0)
+            if (jammers.Count > 0 && jammers[0] != null)
                 heading = jammers[0]._geoPosition.HeadingToPosition(strike._targetGeoPos);
+            else if (strike._participatingAirBases != null && strike._participatingAirBases.Count > 0 && strike._participatingAirBases[0] != null)
+                heading = strike._participatingAirBases[0]._geoPosition.HeadingToPosition(strike._targetGeoPos);
 
             if (RefJammerHeading != null)
                 RefJammerHeading(__instance) = heading;
@@ -360,6 +360,17 @@ namespace SPEAR.Ai.Patches
                     hasRwrLock, evalDistNm, estSamWezNm, jammerMaxRangeNm);
 
                 float desiredBearingDeg = (axisCount >= 2 && groupAxisIdx == 1) ? axis1BearingDeg : axis0BearingDeg;
+                // Keep each jammer group on its own launch/current hemisphere (|DeltaAngle| <= 90 deg)
+                // so a NE carrier jammer never crosses the enemy fleet to cover a SW bomber wave.
+                if (hasValidTargetGeo)
+                {
+                    float leadOwnBearingFromTargetDeg = strike._targetGeoPos.HeadingToPosition(leadObj._geoPosition);
+                    desiredBearingDeg = AirOpsThreatRoutingMath.ResolveJammerCorridorBearingDeg(
+                        leadOwnBearingFromTargetDeg,
+                        desiredBearingDeg,
+                        hasCandidateMainWing: true,
+                        maxHemisphereOffsetDeg: 90f);
+                }
                 GeoPosition orbitPos = strike._targetGeoPos.GeoOffsetByDistanceOnHeading(
                     decision.DesiredStandoffNm, desiredBearingDeg);
                 orbitPos._height = JammerStandbyAltFt * FeetToUnityY;

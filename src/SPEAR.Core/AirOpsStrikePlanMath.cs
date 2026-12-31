@@ -137,6 +137,7 @@ namespace SPEAR.Core
         public const float MediumSamFallbackRangeNm = 20f;
         public const float MinMissileStandoffRatioForHeavySam = 0.50f;
         public const float MinMissileStandoffForMediumSamNm = 18f;
+        public const float MinStandoffHoldThresholdNm = 30f;
 
         public static AirOpsSamThreatTier ClassifySamRangeNm(float maxSamRangeNm)
         {
@@ -203,8 +204,8 @@ namespace SPEAR.Core
 
         /// <summary>
         /// Holds/scrubs short-range penetrating AShM wings (e.g. AS-13 at 21.6 nmi) against a
-        /// Heavy Area-SAM cluster when a viable long-range standoff missile (e.g. Kh-22) is
-        /// already available in the pooled package for that target.
+        /// MediumAreaSam or HeavyAreaSam cluster when a viable long-range standoff missile
+        /// (e.g. Kh-22 at 250 nmi or AGM-84 at 65 nmi) is already available in the pooled package.
         /// </summary>
         public static bool ShouldHoldShortRangePenetratingAshm(
             AirOpsSamThreatTier tier,
@@ -212,13 +213,19 @@ namespace SPEAR.Core
             float candidateMissileStandoffNm,
             bool packageHasViableStandoffMissile)
         {
-            if (!packageHasViableStandoffMissile || tier != AirOpsSamThreatTier.HeavyAreaSam)
+            if (!packageHasViableStandoffMissile ||
+                (tier != AirOpsSamThreatTier.MediumAreaSam && tier != AirOpsSamThreatTier.HeavyAreaSam))
+            {
                 return false;
+            }
 
             float samNm = AirOpsReachMath.SanitizePositive(targetMaxSamRangeNm);
-            float effSam = samNm > MediumAreaSamMaxRangeNm ? samNm : HeavySamFallbackRangeNm;
+            float effSam = tier == AirOpsSamThreatTier.HeavyAreaSam
+                ? (samNm > MediumAreaSamMaxRangeNm ? samNm : HeavySamFallbackRangeNm)
+                : (samNm > PointDefenseMaxRangeNm ? samNm : MediumSamFallbackRangeNm);
+            float holdThresholdNm = Math.Max(MinStandoffHoldThresholdNm, effSam);
             float wepNm = AirOpsReachMath.SanitizePositive(candidateMissileStandoffNm);
-            return wepNm < effSam;
+            return wepNm < holdThresholdNm;
         }
 
         public static bool IsSeadViable(

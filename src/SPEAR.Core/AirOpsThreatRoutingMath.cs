@@ -141,6 +141,78 @@ namespace SPEAR.Core
         }
 
         /// <summary>
+        /// Anchors a Type.Jam standoff corridor on the jammer's own launch/current side
+        /// (<paramref name="jammerAnchorBearingDeg"/>). Aligns with a sibling main-wing bearing
+        /// only when that wing sits in the same hemisphere (|DeltaAngle| &lt;= 90 deg), never
+        /// dragging the jammer across the enemy fleet toward a distant opposite-side airbase.
+        /// </summary>
+        public static float ResolveJammerCorridorBearingDeg(
+            float jammerAnchorBearingDeg,
+            float candidateMainWingBearingDeg,
+            bool hasCandidateMainWing,
+            float maxHemisphereOffsetDeg = 90f)
+        {
+            float anchor = Wrap360(IsFinite(jammerAnchorBearingDeg) ? jammerAnchorBearingDeg : 0f);
+            if (!hasCandidateMainWing || !IsFinite(candidateMainWingBearingDeg))
+                return anchor;
+
+            float maxOffset = IsFinite(maxHemisphereOffsetDeg) && maxHemisphereOffsetDeg > 0f
+                ? maxHemisphereOffsetDeg
+                : 90f;
+            float diff = Math.Abs(DeltaAngleDeg(candidateMainWingBearingDeg, anchor));
+            return diff <= maxOffset ? Wrap360(candidateMainWingBearingDeg) : anchor;
+        }
+
+        /// <summary>
+        /// Computes a Type.Jam standoff distance from target (at least 50 nmi and outside the
+        /// known SAM covering the target + margin). If the jammer is already within its standoff
+        /// band outside all known SAM envelopes, signals <paramref name="holdCurrentPosition"/>.
+        /// </summary>
+        public static float ComputeJammerStandoffDistanceNm(
+            float currentDistToTargetNm,
+            float targetAreaSamNm,
+            float minClearanceFromAnySamNm,
+            bool hasKnownSam,
+            out bool holdCurrentPosition,
+            float marginNm = DefaultThreatMarginNm,
+            float minStandoffNm = 50f,
+            float holdBandNm = 20f)
+        {
+            float safeMargin = IsFinite(marginNm) && marginNm >= 0f ? marginNm : DefaultThreatMarginNm;
+            float safeMin = IsFinite(minStandoffNm) && minStandoffNm > 0f ? minStandoffNm : 50f;
+            float safeBand = IsFinite(holdBandNm) && holdBandNm >= 0f ? holdBandNm : 20f;
+            float sam = SanitizeNonNegative(targetAreaSamNm);
+            float requiredStandoff = Math.Max(safeMin, sam + safeMargin);
+
+            float currDist = SanitizeNonNegative(currentDistToTargetNm);
+            bool outsideAllSams = !hasKnownSam || !IsFinite(minClearanceFromAnySamNm) || minClearanceFromAnySamNm >= safeMargin;
+            if (currDist >= requiredStandoff && currDist <= requiredStandoff + safeBand && outsideAllSams)
+            {
+                holdCurrentPosition = true;
+                return currDist;
+            }
+
+            holdCurrentPosition = false;
+            return requiredStandoff;
+        }
+
+        /// <summary>
+        /// Gate for known SAM-bubble &amp; target-coverage scans: only classified, live, hostile
+        /// Vessels or LandUnits can emit shipboard/land SAM envelopes — never Aircraft (whose AAMs
+        /// would otherwise trigger fake SAM bubbles or premature 200 ft dives far from the fleet).
+        /// </summary>
+        public static bool ShouldIncludeSamBubbleCandidate(
+            bool isVessel,
+            bool isLandUnit,
+            bool isDestroyed,
+            bool isDormant,
+            bool isClassified,
+            bool isHostile)
+        {
+            return (isVessel || isLandUnit) && !isDestroyed && !isDormant && isClassified && isHostile;
+        }
+
+        /// <summary>
         /// Compares two candidate support (Jam/SEAD) bases so closer / same-side bases that share
         /// the supported main striker's approach axis sort ahead of distant opposite-side bases
         /// (e.g., carrier Ko-45E EW NE of target ahead of distant land airbase Tu-16P SW of target).

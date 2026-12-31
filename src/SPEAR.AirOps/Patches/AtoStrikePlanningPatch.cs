@@ -131,13 +131,15 @@ namespace SPEAR.AirOps.Patches
             {
                 ObjectBase candidate = kv.Key;
                 Vehicle track = kv.Value;
-                if (candidate == null || candidate.IsDestroyed || track == null || track.IsDormant.Value || !track.IsClassified)
+                if (candidate == null || track == null)
                     continue;
-                if (!(candidate is Vessel) && !(candidate is LandUnit))
+                bool isHostile = candidate._taskforce != null && candidate._taskforce != __instance._ownTaskforce &&
+                                 __instance._ownTaskforce.RelationshipTo(candidate._taskforce) == RelationsState.Hostile;
+                if (!AirOpsThreatRoutingMath.ShouldIncludeSamBubbleCandidate(
+                    candidate is Vessel, candidate is LandUnit, candidate.IsDestroyed, track.IsDormant.Value, track.IsClassified, isHostile))
+                {
                     continue;
-                if (candidate._taskforce == null || candidate._taskforce == __instance._ownTaskforce ||
-                    __instance._ownTaskforce.RelationshipTo(candidate._taskforce) != RelationsState.Hostile)
-                    continue;
+                }
 
                 float rangeNm = 0f;
                 if (track.Identified.Value)
