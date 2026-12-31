@@ -238,16 +238,35 @@ namespace SPEAR.Game
             bool seadLeadCompliant,
             bool jamLeadCompliant)
         {
+            RecordPackageTotSample(
+                tf,
+                totErrorSec,
+                hasSeadElement: true,
+                seadLeadCompliant: seadLeadCompliant,
+                hasJamElement: true,
+                jamLeadCompliant: jamLeadCompliant);
+        }
+
+        public static void RecordPackageTotSample(
+            Taskforce? tf,
+            float totErrorSec,
+            bool hasSeadElement,
+            bool seadLeadCompliant,
+            bool hasJamElement,
+            bool jamLeadCompliant)
+        {
             if (!_enabled || tf == null)
+                return;
+            if (!IsFinite(totErrorSec) && !hasSeadElement && !hasJamElement)
                 return;
 
             CheckMissionClockRewind();
             TaskforceLedger ledger = GetOrCreateLedger(tf);
             ledger.Counters = ledger.Counters.WithPackageTotSample(
                 totErrorSec,
-                hasSeadElement: true,
+                hasSeadElement: hasSeadElement,
                 seadLeadCompliant: seadLeadCompliant,
-                hasJamElement: true,
+                hasJamElement: hasJamElement,
                 jamLeadCompliant: jamLeadCompliant);
             _hasData = true;
         }
