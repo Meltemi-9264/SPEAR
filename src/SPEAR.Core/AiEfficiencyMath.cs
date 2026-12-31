@@ -481,9 +481,17 @@ namespace SPEAR.Core
             int totSamples = SanitizeNonNegInt(counters.TotSamples);
             if (totSamples > 0)
             {
-                double meanAbsErrSec = SanitizeNonNegDouble(counters.TotErrorSecSum) / totSamples;
-                weightedSum += ScoreTotErrorDouble(meanAbsErrSec) * TotSubWeight;
-                weightTotal += TotSubWeight;
+                double totErrSum = counters.TotErrorSecSum;
+                if (double.IsPositiveInfinity(totErrSum))
+                {
+                    weightTotal += TotSubWeight;
+                }
+                else if (!double.IsNaN(totErrSum) && !double.IsNegativeInfinity(totErrSum))
+                {
+                    double meanAbsErrSec = Math.Max(0.0, totErrSum) / totSamples;
+                    weightedSum += ScoreTotErrorDouble(meanAbsErrSec) * TotSubWeight;
+                    weightTotal += TotSubWeight;
+                }
             }
 
             int seadTotal = SanitizeNonNegInt(counters.SeadLeadTotal);

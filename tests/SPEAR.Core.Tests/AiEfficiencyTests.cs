@@ -376,9 +376,40 @@ internal static class AiEfficiencyTests
         ExpectAllFinite(in scores, "Corrupted counters");
         Expect(scores.Responsiveness >= 0f && scores.Responsiveness <= 100f, "Corrupted Responsiveness out of [0,100].");
         Expect(scores.Stability == -1f && scores.Economy == -1f, "Negative-only Stability/Economy must be unobserved.");
-        Expect(scores.Coordination >= 0f && scores.Coordination <= 100f, "Corrupted Coordination out of [0,100].");
+        ExpectNear(scores.Coordination, 50f, 0.01f, "NaN TOT error must be excluded so Coordination reflects only SEAD (100f) and Jam (0f)");
         Expect(scores.Survival >= 0f && scores.Survival <= 100f, "Corrupted Survival out of [0,100].");
         Expect(scores.Overall >= 0f && scores.Overall <= 100f, "Corrupted Overall out of [0,100].");
+
+        // Direct injection of non-finite TotErrorSecSum must never award 100f.
+        var nanTotOnly = new AiEfficiencyCounters(
+            0.0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+            totErrorSecSum: double.NaN, totSamples: 2,
+            0, 0, 0, 0, 0, 0, 0, 0);
+        Expect(AiEfficiencyMath.ComputeScores(in nanTotOnly).Coordination == -1f,
+            "double.NaN TotErrorSecSum alone must leave Coordination unobserved (-1f).");
+
+        var negInfTotOnly = new AiEfficiencyCounters(
+            0.0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+            totErrorSecSum: double.NegativeInfinity, totSamples: 2,
+            0, 0, 0, 0, 0, 0, 0, 0);
+        Expect(AiEfficiencyMath.ComputeScores(in negInfTotOnly).Coordination == -1f,
+            "double.NegativeInfinity TotErrorSecSum alone must leave Coordination unobserved (-1f).");
+
+        var posInfTotOnly = new AiEfficiencyCounters(
+            0.0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+            totErrorSecSum: double.PositiveInfinity, totSamples: 2,
+            0, 0, 0, 0, 0, 0, 0, 0);
+        Expect(AiEfficiencyMath.ComputeScores(in posInfTotOnly).Coordination == 0f,
+            "double.PositiveInfinity TotErrorSecSum alone must score 0f (never 100f or -1f).");
+
+        var posInfTotWithLeads = new AiEfficiencyCounters(
+            0.0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+            totErrorSecSum: double.PositiveInfinity, totSamples: 2,
+            seadLeadCompliant: 1, seadLeadTotal: 1,
+            jamLeadCompliant: 1, jamLeadTotal: 1,
+            0, 0, 0, 0);
+        ExpectNear(AiEfficiencyMath.ComputeScores(in posInfTotWithLeads).Coordination, 50f, 0.01f,
+            "double.PositiveInfinity TotErrorSecSum must contribute 0f with full TOT weight alongside SEAD/Jam (100f each)");
 
         // Extreme int.MaxValue inputs must not overflow signed int arithmetic.
         var huge = new AiEfficiencyCounters(
