@@ -1,6 +1,7 @@
 """Offline tests only. All game and process calls are replaced with test doubles."""
 import contextlib
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -440,3 +441,54 @@ class MatrixTests(unittest.TestCase):
                 with batch.session("server", self.game, set()):
                     pass
             self.assertEqual(call.call_count, 1)
+
+
+def _extract_method_body(source: str, signature_pattern: str) -> str:
+    match = re.search(signature_pattern, source)
+    if not match:
+        raise AssertionError(f"Method not found matching: {signature_pattern}")
+    brace_start = source.index("{", match.end())
+    depth = 0
+    for idx in range(brace_start, len(source)):
+        ch = source[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[brace_start:idx + 1]
+    raise AssertionError(f"Unbalanced braces for method matching: {signature_pattern}")
+
+
+class AirOpsContractTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_airops_lifecycle_resets_wired(self):
+        plugin_src = (self.ROOT / "src/SPEAR.AirOps/AirOpsPlugin.cs").read_text(encoding="utf-8-sig")
+        for method_pat in (
+            r"private\s+static\s+void\s+OnSceneUnloaded\s*\(",
+            r"internal\s+static\s+void\s+Shutdown\s*\(",
+        ):
+            body = _extract_method_body(plugin_src, method_pat)
+            self.assertIn("Patches.CsgPackageAndTotPatch.Reset();", body)
+            self.assertIn("Patches.CapAndAlertPatch.Reset();", body)
+
+        ato_patch_src = (
+            self.ROOT / "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs"
+        ).read_text(encoding="utf-8-sig")
+        load_body = _extract_method_body(
+            ato_patch_src,
+            r"private\s+static\s+void\s+LoadTaskforceDataPrefix\s*\(",
+        )
+        self.assertIn("CsgPackageAndTotPatch.Reset();", load_body)
+        self.assertIn("CapAndAlertPatch.Reset();", load_body)
+
+    def test_airops_no_live_enemy_sam_ammo_peek(self):
+        for rel in (
+            "src/SPEAR.AirOps/AirOpsAtoCoordinator.cs",
+            "src/SPEAR.AirOps/Patches/AtoStrikePlanningPatch.cs",
+        ):
+            src = (self.ROOT / rel).read_text(encoding="utf-8-sig")
+            self.assertNotIn("AmmunitionAmountDictionary", src, f"{rel} must use static SAM range helper")
+            self.assertIn("ReadStaticSamMaxRangeNm", src, f"{rel} should delegate to ReadStaticSamMaxRangeNm")
+
