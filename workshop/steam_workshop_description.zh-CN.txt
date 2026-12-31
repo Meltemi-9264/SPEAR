@@ -1,6 +1,6 @@
 [img]https://raw.githubusercontent.com/lynhan4530/SPEAR/main/workshop/branding/spear_logo_transparent_white.png[/img]
 
-[b]SPEAR[/b] 是《海权》的综合拟真模组。飞机转向、开启弹舱或抛掉副油箱，都会实时改变雷达特征。舰艇能否拦下来袭导弹，还取决于数据链情报、作战情报中心的反应速度与可用火控通道。
+[b]海权：全域拟真增强[/b]（[b]SPEAR[/b]）是《海权》的综合拟真模组。飞机转向、开启弹舱或抛掉副油箱，都会实时改变雷达特征。舰艇能否拦下来袭导弹，还取决于数据链情报、作战情报中心的反应速度与可用火控通道。
 
 各模块共用物理模拟核心，运算时无需反复分配内存。[b]不覆盖任何 .ini 文件。[/b]
 
